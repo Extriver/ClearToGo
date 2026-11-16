@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import dataclass, field
 from datetime import datetime
 from typing import Optional
@@ -66,10 +68,51 @@ class NotamEffects:
     approach_procedure_notams: list[Notam] = field(default_factory=list)
     rff_category: Optional[int] = None
     rff_notams: list[Notam] = field(default_factory=list)
+    # landing-minima equipment (OM-A 10.1.5.2.3 / 10.1.5.2.4): runway ('*' = runway not stated) -> kind -> state
+    equipment_out: dict[str, dict[str, str]] = field(default_factory=dict)
+    equipment_notams: dict[str, list[Notam]] = field(default_factory=dict)  # kind -> NOTAMs
+
+    def outages_for(self, runway: str) -> dict[str, str]:
+        """kind -> 'out' | 'possible' for one runway; NOTAMs without a runway count as 'possible' everywhere."""
+        out = {k: "possible" for k in self.equipment_out.get("*", {})}
+        out.update(self.equipment_out.get(runway, {}))
+        return out
 
 
 def _add(d: dict[str, list[Notam]], key: str, n: Notam) -> None:
     d.setdefault(key, []).append(n)
+
+
+_OUT_WORDS = re.compile(r"\b(U/S|UNSERVICEABLE|OUT OF SERVICE|OTS|NOT AVBL|NOT AVAILABLE|INOP|INOPERATIVE|WITHDRAWN|"
+                        r"OUT OF SERVICE)\b")
+_RESTORED = re.compile(r"\b(RESTORED|RESUMED|OPERATIONAL|AVBL AGAIN|BACK IN SERVICE)\b")
+EQUIPMENT_PATTERNS = {
+    "ALS": (("LA",), re.compile(r"\b(ALS|APCH\s+LGT\w*|APPROACH\s+LIGHT\w*|SSALSR|SSALR|MALSR|MALSF|MALS|ALSF\d?|"
+                                 r"SALS|SALSF|ODALS|CALVERT|HIALS)\b")),
+    "HIRL": (("LH", "LE"), re.compile(r"\b(HIRL|MIRL|RWY\s+EDGE\s+LGT\w*|EDGE\s+LGT\w*|RUNWAY\s+EDGE\s+LIGHT\w*)\b")),
+    "REIL": (("LI",), re.compile(r"\b(REIL|RWY\s+END\s+ID\w*|RUNWAY\s+END\s+IDENTIFIER)\b")),
+    "RCL": (("LC",), re.compile(r"\b(RCLL?|CL\s+LGT\w*|CENTRE\s?LINE\s+LGT\w*|CENTER\s?LINE\s+LGT\w*|"
+                                 r"CENTRE\s?LINE\s+LIGHT\w*|CENTERLINE\s+LIGHT\w*)\b")),
+    "TDZL": (("LZ",), re.compile(r"\b(TDZL|TDZ\s+LGT\w*|TOUCHDOWN\s+ZONE\s+LGT\w*|TOUCHDOWN\s+ZONE\s+LIGHT\w*)\b")),
+    "OM": (("IO",), re.compile(r"\b(OM|OUTER\s+MARKER)\b")),
+    "MM": (("IM",), re.compile(r"\b(MM|MIDDLE\s+MARKER)\b")),
+    "RVR": ((), re.compile(r"\bRVR\b")),
+}
+
+
+def equipment_outages(n: Notam) -> set[str]:
+    """Landing-minima equipment reported unserviceable by a NOTAM (Q-code subject or plain-language text)."""
+    text = (n.text or n.raw).upper()
+    cond = n.q_code[3:5].upper() if len(n.q_code) >= 5 else ""
+    subj = n.q_code[1:3].upper() if len(n.q_code) >= 3 else ""
+    outage = cond in ("AS", "AU", "AW") or bool(_OUT_WORDS.search(text))
+    if not outage or _RESTORED.search(text):
+        return set()
+    kinds = set()
+    for kind, (subjects, pattern) in EQUIPMENT_PATTERNS.items():
+        if subj in subjects or pattern.search(text):
+            kinds.add(kind)
+    return kinds
 
 
 def analyze_notams(notams: list[Notam], icao: str, start: datetime, end: datetime,
@@ -124,6 +167,16 @@ def analyze_notams(notams: list[Notam], icao: str, start: datetime, end: datetim
             eff.approach_procedure_notams.append(n)
 
         handled = HANDLED_BY.get(cat, "")
+        kinds = equipment_outages(n) if cat in (NotamCategory.LIGHTING, NotamCategory.APPROACH_AID) else set()
+        if kinds:
+            for rwy in (n.runways or ["*"]):
+                slot = eff.equipment_out.setdefault(rwy, {})
+                for k in kinds:
+                    if slot.get(k) != "out":
+                        slot[k] = "possible" if (possible or rwy == "*") else "out"
+            for k in kinds:
+                eff.equipment_notams.setdefault(k, []).append(n)
+            handled = "Approach availability (OM-A landing-minima equipment penalties)"
         if n.requires_manual_review:
             status = Status.CONDITIONAL
             note = "MANUAL REVIEW REQUIRED: " + "; ".join(n.review_reasons)

@@ -21,6 +21,7 @@ def _enter_ils(page, dh="200", rvr="550"):
     page.c_ref.setText("11-1")
     page.c_date.setText("01 JAN 26")
     page.c_light.setCurrentIndex(page.c_light.findData("HI"))
+    page.c_als.setCurrentIndex(page.c_als.findData("FULL"))
     page.min_table.item(2, C_DH).setText(dh)  # row 2 = CAT C
     page.min_table.item(2, C_RVR).setText(rvr)
 
@@ -111,4 +112,17 @@ def test_approach_minima_page_and_edto_selection(qapp, tmp_path, monkeypatch):
         e = next(c for c in p.last_assessment.flight_checks if c.category == CheckCategory.EDTO)
         assert e.reasons[0].startswith(expect), e.reasons
         assert any(r.startswith("XEDA checks: Weather") for r in e.reasons)
+    win.close()
+
+
+def test_new_airport_autofill_from_reference(qapp, tmp_path):
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    win = MainWindow(Services(tmp_path / "af.db"))
+    page = win.page("Approach Minima")
+    page._new_airport()
+    page.icao.setText("CYYR")
+    page._icao_entered()
+    assert page.country.text() == "CA" and "Goose Bay" in page.name.text()
+    assert page.region.currentText() == "Canada" and page.vis_unit.currentText() == "SM"
     win.close()

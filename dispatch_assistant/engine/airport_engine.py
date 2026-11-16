@@ -23,6 +23,7 @@ from ..parsers.notam import parse_notams
 from ..parsers.taf import parse_taf
 from ..rules.rule import RuleSet
 from .charts import apply_charts
+from .landing_minima import compute_landing_minima
 from .checks import AIRPORT_CHECKS, EDTO_ALTERNATE_CHECKS
 from .context import AirportContext
 from .notam_analysis import analyze_notams
@@ -32,13 +33,21 @@ from .windows import assessment_window
 APPROACH_TYPE = {"CAT I": "ILS", "NPA": "NPA", "CIRCLING": "CIRCLING"}
 
 
+def planned_entry(flight: Flight, role: AirportRole, icao: str) -> dict:
+    """Approach chosen by the dispatcher for this airport (flow / EDTO row), or {}."""
+    code = icao.upper()
+    if role == AirportRole.EDTO_ALTERNATE and flight.edto_alternate_minima.get(code):
+        return flight.edto_alternate_minima[code]
+    return flight.planned_approaches.get(code) or {}
+
+
 def edto_airport(flight: Flight, icao: str, airport: Optional[AirportInfo],
-                 data: Optional[AirportDataInput]) -> tuple[Optional[AirportInfo], list[str]]:
-    """EDTO alternate: complete the airport record with what the dispatcher supplied for this flight -
-    the runway line of the pasted briefing (designators / length) and the planned approach entered on the
-    EDTO alternate row. Nothing is invented: runway headings stay unknown (runway number used, CONDITIONAL)."""
+                 data: Optional[AirportDataInput], entry: Optional[dict] = None) -> tuple[Optional[AirportInfo], list[str]]:
+    """Complete the airport record with what the dispatcher supplied for this flight - the runway line of the
+    pasted briefing (designators / length) and the approach chosen for this airport (it then replaces the other
+    approaches). Nothing is invented: runway headings stay unknown (runway number used, CONDITIONAL)."""
     notes: list[str] = []
-    entry = flight.edto_alternate_minima.get(icao.upper()) or {}
+    entry = entry if entry is not None else (flight.edto_alternate_minima.get(icao.upper()) or {})
     rwy_line = data.runways_raw if data else ""
     if not entry and not rwy_line:
         return airport, notes
@@ -56,8 +65,10 @@ def edto_airport(flight: Flight, icao: str, airport: Optional[AirportInfo],
         rwy = str(entry.get("runway", "")).upper()
         a.approaches = [Approach(rwy, entry.get("approach_type") or APPROACH_TYPE.get(cat, cat), entry.get("label") or f"RWY {rwy or '-'} (entered)",
                                  int(entry["min_ft"]), int(entry["vis_m"]), [], cat in ("CAT I", "CAT II", "CAT III"),
-                                 cat, True, vis_kind=entry.get("vis_kind", "VIS"), vis_text=entry.get("vis_text", ""),
-                                 lighting_class=entry.get("lighting_class", ""), source=entry.get("source", ""))]
+                                 cat, bool(entry.get("alternate_minima_authorized", True)), vis_kind=entry.get("vis_kind", "VIS"), vis_text=entry.get("vis_text", ""),
+                                 lighting_class=entry.get("lighting_class", ""), source=entry.get("source", ""),
+                                 approach_lighting=entry.get("approach_lighting", ""),
+                                 faf_mm=bool(entry.get("faf_mm")))]
         if rwy and a.runways and rwy not in {r.designator for r in a.runways}:
             notes.append(f"Planned runway {rwy} is not in the runway list.")
         notes.append(f"Planned approach entered by the dispatcher: {cat} RWY {rwy or '-'}, "
@@ -72,8 +83,8 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
     # published minima (Approach Minima Database) for the aircraft category; EDTO: category C (OM-A 10.5.1.7.2)
     cat = "C" if role == AirportRole.EDTO_ALTERNATE else (aircraft.approach_category if aircraft else "")
     airport, supplied = apply_charts(airport, cat)
-    if role == AirportRole.EDTO_ALTERNATE:
-        airport, more = edto_airport(flight, icao, airport, data)
+    if role != AirportRole.DEPARTURE:
+        airport, more = edto_airport(flight, icao, airport, data, planned_entry(flight, role, icao))
         supplied += more
     start, end, window_notes, assumed = assessment_window(flight, role, rules, icao,
                                                           isolated=bool(airport and airport.isolated))
@@ -94,6 +105,7 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
         ctx.notam_effects = analyze_notams(
             notams, icao, start, end,
             informational_categories=rules.param("DEMO-NOTAM-001", "informational_categories", []))
+    _apply_landing_minima(ctx, cat)
 
     checks: list[CheckResult] = []
     for fn in (EDTO_ALTERNATE_CHECKS if role == AirportRole.EDTO_ALTERNATE else AIRPORT_CHECKS):
@@ -163,6 +175,26 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
         is_demo_data=bool((airport and airport.is_demo) or (data and data.is_demo)),
         flags=dict(ctx.flags),
     )
+
+
+def _apply_landing_minima(ctx: AirportContext, cat: str) -> None:
+    """Published minima -> OM-A floors -> equipment penalties (from the NOTAMs) = landing minima used by every
+    planning calculation of this airport. The calculation record is exported for the report."""
+    a = ctx.airport
+    if a is None or not a.approaches or ctx.role == AirportRole.DEPARTURE:
+        return
+    adjusted, record = [], []
+    for ap in a.approaches:
+        outages = ctx.notam_effects.outages_for(ap.runway) if ctx.notam_effects else {}
+        lm = compute_landing_minima(ap, cat, outages, ctx.rules)
+        adjusted.append(lm.approach)
+        ctx.landing_minima[lm.approach.label] = lm
+        record.append({"approach": lm.approach.label, "status": lm.status.value, "reasons": list(lm.reasons),
+                       "steps": [{"layer": s.layer, "text": s.text, "ref": s.ref} for s in lm.steps],
+                       "landing": [lm.approach.minimum_height_ft, lm.approach.minimum_visibility_m,
+                                   lm.approach.vis_kind]})
+    ctx.airport = replace(a, approaches=adjusted)
+    ctx.flags["minima_calc"] = record
 
 
 def _obs_reference(data: Optional[AirportDataInput], now: datetime) -> datetime:

@@ -57,6 +57,7 @@ def test_minima_validation():
 # ------------------------------------------------------------------ chart -> approach
 
 def ils(cat_minima, lighting="HI", oma="CAT I", tdze=None, **kw):
+    kw.setdefault("approach_lighting", "FULL")
     return ApproachChart("XEDA", "27", "ILS", oma, lighting_class=lighting, tdze_ft=tdze, chart_ref="11-1",
                          chart_date="01 JAN 26", minima=cat_minima, **kw)
 
@@ -173,3 +174,81 @@ def test_repository_charts_roundtrip(tmp_path):
     assert repo.chart_airports(search="ZZZZ") == [] and repo.chart_airports(needs_verification=True)
     repo.delete_chart(cid)
     assert len(repo.get_airport("XEDA").charts) == 1
+
+
+# ------------------------------------------------------------------ USA / Canada alternate tables (OM-A p.344-346)
+
+def _alt(apps, taf_body, country, metar_body=None, charts=None):
+    from test_oma_rules import base as _base
+    airports, data = _base(ALT1=ap("ALT1", country=country, apps=apps, charts=charts or []))
+    data["ALT1"] = (metar("ALT1", metar_body) if metar_body else "", taf("ALT1", taf_body), "NIL")
+    return chk(run(airports, data), "ALT1", CheckCategory.WEATHER)
+
+
+def test_usa_cat3_visibility_or_reported_rvr():
+    from dispatch_assistant.engine.checks import _effective_requirement
+    from dispatch_assistant.engine.minima import MinimaOption
+    # USA CAT III row: 200 ft, 1/2 SM (800 m) or RVR 1800 ft (550 m)
+    opt = MinimaOption(200, 800, "CAT III", vis_kind="VIS", rvr_alt_m=550)
+    u = []
+    assert _effective_requirement(600, None, opt, u)[2][0] == 800  # forecast visibility vs 800 m
+    v, _n, (req, _l) = _effective_requirement(600, 600, opt, u)
+    assert (v, req) == (600, 550)  # reported RVR vs RVR 550 m
+
+
+def test_usa_table_uses_visibility_without_conversion():
+    # published RVR 550 m only: one facility +1 SM -> 2150 m VISIBILITY; HI lighting must not give credit
+    c = ApproachChart("ALT1", "27", "ILS", "CAT I", lighting_class="HI", approach_lighting="FULL",
+                      minima=[ChartMinima("C", dh_ft=200, rvr_value="550", rvr_unit="M")])
+    assert _alt([], "27008KT 2200 BR BKN007", "USA", charts=[c]).status == Status.VALID
+    assert _alt([], "27008KT 1500 BR BKN007", "USA", charts=[c]).status == Status.INVALID  # 1500 x 1.5 not used
+
+
+def test_canada_each_approach_own_hat_and_visibility():
+    from dispatch_assistant.core.models import Approach
+    # ILS: HAT 200 / 2400 m; LOC: HAT 400 / 800 m. Lowest HAT (200) must not be combined with lowest vis (800).
+    apps = [Approach("27", "ILS", "ILS 27", 200, 2400, [], True, "CAT I"),
+            Approach("27", "LOC", "LOC 27", 400, 800, [], False, "NPA")]
+    # one precision (ILS): max(600, 500) = 600 ft; max(3219, 2400+1609=4009) = 4009 m
+    assert _alt(apps, "27008KT 4000 BKN007", "Canada").status == Status.INVALID
+    assert _alt(apps, "27008KT 5000 BKN007", "Canada").status == Status.VALID
+
+
+def test_alternate_minima_not_authorised_chart_excluded():
+    c = ApproachChart("ALT1", "27", "ILS", "CAT I", alternate_minima_authorized=False,
+                      minima=[ChartMinima("C", dh_ft=200, vis_value="800", vis_unit="M")])
+    w = _alt([], "27008KT 9999 BKN030", "USA", charts=[c])
+    assert w.status == Status.UNKNOWN  # the only approach may not be used for alternate minima
+
+
+def test_country_not_recorded_is_unknown():
+    from dispatch_assistant.core.models import Approach
+    apps = [Approach("27", "ILS", "ILS 27", 200, 800, [], True, "CAT I")]
+    w = _alt(apps, "27008KT 9999 SCT040", "")
+    assert w.status == Status.UNKNOWN and any("country not recorded" in r for r in w.reasons)
+
+
+# ------------------------------------------------------------------ country from the bundled reference list
+
+def test_country_filled_from_reference_list(tmp_path):
+    from dispatch_assistant.data.database import Database
+    from dispatch_assistant.data.repository import Repository
+    repo = Repository(Database(tmp_path / "c.db"))
+    for code in ("CYYR", "KBOS", "BIKF", "TJSJ"):
+        repo.save_airport_header(AirportInfo(code, f"{code} test"))  # country left empty
+    repo.save_airport_header(AirportInfo("LLBG", "typed", country="Israel"))
+    assert repo.get_airport("CYYR").region == "CANADA" and "reference list" in repo.get_airport("CYYR").country_source
+    assert repo.get_airport("KBOS").region == "USA"
+    assert repo.get_airport("BIKF").country == "IS" and repo.get_airport("BIKF").region == ""
+    pr = repo.get_airport("TJSJ")  # US territory: not decided automatically
+    assert pr.country == "" and "US territory" in pr.country_source
+    assert repo.get_airport("LLBG").country == "Israel" and repo.get_airport("LLBG").country_source == ""
+
+
+def test_alternate_table_selection_is_explained():
+    from dispatch_assistant.core.models import Approach
+    apps = [Approach("27", "ILS", "ILS 27", 200, 800, [], True, "CAT I")]
+    w = _alt(apps, "27008KT 9999 SCT040", "CA")
+    assert any("Canada table selected: airport country 'CA'" in d for d in w.details)
+    w = _alt(apps, "27008KT 9999 SCT040", "IS")
+    assert any("CAAI table selected" in d for d in w.details + w.reasons)

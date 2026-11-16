@@ -110,8 +110,50 @@ def oma_rules() -> list[Rule]:
              logic_ref="minima.select_minima / check_wind",
              parameters={"dest_height_add_ft": 100, "dest_height_floor_ft": 300, "dest_vis_add_m": 750,
                          "dest_vis_floor_m": 1500, "alt_height_floor_ft": 300, "alt_vis_floor_m": 1500,
-                         "max_crosswind_kt": 25, "cat23_allowed": False},
-             verification_status=V.DRAFT, severity=Sev.CRITICAL, notes="PDF p.342 (OM-A 10-54)."),
+                         "max_crosswind_kt": 25, "cat23_allowed": False, "vis_rvr_conversion_allowed": False},
+             verification_status=V.DRAFT, severity=Sev.CRITICAL,
+             notes="PDF p.342 (OM-A 10-54). 'Visibility / RVR conversion shall not be used' -> requirements are "
+                   "compared as visibility (no 10.1.5.2.8 credit)."),
+        Rule("OMA-10.1.5.2.3-01", "Non-precision landing minima - lowest values and equipment penalties",
+             "Lowest MDH: LLZ only 250 ft, VOR 300 ft, VOR/DME 250 ft, NDB 300 ft (or OCH, whichever higher). "
+             "Minimum values (MDH / visibility / TDZ RVR): Cat C basic 400 ft / 1600 m / 1600 m, intermediate 400 ft "
+             "/ 1200 m / 1200 m, full 320 ft / 800 m / 800 m; Cat D basic and intermediate 400 ft / 1600 / 1600, full "
+             "320 ft / 1600 / 1600. Facility classes: full ALS 720 m or more, intermediate 420-719 m, basic less "
+             "than 420 m (HI/MI), nil. Note 1: NDB with ALS inoperative +400 m. Note 2: LOC/VOR/LDA with ALS "
+             "inoperative +800 m. Note 3: LOC/VOR/LDA with HIRL or REIL inoperative +400 m. Note 4: NDB lowest "
+             "visibility 1200 m. Note 5: LOC with FAF and MM lowest visibility 1200 m.",
+             Src.OMA, "Weather", chapter="10.1.5 Aerodrome Operating Minima", section="10.1.5.2.3", **CH10,
+             logic_ref="landing_minima._npa",
+             parameters={"lowest_mdh_by_navaid": {"LLZ": 250, "VOR": 300, "VOR/DME": 250, "NDB": 300},
+                         "class_minima": {"C": {"BASIC": [400, 1600, 1600], "INTERMEDIATE": [400, 1200, 1200],
+                                                "FULL": [320, 800, 800]},
+                                          "D": {"BASIC": [400, 1600, 1600], "INTERMEDIATE": [400, 1600, 1600],
+                                                "FULL": [320, 1600, 1600]}},
+                         "ndb_min_vis_m": 1200, "loc_faf_mm_min_vis_m": 1200,
+                         "penalties": {"ALS": {"NDB": 400, "LLZ": 800, "VOR": 800, "VOR/DME": 800, "LDA": 800},
+                                       "HIRL_REIL": {"LLZ": 400, "VOR": 400, "VOR/DME": 400, "LDA": 400}}},
+             verification_status=V.DRAFT, severity=Sev.CRITICAL,
+             notes="PDF p.326-328 (OM-A 10-38..40), tables verified on page images 2026-11-16. Applied as 'higher of "
+                   "published and OM-A' (operator decision). Unknown facility class -> Basic (conservative)."),
+        Rule("OMA-10.1.5.2.4-01", "CAT I landing minima - lowest values and equipment penalties",
+             "Multi-engine airplanes CAT C: DH 200 ft; RVR 550 m (full) / 800 m (intermediate) / 1200 m (basic); "
+             "visibility 800 / 800 / 1200 m. DH not lower than OCH. Note 4: for each 50 ft increase in DH, RVR +135 m "
+             "and visibility +200 m. Note 5: OM or MM inoperative +50 ft HAT and up to 800 m. Note 6: ALS "
+             "inoperative +50 ft HAT and up to 1200 m. Note 7: HIRL or RCL or TDZL inoperative up to 800 m. Note 8: "
+             "RVR not available up to 800 m. USA: minimum 1/2 SM (800 m) or RVR 1800 ft (550 m).",
+             Src.OMA, "Weather", chapter="10.1.5 Aerodrome Operating Minima", section="10.1.5.2.4", **CH10,
+             logic_ref="landing_minima._cat1",
+             parameters={"table_categories": ["C"], "dh_min_ft": 200,
+                         "rvr_m": {"FULL": 550, "INTERMEDIATE": 800, "BASIC": 1200},
+                         "vis_m": {"FULL": 800, "INTERMEDIATE": 800, "BASIC": 1200},
+                         "per_50ft": {"rvr_m": 135, "vis_m": 200},
+                         "penalties": {"OM_MM": {"ft": 50, "m": 800}, "ALS": {"ft": 50, "m": 1200},
+                                       "LIGHTS": {"m": 800}, "RVR_NA": {"m": 800}},
+                         "up_to": "full_amount"},
+             verification_status=V.DRAFT, severity=Sev.CRITICAL,
+             notes="PDF p.330-333 (OM-A 10-42..45), table verified on page image 2026-11-16. Operator decisions "
+                   "2026-11-16: 'up to' = full amount; higher of published and OM-A; note 4 counted in complete 50 ft "
+                   "steps; note 4 together with a +50 ft equipment penalty -> flagged for review, not added."),
 
         # ------------------------------------------------------------------ planning period / TAF
         Rule("OMA-10.1.5.4-01", "Planning period at destination and alternates",
@@ -191,8 +233,12 @@ def oma_rules() -> list[Rule]:
              **CH10, jurisdictions=["USA"], logic_ref="minima",
              parameters={"one_facility": {"ceiling_add_ft": 400, "vis_add_m": 1600},
                          "two_facilities": {"ceiling_add_ft": 200, "vis_add_m": 800},
-                         "cat2": {"ceiling_ft": 300, "vis_m": 1200}, "cat3": {"ceiling_ft": 200, "vis_m": 550}},
-             verification_status=V.DRAFT, notes="PDF p.344-346 (OM-A 10-56..58)."),
+                         "cat2": {"ceiling_ft": 300, "vis_m": 1200, "rvr_m": 1200},
+                         "cat3": {"ceiling_ft": 200, "vis_m": 800, "rvr_m": 550}},
+             verification_status=V.DRAFT,
+             notes="PDF p.344-346 (OM-A 10-56..58), table verified on page image 2026-11-16. Visibility values "
+                   "are VISIBILITY (no VIS/RVR conversion credit); CAT II/III: visibility, or RVR when reported. "
+                   "CAT III corrected 2026-11-16 to 1/2 SM (800 m) or RVR 1800 ft (550 m)."),
         Rule("OMA-10.1.5.4-05", "Alternate weather minima - Canada",
              "Two or more usable precision approaches to separate suitable runways: 400-1 or 200-1/2 above lowest "
              "usable HAT and visibility, whichever is greater. One usable precision approach: 600-2 or 300-1 "
@@ -203,7 +249,10 @@ def oma_rules() -> list[Rule]:
              parameters={"two_precision": {"base_ceiling_ft": 400, "base_vis_m": 1609, "add_ft": 200, "add_m": 805},
                          "one_precision": {"base_ceiling_ft": 600, "base_vis_m": 3219, "add_ft": 300, "add_m": 1609},
                          "npa_only": {"base_ceiling_ft": 800, "base_vis_m": 3219, "add_ft": 300, "add_m": 1609}},
-             verification_status=V.DRAFT, notes="PDF p.346 (OM-A 10-58). 1 SM = 1609 m."),
+             verification_status=V.DRAFT,
+             notes="PDF p.346 (OM-A 10-58), table verified on page image 2026-11-16. 1 SM = 1609 m (no metric value "
+                   "in the OM-A). Ground visibility (no VIS/RVR conversion credit). Each approach evaluated with its "
+                   "own HAT and visibility; the lowest usable one is used."),
         Rule("OMA-10.1.5.4-06", "Destination alternate requirement / dispatch without alternate",
              "At least one destination alternate forecast at or above alternate minima is required for each IFR "
              "flight unless (a) planned flight time does not exceed 6 hours AND two separate runways are available "

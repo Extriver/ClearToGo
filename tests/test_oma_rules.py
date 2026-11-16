@@ -26,16 +26,27 @@ APPROVED = {"A320": {"list": "TEST LIST", "rows": [1], "markings": [], "issues":
             "A330": {"list": "TEST LIST", "rows": [1], "markings": [], "issues": [], "needs_review": False}}
 
 
+def _full(apps):
+    """Test approaches are fictional: give them a full facility class and RVR kind unless a test sets them, so
+    tests of other rules are not affected by the OM-A lowest-minima floors (tested separately)."""
+    for a in apps or []:
+        a.approach_lighting = a.approach_lighting or "FULL"
+        a.vis_kind = a.vis_kind or "RVR"
+    return apps
+
+
 def ap(icao, country="Testland", rff=9, rwys=None, apps=None, cat="A", uses=("DESTINATION", "ALTERNATE"),
        approvals=None, **kw):
+    if apps is not None:
+        _full(apps)
     return AirportInfo(
         icao=icao, name=f"TEST {icao} (FICTIONAL)", country=country, operating_hours="H24", rff_category=rff,
         oma_category=cat, authorized_uses=list(uses), elevation_ft=100,
         type_approvals=dict(APPROVED if approvals is None else approvals), approval_lists_loaded=["A320", "A330"],
         runways=rwys if rwys is not None else [Runway("09", 90, 3000, 45, 3000, 3000, 3000, 3000, "", "HIRL CL RCLM"),
                                                 Runway("27", 270, 3000, 45, 3000, 3000, 3000, 3000, "", "HIRL CL RCLM")],
-        approaches=apps if apps is not None else [Approach("27", "ILS", "ILS 27", 200, 550, [], True, "CAT I"),
-                                                  Approach("27", "RNP", "RNP 27", 400, 1200, [], False, "NPA")],
+        approaches=apps if apps is not None else _full([Approach("27", "ILS", "ILS 27", 200, 550, [], True, "CAT I"),
+                                                        Approach("27", "RNP", "RNP 27", 400, 1200, [], False, "NPA")]),
         **kw)
 
 
@@ -378,7 +389,9 @@ def test_company_max_windspeed():
 
 def test_a330_has_no_cat23_credit():
     apps = [Approach("27", "ILS", "ILS 27 CAT I", 200, 550, [], True, "CAT I"),
-            Approach("27", "ILS", "ILS 27 CAT II", 100, 300, [], True, "CAT II")]
+            Approach("27", "ILS", "ILS 27 CAT II", 100, 300, [], True, "CAT II", vis_kind="VIS")]
+    # (CAT II minimum given as visibility here: an RVR minimum cannot be checked against a TAF - no conversion
+    # for CAT II/III, OM-A 10.1.5.2.8 - which is tested in test_approach_minima.py)
     airports, data = base(DEST=ap("DEST", apps=apps))
     data["DEST"] = (data["DEST"][0], taf("DEST", "27005KT 0400 FG VV001"), "NIL")
     # A320 with qualified crew: CAT II (300 m) usable -> VALID

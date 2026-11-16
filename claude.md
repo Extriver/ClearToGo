@@ -38,6 +38,9 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
 - Planning minima logic lives in `engine/minima.py` (options are evaluated; best one used).
 - Published approach minima (manual Jeppesen entries) live in the Approach Minima Database (`ApproachChart`/`ChartMinima`,
   `engine/charts.py`). They are landing minima only; keep VIS and RVR separate (`core/units.py`, OMA-10.1.5.2.8-01).
+- Minima order (one engine): published -> OM-A lowest minima + NOTAM equipment penalties (`engine/landing_minima.py`)
+  -> planning increments by purpose (`engine/minima.py`) -> forecast comparison (`checks._compare`). Record every
+  step (CalcStep with rule ref); undefined interactions are flagged for review, never combined silently.
 - New rule IDs: `OMA-<section>-<nn>` for OM-A rules.
 - Default rules sync into the DB at start: new rules are inserted, unedited DEMO/PLACEHOLDER rules are updated or
   superseded, and operator-edited rules are never overwritten.

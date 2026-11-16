@@ -31,6 +31,7 @@ class NotamCategory(str, Enum):
     NAVAID_OUTAGE = "Navaid outage (VOR/DME/NDB)"
     GNSS = "GNSS / RNP"
     LIGHTING = "Lighting / PAPI / VASI"
+    APPROACH_AID = "Approach aid (marker beacon / RVR)"
     APPROACH_PROCEDURE = "Instrument approach procedure"
     MINIMA_CHANGE = "Operating minima change"
     OBSTACLE = "Obstacle / crane"
@@ -76,6 +77,14 @@ Q_SUBJECT = {
     "LA": NotamCategory.LIGHTING,
     "LR": NotamCategory.LIGHTING,
     "LC": NotamCategory.LIGHTING,
+    "LH": NotamCategory.LIGHTING,
+    "LE": NotamCategory.LIGHTING,
+    "LI": NotamCategory.LIGHTING,
+    "LZ": NotamCategory.LIGHTING,
+    "LT": NotamCategory.LIGHTING,
+    "IO": NotamCategory.APPROACH_AID,
+    "IM": NotamCategory.APPROACH_AID,
+    "II": NotamCategory.APPROACH_AID,
     "PI": NotamCategory.APPROACH_PROCEDURE,
     "PM": NotamCategory.MINIMA_CHANGE,
     "OB": NotamCategory.OBSTACLE,
@@ -104,6 +113,9 @@ KEYWORD_RULES: list[tuple[re.Pattern, NotamCategory]] = [
     (re.compile(r"\b(DE-?ICING|ANTI-?ICING)\b"), NotamCategory.DEICING),
     (re.compile(r"\bRWY\s*\d{2}[LCR]?(/\d{2}[LCR]?)?\s+(IS\s+)?CLSD\b"), NotamCategory.RUNWAY_CLOSURE),
     (re.compile(r"\b(TORA|TODA|ASDA|LDA|DECLARED\s+DIST)"), NotamCategory.DECLARED_DISTANCES),
+    # marker beacons / RVR equipment before the ILS rule: 'ILS RWY 26 OM U/S' is not an ILS outage
+    (re.compile(r"\b(OM|MM|OUTER\s+MARKER|MIDDLE\s+MARKER|INNER\s+MARKER|RVR)\b.*"
+                r"\b(U/S|UNSERVICEABLE|OUT OF SERVICE|OTS|NOT AVBL|NOT AVAILABLE|INOP)\b"), NotamCategory.APPROACH_AID),
     (re.compile(r"\b(ILS|LOC|LLZ|GP|GLIDE\s?PATH)\b.*\b(U/S|UNSERVICEABLE|OUT OF SERVICE|OTS|NOT AVBL)\b"),
      NotamCategory.ILS_OUTAGE),
     (re.compile(r"\b(VOR|DME|NDB|TACAN|VORTAC)\b.*\b(U/S|UNSERVICEABLE|OUT OF SERVICE|OTS|NOT AVBL)\b"),

@@ -112,3 +112,14 @@ def parse_entry(text: str, default_vis_unit: str = "M") -> Optional[Visibility]:
     if kind == "VIS" and unit not in VIS_UNITS:
         return None
     return make_visibility(kind, m["val"], unit)
+
+
+def split_entry(text: str, default_vis_unit: str = "M") -> Optional[tuple[str, str, str]]:
+    """Like parse_entry, but returns (kind, value as written, unit) for storing a published minimum."""
+    t = (text or "").strip().upper()
+    m = _ENTRY.match(t)
+    if not m or parse_entry(text, default_vis_unit) is None:
+        return None
+    unit = m["unit"] or ("M" if m["rvr"] else default_vis_unit)
+    kind = "RVR" if (m["rvr"] or unit == "FT") else "VIS"
+    return kind, m["val"], unit

@@ -168,6 +168,49 @@ See git history and `docs/ARCHITECTURE.md`.
   alternate: Weather / Approach / NOTAM / Overall.
 - Approaches without runway records are CONDITIONAL (runway availability not verified) instead of being dropped.
 
+### Done in stage 10b (USA / Canada alternate tables re-checked, OM-A p.344-346)
+- USA CAT III corrected: 1/2 SM (800 m) visibility, or RVR 1800 ft (550 m) only when an RVR is reported (was 550 m
+  for any visibility). CAT II: 3/4 SM (1200 m) or reported RVR 4000 ft (1200 m).
+- USA / Canada tables compare VISIBILITY (no 10.1.5.2.8 conversion credit, the tables speak of visibility).
+- Canada: each approach evaluated with its own HAT and visibility (no mixing of approaches).
+- Approach Minima page: "Alternate minima NOT authorised" flag (excluded from alternate tables, p.344 note).
+- Destination alternate with no country recorded -> UNKNOWN (table cannot be selected) instead of the CAAI table.
+
+### Done in stage 11 (integrated minima engine: landing layer, equipment penalties, transparency)
+- One engine, layers recorded step by step with rule references (`engine/landing_minima.py`):
+  published -> OM-A lowest minima (NPA 10.1.5.2.3: lowest MDH per navaid, MDH / VIS / RVR per facility class, NDB and
+  LOC FAF+MM 1200 m; CAT I 10.1.5.2.4: DH 200, RVR/VIS per class, note 4 per 50 ft) -> equipment penalties from the
+  pasted NOTAMs (ALS, HIRL, REIL, RCL, TDZL, OM, MM, RVR; NPA notes 1-3, CAT I notes 5-8) = landing minimum ->
+  planning layer by purpose (destination / alternate CAAI-USA-Canada / take-off alternate / EDTO) -> TAF comparison.
+- NOTAM analysis detects landing-minima equipment outages per runway (Q-code + text, restored NOTAMs ignored); marker
+  beacon NOTAMs are no longer mistaken for ILS outages.
+- Inexperienced captain: no VIS/RVR conversion (10.1.5.2.10) - compared as visibility.
+- Approach Minima page: approach light facility class (Full / Intermediate / Basic / Nil) and "LOC with FAF + MM".
+- Report: per airport "Minima calculation" (PUBLISHED / OM-A FLOOR / EQUIPMENT / REVIEW / LANDING / PLANNING /
+  FORECAST / RESULT) and SUITABLE / SUITABLE (with conditions) / NOT SUITABLE / INSUFFICIENT DATA.
+- Rules OMA-10.1.5.2.3-01, OMA-10.1.5.2.4-01 (DRAFT, tables verified on page images). Register Q23-Q28.
+- Legacy approaches (Runways & minima editor) have no facility class -> Basic assumed (shown in the calculation).
+
+### Done in stage 11b (country determined automatically)
+- Airport country not entered -> taken from the bundled OurAirports reference list (ISO code, ~19,000 airports),
+  used only to select the OM-A USA / Canada / CAAI provisions; a typed country always wins. US territories are not
+  assigned automatically (Q29). The weather check states which table was selected and why.
+- Approach Minima page: a new ICAO fills name / country / region from the reference list.
+
+### Done in stage 12 (Dispatch Flow - operator request 2026-11-17)
+- New main page **Dispatch Flow**: 1 flight (registration selects the type from OM-A 2.3.3) -> 2 destination
+  alternates (arrival +/- 1 h) -> 3 EDTO? opens airports + WX windows -> 4 paste all weather / NOTAMs (company format)
+  -> 5 approach per airport (saved, or "Enter approach..." as printed on the chart; saved to the Approach Minima
+  Database; airport record created with name / country from the reference list) -> Calculate.
+- Result: one line per airport (role, result, final minima, worst forecast, window) + "EDTO: GO / NO-GO"; selecting
+  a line shows why, conditions and the full minima calculation.
+- Result decided only by: departure take-off minima; weather vs final planning minima; approach usable (NOTAM
+  ILS / navaid / runway closures, landing-minima review flags); airport / runway closed; RFF (not recorded ->
+  condition). Airport data, hours, commander, regulatory and authorisation checks do not affect it
+  (`engine/flow.py`). The detailed Flight Assessment page is kept for full checks.
+- Engine: chosen approach per airport for any role (`Flight.planned_approaches`, `charts.chart_snapshot`);
+  weather check exports the final planning minima and worst forecast.
+
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.
 - **Airport data:** 238 authorised airports have no runway/approach/RFF data in the database yet.

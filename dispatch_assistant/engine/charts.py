@@ -49,8 +49,29 @@ def chart_approach(chart: ApproachChart, cat: str, elevation_ft: Optional[int]) 
     src = ", ".join(x for x in (f"Jeppesen {chart.chart_ref}" if chart.chart_ref else "Jeppesen (no chart ref)",
                                 chart.chart_date, f"CAT {cat}", how) if x)
     return Approach(chart.runway, chart.approach_type, f"{chart.label} (CAT {cat})", h, vis.metres, [],
-                    chart.oma_category in PRECISION, chart.oma_category, True, vis_kind=vis.kind,
-                    vis_text=vis.original, lighting_class=chart.lighting_class, source=src), ""
+                    chart.oma_category in PRECISION, chart.oma_category, chart.alternate_minima_authorized,
+                    vis_kind=vis.kind, vis_text=vis.original, lighting_class=chart.lighting_class, source=src,
+                    approach_lighting=chart.approach_lighting, faf_mm=chart.faf_mm), ""
+
+
+def chart_snapshot(chart: ApproachChart, cat: str, elevation_ft: Optional[int]) -> Optional[dict]:
+    """Published minima of one saved approach for aircraft category ``cat``, as stored with the flight (so the
+    assessment record keeps the values used even if the chart entry is edited later). None if incomplete."""
+    m = chart.minima_for(cat)
+    if m is None:
+        return None
+    h, how = chart_height(chart, m, elevation_ft)
+    vis = m.visibility() or m.rvr()
+    if h is None or vis is None:
+        return None
+    src = ", ".join(x for x in (f"Jeppesen {chart.chart_ref}" if chart.chart_ref else "Jeppesen", chart.chart_date,
+                                f"CAT {cat}", how,
+                                f"verified {chart.last_verified}" if chart.last_verified else "NOT VERIFIED") if x)
+    return {"approach": chart.oma_category, "runway": chart.runway, "min_ft": h, "vis_m": vis.metres,
+            "vis_kind": vis.kind, "vis_text": vis.original, "lighting_class": chart.lighting_class,
+            "approach_type": chart.approach_type, "label": f"{chart.label} (CAT {cat})", "source": src,
+            "chart_id": chart.id, "approach_lighting": chart.approach_lighting, "faf_mm": chart.faf_mm,
+            "alternate_minima_authorized": chart.alternate_minima_authorized}
 
 
 def apply_charts(airport: Optional[AirportInfo], cat: str) -> tuple[Optional[AirportInfo], list[str]]:

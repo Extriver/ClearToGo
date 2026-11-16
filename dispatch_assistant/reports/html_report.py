@@ -8,7 +8,7 @@ from __future__ import annotations
 
 from html import escape
 
-from ..core.enums import AirportRole, CheckCategory, Status
+from ..core.enums import AirportRole, CheckCategory, Status, combine_status
 from ..core.models import AirportAssessment, CheckResult, FlightAssessment
 
 STATUS_COLORS = {
@@ -76,13 +76,60 @@ def _check_rows(checks: list[CheckResult]) -> str:
             "style='border-color:#243040; border-collapse:collapse;'>" + "".join(rows) + "</table>")
 
 
+SUITABILITY = {Status.VALID.value: "SUITABLE", Status.CONDITIONAL.value: "SUITABLE (with conditions)",
+               Status.INVALID.value: "NOT SUITABLE", Status.UNKNOWN.value: "INSUFFICIENT DATA",
+               Status.NOT_APPLICABLE.value: "N/A"}
+
+
+def suitability(status: str) -> str:
+    return SUITABILITY.get(status, status)
+
+
+def _minima_section(a: AirportAssessment) -> str:
+    """Calculation record: published -> OM-A floors -> equipment penalties -> planning (purpose) -> forecast."""
+    calc = a.flags.get("minima_calc") or []
+    wx = a.check(CheckCategory.WEATHER)
+    if not calc and not wx:
+        return ""
+    colors = {"PUBLISHED": "#8fb6e8", "OM-A FLOOR": "#c9d4e3", "EQUIPMENT": "#f5a623", "LANDING": "#2ecc71",
+              "REVIEW": "#ff9f43", "NOTE": "#8b98a9"}
+    rows = []
+    for c in calc:
+        rows.append(f"<tr><td colspan='3'><b>{escape(c['approach'])}</b> &nbsp; {badge(c['status'])}</td></tr>")
+        for st in c["steps"]:
+            rows.append(f"<tr><td width='14%' style='color:{colors.get(st['layer'], '#c9d4e3')};'>"
+                        f"{escape(st['layer'])}</td><td>{escape(st['text'])}</td>"
+                        f"<td width='16%'>{escape(st['ref'])}</td></tr>")
+    if wx:
+        applied = [d for d in wx.details if d.startswith("Minima applied")]
+        purpose = {"DESTINATION": "Destination (landing minima)", "DESTINATION_ALTERNATE": "Destination alternate",
+                   "TAKEOFF_ALTERNATE": "Take-off alternate", "EDTO_ALTERNATE": "EDTO en-route alternate",
+                   "DEPARTURE": "Departure"}.get(a.role.name, a.role.value)
+        plan_refs = [r for r in wx.rule_refs if r.startswith(("OMA-10.5", "OMA-10.1.5.4", "OMA-10.1.5.2",
+                                                                 "OMA-10.1.5.3"))]
+        for d in applied:
+            rows.append(f"<tr><td style='color:#2ecc71;'>PLANNING</td><td><b>{escape(purpose)}</b>: "
+                        f"{escape(d.split(': ', 1)[-1])}</td><td>{escape(', '.join(plan_refs))}</td></tr>")
+        fc = [x for x in wx.reasons + wx.details if x.startswith(("TAF", "METAR (current)"))]
+        for x in fc:
+            rows.append(f"<tr><td style='color:#8fb6e8;'>FORECAST</td><td>{escape(x)}</td><td></td></tr>")
+        result = combine_status([wx.status] + [Status(c["status"]) for c in calc])
+        why = wx.reasons[0] if wx.reasons and wx.status != Status.VALID else             next((r for c in calc for r in c["reasons"]), "")
+        rows.append(f"<tr><td><b>RESULT</b></td><td>{badge(result.value)} <b>{escape(suitability(result.value))}"
+                    f"</b>" + (f" - {escape(why)}" if why and result != Status.VALID else "") + "</td><td></td></tr>")
+    return ("<h3>Minima calculation</h3><table width='100%' cellspacing='0' cellpadding='3' border='1' "
+            "style='border-color:#243040; border-collapse:collapse;'>" + "".join(rows) + "</table>")
+
+
 def _airport_section(a: AirportAssessment) -> str:
     h = [f"<a name='{escape(a.icao)}_{escape(a.role.name)}'></a>",
-         f"<h2>{escape(a.role.value)}: {escape(a.icao)} - {escape(a.airport_name)}</h2>",
+         f"<h2>{escape(a.role.value)}: {escape(a.icao)} - {escape(a.airport_name)} &nbsp; "
+         f"<span style='font-size:small;'>{escape(suitability(a.status.value))}</span></h2>",
          f"<p>Overall: {badge(a.status.value)} &nbsp; Implemented checks: {badge(a.implemented_checks_status.value)}"
          f" &nbsp; Assessed period: <b>{_dt(a.window_start)} - {_dt(a.window_end)}</b>"
          + (" &nbsp; <span style='color:#f5a623;'><b>DEMO DATA</b></span>" if a.is_demo_data else "") + "</p>",
          _check_rows(a.checks)]
+    h.append(_minima_section(a))
 
     h.append("<h3>Weather</h3>")
     if a.metar_raw:

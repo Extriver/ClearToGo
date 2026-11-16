@@ -31,9 +31,9 @@ def demo_airports() -> list[AirportInfo]:
                 Runway("27", 272, 3200, 45, 3200, 3400, 3200, 3000, "ASPHALT", "HIRL, CL, RCLM, ALS CAT I"),
             ],
             approaches=[
-                Approach("09", "ILS", "ILS Z RWY 09", 200, 550, ["IAL"], True, "CAT I"),
-                Approach("27", "ILS", "ILS RWY 27", 200, 550, ["IAZ"], True, "CAT I"),
-                Approach("27", "RNP", "RNP RWY 27 (LNAV)", 350, 1200, [], False, "NPA"),
+                Approach("09", "ILS", "ILS Z RWY 09", 200, 550, ["IAL"], True, "CAT I", approach_lighting="FULL", vis_kind="RVR"),
+                Approach("27", "ILS", "ILS RWY 27", 200, 550, ["IAZ"], True, "CAT I", approach_lighting="FULL", vis_kind="RVR"),
+                Approach("27", "RNP", "RNP RWY 27 (LNAV)", 350, 1200, [], False, "NPA", approach_lighting="FULL", vis_kind="RVR"),
             ],
         ),
         AirportInfo(
@@ -45,9 +45,9 @@ def demo_airports() -> list[AirportInfo]:
                 Runway("30", 298, 2800, 45, 2800, 2800, 2800, 2700, "ASPHALT", "HIRL, RCLM, SALS"),
             ],
             approaches=[
-                Approach("12", "ILS", "ILS RWY 12", 200, 550, ["IBR"], True, "CAT I"),
-                Approach("30", "RNP", "RNP RWY 30 (LNAV)", 420, 1500, [], False, "NPA"),
-                Approach("30", "VOR", "VOR RWY 30", 480, 1600, ["BRV"], False, "NPA"),
+                Approach("12", "ILS", "ILS RWY 12", 200, 550, ["IBR"], True, "CAT I", approach_lighting="FULL", vis_kind="RVR"),
+                Approach("30", "RNP", "RNP RWY 30 (LNAV)", 420, 1500, [], False, "NPA", approach_lighting="FULL", vis_kind="RVR"),
+                Approach("30", "VOR", "VOR RWY 30", 480, 1600, ["BRV"], False, "NPA", approach_lighting="FULL", vis_kind="RVR"),
             ],
         ),
         AirportInfo(
@@ -59,9 +59,9 @@ def demo_airports() -> list[AirportInfo]:
                 Runway("24", 238, 2600, 45, 2600, 2600, 2600, 2450, "CONCRETE", "HIRL, CL, RCLM, ALS CAT I"),
             ],
             approaches=[
-                Approach("24", "ILS", "ILS RWY 24", 200, 550, ["ICH"], True, "CAT I"),
-                Approach("24", "RNP", "RNP RWY 24 (LNAV)", 360, 1300, [], False, "NPA"),
-                Approach("06", "VOR", "VOR RWY 06", 500, 1800, ["CHV"], False, "NPA"),
+                Approach("24", "ILS", "ILS RWY 24", 200, 550, ["ICH"], True, "CAT I", approach_lighting="FULL", vis_kind="RVR"),
+                Approach("24", "RNP", "RNP RWY 24 (LNAV)", 360, 1300, [], False, "NPA", approach_lighting="FULL", vis_kind="RVR"),
+                Approach("06", "VOR", "VOR RWY 06", 500, 1800, ["CHV"], False, "NPA", approach_lighting="FULL", vis_kind="RVR"),
             ],
         ),
         AirportInfo(
@@ -73,8 +73,8 @@ def demo_airports() -> list[AirportInfo]:
                 Runway("35", 352, 2400, 45, 2400, 2400, 2400, 2300, "ASPHALT", "MIRL, RCLM"),
             ],
             approaches=[
-                Approach("35", "RNP", "RNP RWY 35 (LNAV)", 300, 1000, [], False, "NPA"),
-                Approach("17", "NDB", "NDB RWY 17", 650, 2000, ["DL"], False, "NPA"),
+                Approach("35", "RNP", "RNP RWY 35 (LNAV)", 300, 1000, [], False, "NPA", approach_lighting="FULL", vis_kind="RVR"),
+                Approach("17", "NDB", "NDB RWY 17", 650, 2000, ["DL"], False, "NPA", approach_lighting="FULL", vis_kind="RVR"),
             ],
         ),
     ]
@@ -99,10 +99,10 @@ def oma_aircraft() -> list[AircraftType]:
 def demo_aircraft() -> list[AircraftType]:
     return [
         AircraftType("DMO1", "DEMO TWIN JET (FICTIONAL)", 2, max_crosswind_kt=30, max_tailwind_kt=10,
-                     min_runway_length_m=2000, min_runway_width_m=30, required_rff_category=7, is_demo=True,
+                     min_runway_length_m=2000, min_runway_width_m=30, required_rff_category=7, is_demo=True, approach_category="C",
                      data_source=DEMO_DATA_SOURCE_LABEL),
         AircraftType("DMO2", "DEMO WIDEBODY (FICTIONAL)", 2, max_crosswind_kt=35, max_tailwind_kt=10,
-                     min_runway_length_m=2700, min_runway_width_m=45, required_rff_category=9, is_demo=True,
+                     min_runway_length_m=2700, min_runway_width_m=45, required_rff_category=9, is_demo=True, approach_category="C",
                      data_source=DEMO_DATA_SOURCE_LABEL),
     ]
 

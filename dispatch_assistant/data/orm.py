@@ -65,6 +65,9 @@ class ApproachChartRow(Base):
     chart_date: Mapped[str] = mapped_column(String(40), default="")
     last_verified: Mapped[Optional[date]] = mapped_column(Date, nullable=True)
     needs_verification: Mapped[bool] = mapped_column(Boolean, default=False)
+    alternate_minima_authorized: Mapped[bool] = mapped_column(Boolean, default=True)
+    approach_lighting: Mapped[str] = mapped_column(String(14), default="")
+    faf_mm: Mapped[bool] = mapped_column(Boolean, default=False)
     updated_at: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     airport: Mapped[AirportRow] = relationship(back_populates="charts")
     minima: Mapped[list["ChartMinimaRow"]] = relationship(back_populates="chart", cascade="all, delete-orphan",
@@ -212,6 +215,7 @@ class FlightRow(Base):
     edto_exp: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
     edto_alternate_windows: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, info={"json": "object"})
     edto_alternate_minima: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, info={"json": "object"})
+    planned_approaches: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, info={"json": "object"})
 
 
 class OperationalDataRow(Base):

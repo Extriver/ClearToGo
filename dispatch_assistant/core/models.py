@@ -96,6 +96,10 @@ class Approach:
     vis_text: str = ""  # original published value, e.g. "RVR 1800 FT", "1/2 SM"
     lighting_class: str = ""  # OM-A 10.1.5.2.8 lighting row: HI / OTHER / NONE / "" unknown
     source: str = ""  # chart reference / date / aircraft category the values come from
+    # OM-A 10.1.5.2.3 / 10.1.5.2.4 facility class: FULL (ALS >= 720 m) / INTERMEDIATE (420-719 m) /
+    # BASIC (< 420 m) / NIL / "" not entered
+    approach_lighting: str = ""
+    faf_mm: bool = False  # LOC approach with FAF and middle marker (OM-A 10.1.5.2.3 note 5)
 
     def __post_init__(self) -> None:
         if not self.category:
@@ -179,6 +183,9 @@ class ApproachChart:
     needs_verification: bool = False
     minima: list[ChartMinima] = field(default_factory=list)
     id: Optional[int] = None
+    alternate_minima_authorized: bool = True  # False: chart says alternate minima not authorised (OM-A 10.1.5.4)
+    approach_lighting: str = ""  # FULL / INTERMEDIATE / BASIC / NIL / "" (OM-A 10.1.5.2.3 / 10.1.5.2.4)
+    faf_mm: bool = False
 
     @property
     def label(self) -> str:
@@ -221,6 +228,7 @@ class AirportInfo:
     # Approach Minima Database. ops_region is an INPUT CONVENTION only (default units) - it never drives
     # regulatory applicability (USA / Canada OM-A provisions stay keyed on the country, see ``region``).
     ops_region: str = ""
+    country_source: str = ""  # "" = entered in the record; otherwise where the country came from (reference list)
     vis_unit_default: str = ""  # M / KM / SM
     rvr_unit_default: str = ""  # M / FT
     charts: list[ApproachChart] = field(default_factory=list)
@@ -294,6 +302,8 @@ class Flight:
     # planned approach at each EDTO alternate, entered by the dispatcher (used when the airport database has no
     # minima): {"approach": "CAT I" | "NPA" | "CIRCLING", "runway": "26", "min_ft": DH/MDH, "vis_m": visibility}
     edto_alternate_minima: dict[str, dict] = field(default_factory=dict)
+    # approach chosen per airport in the Dispatch Flow (same snapshot format; any role except departure)
+    planned_approaches: dict[str, dict] = field(default_factory=dict)
 
     @property
     def commander_inexperienced(self) -> Optional[bool]:

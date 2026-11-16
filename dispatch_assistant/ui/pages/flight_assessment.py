@@ -218,7 +218,7 @@ class FlightAssessmentPage(QWidget):
             self.edto_table.horizontalHeaderItem(i).setToolTip(tip)
         hh = self.edto_table.horizontalHeader()
         hh.setMinimumSectionSize(30)
-        for i, w in enumerate((42, 40, 40, 86, 34, 50, 74)):
+        for i, w in enumerate((42, 40, 40, 86, 44, 64, 74)):
             hh.setSectionResizeMode(i, QHeaderView.ResizeMode.Interactive)
             self.edto_table.setColumnWidth(i, w)
         hh.setSectionResizeMode(len(EDTO_COLS) - 1, QHeaderView.ResizeMode.Stretch)
@@ -555,7 +555,7 @@ class FlightAssessmentPage(QWidget):
             return {"approach": sel.oma_category, "runway": sel.runway, "min_ft": h, "vis_m": vis.metres,
                     "vis_kind": vis.kind, "vis_text": vis.original, "lighting_class": sel.lighting_class,
                     "approach_type": sel.approach_type, "label": f"{sel.label} (CAT C)", "source": src,
-                    "chart_id": sel.id}
+                    "chart_id": sel.id, "approach_lighting": sel.approach_lighting, "faf_mm": sel.faf_mm}
         dh = self._edto_cell(row, C_DH)
         ap = self._edto_airport(self._edto_cell(row, C_ICAO))
         vis = parse_entry(self._edto_cell(row, C_VIS), (ap.vis_unit_default if ap else "") or "M")
@@ -582,9 +582,20 @@ class FlightAssessmentPage(QWidget):
         return self._rules_cache
 
     def _edto_planning(self, m: dict) -> tuple[Optional[tuple[int, int, str]], str]:
-        """EDTO dispatch minima for a planned approach + the forecast visibility needed if the minimum is an RVR."""
+        """EDTO dispatch minima for a planned approach (after the OM-A lowest minima, before NOTAM equipment
+        penalties) + the forecast visibility needed if the minimum is an RVR."""
+        from ...core.models import Approach
+        from ...engine.landing_minima import compute_landing_minima
         from ...engine.minima import conversion_factor, edto_dispatch_minima
-        r = edto_dispatch_minima(m["approach"], m["min_ft"], m["vis_m"], self._edto_rules())
+        ap = Approach(m.get("runway", ""), m.get("approach_type") or "", m.get("label") or "planned", m["min_ft"],
+                      m["vis_m"], [], m["approach"] in ("CAT I", "CAT II", "CAT III"), m["approach"],
+                      vis_kind=m.get("vis_kind", "VIS"), approach_lighting=m.get("approach_lighting", ""),
+                      faf_mm=bool(m.get("faf_mm")))
+        lm = compute_landing_minima(ap, "C", {}, self._edto_rules())
+        h, v = lm.approach.minimum_height_ft, lm.approach.minimum_visibility_m
+        r = edto_dispatch_minima(m["approach"], h, v, self._edto_rules())
+        if r and (h, v) != (m["min_ft"], m["vis_m"]):
+            r = (r[0], r[1], r[2] + f"; OM-A lowest minima applied first: {h} ft / {v} m")
         if not r or m.get("vis_kind") != "RVR":
             return r, ""
         f, note = conversion_factor(self._edto_rules(), m["approach"], m.get("lighting_class", ""))

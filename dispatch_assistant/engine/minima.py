@@ -47,6 +47,8 @@ class MinimaOption:
     vis_kind: str = ""
     rvr_factor: Optional[float] = None  # VIS -> RVR factor allowed for this option; None = conversion not allowed
     vis_note: str = ""
+    # alternative RVR requirement, used only when an RVR is REPORTED (e.g. USA CAT III: 1/2 SM or RVR 1800 ft)
+    rvr_alt_m: Optional[int] = None
 
     @property
     def vis_label(self) -> str:
@@ -144,6 +146,22 @@ def _planning_options(ctx: AirportContext) -> MinimaResult:
         return _landing_options(ctx)
     if role == AirportRole.EDTO_ALTERNATE:
         return _edto_options(ctx)
+    if ctx.airport is not None and not ctx.airport.country.strip():
+        # the OM-A gives separate USA / Canada alternate tables, keyed on the airport country (SYS-001)
+        res = MinimaResult("ALTERNATE", "OM-A 10.1.5.4 alternate weather minima", rule_refs=[R_ALT, R_USA, R_CAN])
+        res.problems.append(f"{ctx.icao}: country not recorded - the alternate minima table (CAAI / USA / Canada, "
+                            "OM-A 10.1.5.4) cannot be selected. Enter the country in the airport record"
+                            + (f" ({ctx.airport.country_source})." if ctx.airport.country_source else "."))
+        return res
+    res = _alternate_table(ctx)
+    if ctx.airport is not None:
+        table = {"USA": "USA", "CANADA": "Canada"}.get(ctx.airport.region, "CAAI")
+        src = f", {ctx.airport.country_source}" if ctx.airport.country_source else ", airport record"
+        res.problems.insert(0, f"{table} table selected: airport country '{ctx.airport.country}'{src}.")
+    return res
+
+
+def _alternate_table(ctx: AirportContext) -> MinimaResult:
     region = ctx.airport.region if ctx.airport else ""
     if region == "USA":
         return _usa_alternate(ctx)
@@ -176,8 +194,20 @@ def apply_vis_kind(ctx: AirportContext, res: MinimaResult) -> None:
     """Tell each option whether its visibility value is a VIS or an RVR requirement (from the approaches it is
     based on). If any of its approaches is RVR-based, the option is treated as an RVR requirement."""
     by_label = {ap.label: ap for ap in ctx.available_approaches}
+    no_conv = ctx.flight.commander_inexperienced and not ctx.rules.param(R_INEXP, "vis_rvr_conversion_allowed", False)
     for opt in res.options:
         aps = [by_label[x] for x in opt.approaches if x in by_label]
+        if no_conv and opt.vis_kind != "VIS":
+            opt.vis_kind, opt.rvr_factor = "VIS", None
+            opt.description += " [inexperienced captain: compared as visibility, no VIS/RVR conversion (OM-A 10.1.5.2.10)]"
+            if R_INEXP not in res.rule_refs:
+                res.rule_refs.append(R_INEXP)
+            continue
+        if opt.vis_kind:  # set by the table itself (USA / Canada tables: visibility)
+            texts = [f"{ap.label}: published {ap.vis_text}" for ap in aps if ap.vis_text]
+            if texts:
+                opt.description += " [" + "; ".join(texts) + "]"
+            continue
         kinds = {ap.vis_kind for ap in aps}
         if "RVR" in kinds:
             opt.vis_kind = "RVR"
@@ -383,7 +413,7 @@ def _usa_alternate(ctx: AirportContext) -> MinimaResult:
         res.options.append(_inexperienced_alt(ctx, MinimaOption(
             ap.minimum_height_ft + one.get("ceiling_add_ft", 400), ap.minimum_visibility_m + one.get("vis_add_m", 1600),
             f"{ap.label}: one facility +{one.get('ceiling_add_ft', 400)} ft / +{one.get('vis_add_m', 1600)} m",
-            [ap.label]), res))
+            [ap.label], vis_kind="VIS"), res))
     straight = [ap for ap in base if ap.category in ("CAT I", "NPA")]
     for a, b in combinations(straight, 2):
         if _runway_number(a.runway) == _runway_number(b.runway):
@@ -393,14 +423,13 @@ def _usa_alternate(ctx: AirportContext) -> MinimaResult:
         res.options.append(_inexperienced_alt(ctx, MinimaOption(
             h + two.get("ceiling_add_ft", 200), v + two.get("vis_add_m", 800),
             f"{a.label} + {b.label}: two facilities, +{two.get('ceiling_add_ft', 200)} ft / "
-            f"+{two.get('vis_add_m', 800)} m to the higher minima", [a.label, b.label]), res))
+            f"+{two.get('vis_add_m', 800)} m to the higher minima", [a.label, b.label], vis_kind="VIS"), res))
     if cat23:
-        if any(ap.category == "CAT II" for ap in cands):
-            res.options.append(MinimaOption(c2.get("ceiling_ft", 300), c2.get("vis_m", 1200),
-                                            "usable CAT II ILS: 300 ft / 1200 m"))
-        if any(ap.category == "CAT III" for ap in cands):
-            res.options.append(MinimaOption(c3.get("ceiling_ft", 200), c3.get("vis_m", 550),
-                                            "usable CAT III ILS: 200 ft / RVR 550 m"))
+        for cat, row, dflt in (("CAT II", c2, (300, 1200, 1200)), ("CAT III", c3, (200, 800, 550))):
+            if any(ap.category == cat for ap in cands):
+                c, v, rv = row.get("ceiling_ft", dflt[0]), row.get("vis_m", dflt[1]), row.get("rvr_m", dflt[2])
+                res.options.append(MinimaOption(c, v, f"usable {cat} ILS: {c} ft / visibility {v} m or reported RVR "
+                                                f"{rv} m", vis_kind="VIS", rvr_alt_m=rv))
     return res
 
 
@@ -415,23 +444,26 @@ def _canada_alternate(ctx: AirportContext) -> MinimaResult:
     npa = [ap for ap in cands if ap.category in ("NPA", "CIRCLING")]
     p = lambda k: ctx.rules.param(R_CAN, k) or {}  # noqa: E731
 
-    def opt(row: dict, aps: list[Approach], label: str) -> MinimaOption:
-        h = min(ap.minimum_height_ft or 0 for ap in aps)
-        v = min(ap.minimum_visibility_m or 0 for ap in aps)
+    def opt(row: dict, ap: Approach, label: str) -> MinimaOption:
+        # each approach is evaluated with its OWN HAT and visibility (never the HAT of one approach combined with
+        # the visibility of another); the best option wins, i.e. the lowest usable approach is used
+        h, v = ap.minimum_height_ft or 0, ap.minimum_visibility_m or 0
         c = max(row["base_ceiling_ft"], h + row["add_ft"])
         vis = max(row["base_vis_m"], v + row["add_m"])
-        return MinimaOption(c, vis, f"{label}: {c} ft / {vis} m (greater of standard and HAT/visibility + increment)",
-                            [ap.label for ap in aps])
+        return MinimaOption(c, vis, f"{label}, {ap.label}: {c} ft / {vis} m (greater of standard and HAT/visibility "
+                            "+ increment; ground visibility)", [ap.label], vis_kind="VIS")
 
     separate = {rwy_phys.get(ap.runway, ap.runway) for ap in prec}
-    if len(separate) >= 2 and p("two_precision"):
-        res.options.append(_inexperienced_alt(ctx, opt(p("two_precision"), prec, "two+ precision, separate runways"),
-                                              res))
-    if prec and p("one_precision"):
-        res.options.append(_inexperienced_alt(ctx, opt(p("one_precision"), prec, "one usable precision approach"),
-                                              res))
-    if not prec and npa and p("npa_only"):
-        res.options.append(_inexperienced_alt(ctx, opt(p("npa_only"), npa, "non-precision only"), res))
+    for ap in prec:
+        if len(separate) >= 2 and p("two_precision"):
+            res.options.append(_inexperienced_alt(ctx, opt(p("two_precision"), ap, "two+ precision, separate runways"),
+                                                  res))
+        if p("one_precision"):
+            res.options.append(_inexperienced_alt(ctx, opt(p("one_precision"), ap, "one usable precision approach"),
+                                                  res))
+    if not prec and p("npa_only"):
+        for ap in npa:
+            res.options.append(_inexperienced_alt(ctx, opt(p("npa_only"), ap, "non-precision only"), res))
     return res
 
 

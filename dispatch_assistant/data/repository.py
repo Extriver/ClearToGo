@@ -82,12 +82,33 @@ def airport_to_domain(row: AirportRow) -> AirportInfo:
     )
 
 
+def _fill_country(info: AirportInfo) -> None:
+    """Country not entered in the record -> take it from the bundled airport reference list (OurAirports, ISO
+    code). Used only to select the OM-A 'USA only' / 'Canada only' provisions; a country typed by the dispatcher
+    always takes precedence. US territories are not assigned automatically (the dispatcher confirms)."""
+    if info.country.strip():
+        return
+    from .geodata import US_TERRITORIES, airport_reference
+    ref = airport_reference(info.icao)
+    if not ref or not ref[0]:
+        return
+    iso = ref[0]
+    if iso in US_TERRITORIES:
+        info.country_source = (f"reference list: {US_TERRITORIES[iso]} ({iso}), US territory - enter the country to "
+                               "confirm which OM-A table applies")
+        return
+    info.country = iso
+    info.country_source = "reference list (OurAirports, ISO code)"
+
+
 def chart_to_domain(c: ApproachChartRow, icao: str) -> ApproachChart:
     return ApproachChart(
         icao=icao, runway=c.runway, approach_type=c.approach_type, oma_category=c.oma_category, name=c.name,
         lighting_req=c.lighting_req, lighting_class=c.lighting_class, tdze_ft=c.tdze_ft, remarks=c.remarks,
         chart_ref=c.chart_ref, chart_date=c.chart_date, last_verified=c.last_verified,
         needs_verification=bool(c.needs_verification), id=c.id,
+        alternate_minima_authorized=True if c.alternate_minima_authorized is None else bool(c.alternate_minima_authorized),
+        approach_lighting=c.approach_lighting or "", faf_mm=bool(c.faf_mm),
         minima=[ChartMinima(m.aircraft_cat, m.da_ft, m.dh_ft, m.mda_ft, m.mdh_ft, m.vis_value, m.vis_unit,
                             m.rvr_value, m.rvr_unit, m.remarks) for m in c.minima],
     )
@@ -180,6 +201,7 @@ class Repository:
                                data_source="Authorized airports list", reference_stub=True)
         info.type_approvals = approvals
         info.approval_lists_loaded = loaded
+        _fill_country(info)
         return info
 
     # ---------------------------------------------------------------- type approval lists (OM-A 2.3.7.2)
@@ -332,7 +354,8 @@ class Repository:
                 row = ApproachChartRow(airport_id=ap.id)
                 s.add(row)
             for f in ("runway", "approach_type", "oma_category", "name", "lighting_req", "lighting_class", "tdze_ft",
-                      "remarks", "chart_ref", "chart_date", "last_verified", "needs_verification"):
+                      "remarks", "chart_ref", "chart_date", "last_verified", "needs_verification",
+                      "alternate_minima_authorized", "approach_lighting", "faf_mm"):
                 setattr(row, f, getattr(chart, f))
             row.runway = chart.runway.upper()
             row.updated_at = _now()
@@ -503,7 +526,8 @@ class Repository:
                              edto_alternates=list(f.edto_alternates), edto_eep=f.edto_eep, edto_exp=f.edto_exp,
                              fuel=dict(f.fuel), fuel_tankering=f.fuel_tankering,
                              edto_alternate_windows=dict(f.edto_alternate_windows),
-                             edto_alternate_minima=dict(f.edto_alternate_minima))
+                             edto_alternate_minima=dict(f.edto_alternate_minima),
+                             planned_approaches=dict(f.planned_approaches))
             s.add(frow)
             s.flush()
             arow = AssessmentRow(flight_id=frow.id, created_at=fa.generated_at, overall_status=fa.status.value,

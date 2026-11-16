@@ -97,7 +97,9 @@ def test_edto_alternate_entry(qapp, tmp_path):
     t.item(0, C_VIS).setText("1600")
     assert t.item(0, C_MIN).text() == "800/3100"
     sel(t, 0, "CAT I")
-    assert t.item(0, C_MIN).text() == "600/2400"
+    # manual entry has no lighting class -> Basic facilities: CAT I floor 1200 m + 4 x 200 m (DH 400 = 4 x 50 ft
+    # above 200 ft, OM-A 10.1.5.2.4 note 4) = 2000 m, then EDTO + 800 m
+    assert t.item(0, C_MIN).text() == "600/2800"
     sel(t, 0, "CIRCLING")  # raised to ISRAIR circling 1000 ft / 5000 m first
     assert t.item(0, C_MIN).text() == "1400/6500"
     sel(t, 0, "NPA")

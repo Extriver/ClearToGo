@@ -1,0 +1,568 @@
+"""Dispatch Flow - step-by-step minima flow (operator request 2026-11-17).
+
+1 Flight -> 2 destination alternates -> 3 EDTO? (airports + WX windows) -> 4 paste weather / NOTAMs ->
+5 approach per airport (saved, or entered as printed on the chart and saved) -> one result line per airport:
+chart minima -> conversion -> OM-A floors / NOTAM penalties -> planning minima for the purpose -> forecast ->
+SUITABLE / NOT SUITABLE / INSUFFICIENT DATA. Only the minima flow, RFF and NOTAM closures decide the result.
+All calculations are done by the engine (engine/flow.py); this page only collects input and displays results.
+"""
+
+from __future__ import annotations
+
+from datetime import datetime, timedelta, timezone
+from html import escape
+from typing import Optional
+
+from PySide6.QtCore import QDate, QDateTime, Qt, QTime
+from PySide6.QtGui import QColor
+from PySide6.QtWidgets import (
+    QCheckBox,
+    QComboBox,
+    QDateTimeEdit,
+    QDialog,
+    QDialogButtonBox,
+    QFormLayout,
+    QGroupBox,
+    QHBoxLayout,
+    QHeaderView,
+    QLabel,
+    QLineEdit,
+    QListWidget,
+    QMessageBox,
+    QPlainTextEdit,
+    QPushButton,
+    QSplitter,
+    QTableWidget,
+    QTableWidgetItem,
+    QTextBrowser,
+    QVBoxLayout,
+    QWidget,
+)
+
+from ...core.enums import AirportRole, Status
+from ...core.models import AirportDataInput, AirportInfo, ApproachChart, ChartMinima, Flight
+from ..widgets import FormScrollArea, page_header
+
+UTC = timezone.utc
+STATUS_COLOR = {Status.VALID: "#2ecc71", Status.CONDITIONAL: "#f5a623", Status.INVALID: "#ff4d4f",
+                Status.UNKNOWN: "#b48cff"}
+APPROACH_TYPES = ["ILS", "LOC", "RNP", "RNAV", "LPV", "VOR", "VOR/DME", "NDB", "GLS", "CIRCLING"]
+
+
+def _hhmm_after(text: str, ref: datetime) -> Optional[datetime]:
+    t = text.strip().replace(":", "")
+    if len(t) != 4 or not t.isdigit() or int(t[:2]) > 23 or int(t[2:]) > 59:
+        return None
+    d = ref.replace(hour=int(t[:2]), minute=int(t[2:]), second=0, microsecond=0)
+    return d if d >= ref else d + timedelta(days=1)
+
+
+def _dt_edit(h: int) -> QDateTimeEdit:
+    w = QDateTimeEdit(QDateTime(QDate.currentDate(), QTime(h, 0)))
+    w.setDisplayFormat("dd MMM HH:mm 'Z'")
+    w.setCalendarPopup(True)
+    return w
+
+
+def _from_qdt(q: QDateTime) -> datetime:
+    d, t = q.date(), q.time()
+    return datetime(d.year(), d.month(), d.day(), t.hour(), t.minute(), tzinfo=UTC)
+
+
+class ApproachEntryDialog(QDialog):
+    """Enter one approach as printed on the chart (category C line). Saved to the Approach Minima Database."""
+
+    def __init__(self, icao: str, vis_unit: str, parent=None):
+        super().__init__(parent)
+        self.setWindowTitle(f"Enter approach - {icao}")
+        self.vis_unit = vis_unit or "M"
+        f = QFormLayout(self)
+        self.rwy = QLineEdit()
+        self.rwy.setMaxLength(3)
+        self.type = QComboBox()
+        self.type.setEditable(True)
+        self.type.addItems(APPROACH_TYPES)
+        self.oma = QComboBox()
+        self.oma.addItems(["CAT I", "NPA", "CIRCLING", "CAT II", "CAT III"])
+        self.type.currentTextChanged.connect(
+            lambda t: self.oma.setCurrentText("CAT I" if t in ("ILS", "GLS") else "CIRCLING" if t == "CIRCLING"
+                                              else "NPA"))
+        self.height = QLineEdit()
+        self.height.setPlaceholderText("DH (precision) or MDH, ft - e.g. 200")
+        self.vis = QLineEdit()
+        self.vis.setPlaceholderText(f"as printed: RVR 2600FT, RVR 550, 1/2SM, 800 (plain number = {self.vis_unit})")
+        self.lights = QComboBox()
+        for code, text in (("", "not known (Basic assumed)"), ("FULL", "Full - ALS 720 m+"),
+                           ("INTERMEDIATE", "Intermediate - ALS 420-719 m"), ("BASIC", "Basic - ALS < 420 m"),
+                           ("NIL", "Nil approach lights")):
+            self.lights.addItem(text, code)
+        self.hi = QCheckBox("HI approach + runway lighting (VIS->RVR factor 1.5 by day)")
+        self.ref = QLineEdit()
+        self.ref.setPlaceholderText("chart ref, e.g. 11-1 (optional)")
+        self.date = QLineEdit()
+        self.date.setPlaceholderText("chart date (optional)")
+        for label, w in (("Runway", self.rwy), ("Approach", self.type), ("OM-A row", self.oma),
+                         ("DH / MDH ft", self.height), ("Visibility / RVR", self.vis), ("Approach lights", self.lights),
+                         ("", self.hi), ("Chart", self.ref), ("Chart date", self.date)):
+            f.addRow(label, w)
+        bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
+        bb.accepted.connect(self._ok)
+        bb.rejected.connect(self.reject)
+        f.addRow(bb)
+        self.chart: Optional[ApproachChart] = None
+        self.icao = icao
+
+    def build(self) -> ApproachChart:
+        from ...core.units import split_entry
+        h = self.height.text().strip()
+        if not h.isdigit():
+            raise ValueError("Enter the DH / MDH in feet (whole number).")
+        v = split_entry(self.vis.text(), self.vis_unit)
+        if v is None:
+            raise ValueError("Visibility / RVR not understood - e.g. RVR 2600FT, RVR 550, 1/2SM or 800.")
+        kind, val, unit = v
+        cat = self.oma.currentText()
+        prec = cat in ("CAT I", "CAT II", "CAT III")
+        m = ChartMinima("C", dh_ft=int(h) if prec else None, mdh_ft=None if prec else int(h),
+                        vis_value=val if kind == "VIS" else "", vis_unit=unit if kind == "VIS" else "",
+                        rvr_value=val if kind == "RVR" else "", rvr_unit=unit if kind == "RVR" else "")
+        rwy = self.rwy.text().strip().upper()
+        if not rwy and cat != "CIRCLING":
+            raise ValueError("Enter the runway.")
+        return ApproachChart(self.icao, rwy, self.type.currentText(), cat, chart_ref=self.ref.text().strip(),
+                             chart_date=self.date.text().strip(), approach_lighting=self.lights.currentData() or "",
+                             lighting_class="HI" if self.hi.isChecked() else "", minima=[m])
+
+    def _ok(self) -> None:
+        try:
+            self.chart = self.build()
+        except ValueError as exc:
+            QMessageBox.warning(self, "Approach", str(exc))
+            return
+        self.accept()
+
+
+class DispatchFlowPage(QWidget):
+    def __init__(self, services, main):
+        super().__init__()
+        self.services = services
+        self.main = main
+        self.rows = []
+        self.last = None
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(0, 0, 0, 0)
+        lay.addWidget(page_header("Dispatch Flow", "Enter the flight, alternates and EDTO airports, paste the weather "
+                                  "and NOTAMs, choose the approach - the app converts the chart minima, adds the OM-A "
+                                  "penalties and checks the forecast for each airport."))
+        split = QSplitter(Qt.Orientation.Horizontal)
+        lay.addWidget(split, 1)
+
+        form = QWidget()
+        fl = QVBoxLayout(form)
+        # 1 flight
+        g1 = QGroupBox("1  Flight")
+        f1 = QFormLayout(g1)
+        self.dep = QLineEdit()
+        self.dest = QLineEdit()
+        for w in (self.dep, self.dest):
+            w.setMaxLength(4)
+            w.setPlaceholderText("ICAO")
+            w.editingFinished.connect(self._refresh_airports)
+        self.aircraft = QComboBox()
+        self.reg = QLineEdit()
+        self.reg.setPlaceholderText("4X-...")
+        self.reg.editingFinished.connect(self._reg_entered)
+        self.std = _dt_edit(10)
+        self.sta = _dt_edit(14)
+        self.std.setToolTip("Departure time used (ETD if known, otherwise STD), UTC.")
+        self.sta.setToolTip("Arrival time used (ETA if known, otherwise STA), UTC. Destination alternates: +/- 1 h.")
+        self.inexp = QCheckBox("Inexperienced captain (OM-A 6.1.4)")
+        f1.addRow("Departure", self.dep)
+        f1.addRow("Destination", self.dest)
+        f1.addRow("Aircraft / reg", self._hb(self.aircraft, self.reg))
+        f1.addRow("STD / ETD", self.std)
+        f1.addRow("STA / ETA", self.sta)
+        f1.addRow("", self.inexp)
+        fl.addWidget(g1)
+        # 2 destination alternates
+        g2 = QGroupBox("2  Destination alternates (window = arrival +/- 1 h)")
+        v2 = QVBoxLayout(g2)
+        self.alt_in = QLineEdit()
+        self.alt_in.setMaxLength(4)
+        self.alt_in.setPlaceholderText("ICAO")
+        self.alt_in.returnPressed.connect(self._add_alt)
+        add_a, rem_a = QPushButton("Add"), QPushButton("Remove")
+        add_a.clicked.connect(self._add_alt)
+        rem_a.clicked.connect(self._rem_alt)
+        v2.addLayout(self._hl(self.alt_in, add_a, rem_a))
+        self.alt_list = QListWidget()
+        self.alt_list.setMaximumHeight(70)
+        v2.addWidget(self.alt_list)
+        fl.addWidget(g2)
+        # 3 EDTO
+        g3 = QGroupBox("3  EDTO")
+        v3 = QVBoxLayout(g3)
+        self.edto = QCheckBox("EDTO flight")
+        v3.addWidget(self.edto)
+        self.edto_box = QWidget()
+        e3 = QVBoxLayout(self.edto_box)
+        e3.setContentsMargins(0, 0, 0, 0)
+        self.edto_in = QLineEdit()
+        self.edto_in.setMaxLength(4)
+        self.edto_in.setPlaceholderText("ICAO")
+        self.edto_from, self.edto_to = QLineEdit(), QLineEdit()
+        for w in (self.edto_from, self.edto_to):
+            w.setPlaceholderText("HHMM")
+            w.setMaxLength(4)
+            w.setMaximumWidth(60)
+        add_e, rem_e = QPushButton("Add"), QPushButton("Remove")
+        add_e.clicked.connect(self._add_edto)
+        rem_e.clicked.connect(self._rem_edto)
+        e3.addLayout(self._hl(self.edto_in, QLabel("WX window"), self.edto_from, QLabel("-"), self.edto_to, add_e,
+                              rem_e))
+        self.edto_table = QTableWidget(0, 3)
+        self.edto_table.setHorizontalHeaderLabels(["EDTO airport", "From (Z)", "To (Z)"])
+        self.edto_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.edto_table.verticalHeader().setVisible(False)
+        self.edto_table.setMaximumHeight(110)
+        self.edto_table.itemChanged.connect(lambda _i: self._refresh_airports())
+        e3.addWidget(self.edto_table)
+        v3.addWidget(self.edto_box)
+        self.edto_box.setVisible(False)
+        self.edto.toggled.connect(self.edto_box.setVisible)
+        self.edto.toggled.connect(lambda _b: self._refresh_airports())
+        fl.addWidget(g3)
+        # 4 weather
+        g4 = QGroupBox("4  Weather and NOTAMs (paste everything, all airports)")
+        v4 = QVBoxLayout(g4)
+        self.wx = QPlainTextEdit()
+        self.wx.setPlaceholderText("METAR / TAF / NOTAM - any order, several airports. Company format (header, "
+                                   "SA, FT) is understood.")
+        self.wx.setMinimumHeight(110)
+        v4.addWidget(self.wx)
+        fl.addWidget(g4)
+        # 5 approaches
+        g5 = QGroupBox("5  Approach per airport")
+        v5 = QVBoxLayout(g5)
+        self.ap_table = QTableWidget(0, 3)
+        self.ap_table.setHorizontalHeaderLabels(["Airport", "Role", "Approach (chart minima)"])
+        hh = self.ap_table.horizontalHeader()
+        hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
+        hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        self.ap_table.verticalHeader().setVisible(False)
+        self.ap_table.setMinimumHeight(110)
+        v5.addWidget(self.ap_table)
+        new_ap = QPushButton("Enter approach for the selected airport...")
+        new_ap.clicked.connect(self._enter_approach)
+        v5.addWidget(new_ap)
+        fl.addWidget(g5)
+        run = QPushButton("Calculate")
+        run.setObjectName("Primary")
+        run.clicked.connect(self.run)
+        fl.addWidget(run)
+        fl.addStretch(1)
+        sa = FormScrollArea()
+        sa.setWidget(form)
+        split.addWidget(sa)
+
+        right = QWidget()
+        rl = QVBoxLayout(right)
+        rl.setContentsMargins(6, 0, 0, 0)
+        self.summary = QLabel("Enter the flight and press Calculate.")
+        self.summary.setWordWrap(True)
+        self.summary.setTextFormat(Qt.TextFormat.RichText)
+        rl.addWidget(self.summary)
+        self.res = QTableWidget(0, 6)
+        self.res.setHorizontalHeaderLabels(["Airport", "Role", "Result", "Final minima", "Forecast (worst)", "Window"])
+        self.res.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
+        self.res.horizontalHeader().setStretchLastSection(True)
+        self.res.verticalHeader().setVisible(False)
+        self.res.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
+        self.res.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
+        self.res.itemSelectionChanged.connect(self._show_detail)
+        rl.addWidget(self.res, 1)
+        self.detail = QTextBrowser()
+        self.detail.setPlaceholderText("Select an airport to see the calculation.")
+        rl.addWidget(self.detail, 2)
+        split.addWidget(right)
+        split.setSizes([460, 700])
+        self.refresh()
+
+    # ------------------------------------------------------------------ helpers
+    @staticmethod
+    def _hl(*ws) -> QHBoxLayout:
+        h = QHBoxLayout()
+        for w in ws:
+            h.addWidget(w)
+        return h
+
+    def _hb(self, *ws) -> QWidget:
+        w = QWidget()
+        h = self._hl(*ws)
+        h.setContentsMargins(0, 0, 0, 0)
+        w.setLayout(h)
+        return w
+
+    def refresh(self) -> None:
+        cur = self.aircraft.currentText()
+        self.aircraft.clear()
+        for a in self.services.repo.list_aircraft():
+            self.aircraft.addItem(f"{a.code} - {a.name}", a.code)
+        i = self.aircraft.findText(cur)
+        if i >= 0:
+            self.aircraft.setCurrentIndex(i)
+        else:
+            i = self.aircraft.findText("A3", Qt.MatchFlag.MatchContains)
+            self.aircraft.setCurrentIndex(max(0, i))
+
+    def _reg_entered(self) -> None:
+        """Registration -> aircraft type from the Ops Specs fleet list (OM-A 2.3.3)."""
+        reg = self.reg.text().strip().upper()
+        fleet = self.services.repo.load_ruleset().get("OMA-2.3.3-01")
+        params = fleet.parameters if fleet else {}
+        fam = next((f for f, regs in params.items() if isinstance(regs, list) and reg in regs), None)
+        if not fam:
+            return
+        for i in range(self.aircraft.count()):
+            ac = self.services.repo.get_aircraft(self.aircraft.itemData(i))
+            if ac and ac.oma_family == fam:
+                self.aircraft.setCurrentIndex(i)
+                return
+
+    def _alternates(self) -> list[str]:
+        return [self.alt_list.item(i).text() for i in range(self.alt_list.count())]
+
+    def _edto_rows(self) -> list[tuple[str, str, str]]:
+        out = []
+        for r in range(self.edto_table.rowCount()):
+            cells = [self.edto_table.item(r, c).text().strip().upper() if self.edto_table.item(r, c) else ""
+                     for c in range(3)]
+            out.append((cells[0], cells[1], cells[2]))
+        return out
+
+    def _add_alt(self) -> None:
+        c = self.alt_in.text().strip().upper()
+        if len(c) == 4 and c not in self._alternates():
+            self.alt_list.addItem(c)
+        self.alt_in.clear()
+        self._refresh_airports()
+
+    def _rem_alt(self) -> None:
+        for it in self.alt_list.selectedItems():
+            self.alt_list.takeItem(self.alt_list.row(it))
+        self._refresh_airports()
+
+    def _add_edto(self) -> None:
+        c = self.edto_in.text().strip().upper()
+        if len(c) != 4 or c in [x[0] for x in self._edto_rows()]:
+            return
+        r = self.edto_table.rowCount()
+        self.edto_table.blockSignals(True)
+        self.edto_table.insertRow(r)
+        for col, val in enumerate((c, self.edto_from.text().strip(), self.edto_to.text().strip())):
+            self.edto_table.setItem(r, col, QTableWidgetItem(val))
+        self.edto_table.blockSignals(False)
+        for w in (self.edto_in, self.edto_from, self.edto_to):
+            w.clear()
+        self._refresh_airports()
+
+    def _rem_edto(self) -> None:
+        for r in sorted({i.row() for i in self.edto_table.selectedIndexes()}, reverse=True):
+            self.edto_table.removeRow(r)
+        self._refresh_airports()
+
+    def _flight_airports(self) -> list[tuple[str, str]]:
+        """(icao, role label) of every airport that needs an approach (not the departure)."""
+        out = []
+        d = self.dest.text().strip().upper()
+        if len(d) == 4:
+            out.append((d, "DEST"))
+        out += [(a, "ALTN") for a in self._alternates()]
+        if self.edto.isChecked():
+            out += [(e[0], "EDTO") for e in self._edto_rows() if len(e[0]) == 4]
+        return out
+
+    def _refresh_airports(self, select: Optional[tuple[str, int]] = None) -> None:
+        """Approach table: one row per airport; keep current selections."""
+        keep = {self.ap_table.item(r, 0).text() + self.ap_table.item(r, 1).text():
+                self.ap_table.cellWidget(r, 2).currentData() for r in range(self.ap_table.rowCount())}
+        self.ap_table.setRowCount(0)
+        for icao, role in self._flight_airports():
+            r = self.ap_table.rowCount()
+            self.ap_table.insertRow(r)
+            for c, v in ((0, icao), (1, role)):
+                it = QTableWidgetItem(v)
+                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.ap_table.setItem(r, c, it)
+            combo = QComboBox()
+            a = self.services.repo.get_airport(icao)
+            charts = a.charts if a and not a.reference_stub else []
+            if charts:
+                combo.addItem("All saved approaches (best)", "all")
+                for ch in charts:
+                    combo.addItem(self._chart_text(ch, "C" if role == "EDTO" else self._cat()), f"chart:{ch.id}")
+            else:
+                combo.addItem("No approach saved - use 'Enter approach...'", "none")
+            want = select[1] if select and select[0] == icao else keep.get(icao + role)
+            if want is not None:
+                i = combo.findData(want if not isinstance(want, int) else f"chart:{want}")
+                if i >= 0:
+                    combo.setCurrentIndex(i)
+            self.ap_table.setCellWidget(r, 2, combo)
+
+    def _cat(self) -> str:
+        ac = self.services.repo.get_aircraft(self.aircraft.currentData() or "")
+        return (ac.approach_category if ac else "") or "C"
+
+    @staticmethod
+    def _chart_text(ch: ApproachChart, cat: str) -> str:
+        m = ch.minima_for(cat)
+        if not m:
+            return f"{ch.label} - no CAT {cat} minima"
+        h = m.dh_ft if m.dh_ft is not None else m.mdh_ft
+        v = m.visibility() or m.rvr()
+        return f"{ch.label}  {('DH' if m.dh_ft is not None else 'MDH')} {h} / {v.original if v else '?'}"
+
+    def _enter_approach(self) -> None:
+        r = self.ap_table.currentRow()
+        if r < 0:
+            QMessageBox.information(self, "Approach", "Select the airport in the table first.")
+            return
+        icao = self.ap_table.item(r, 0).text()
+        repo = self.services.repo
+        a = repo.get_airport(icao)
+        if a is None or a.reference_stub:  # create the airport record (name / country from the reference list)
+            from ...data.geodata import US_TERRITORIES, airport_reference
+            ref = airport_reference(icao)
+            iso = ref[0] if ref else ""
+            repo.save_airport_header(AirportInfo(icao, ref[1] if ref else icao,
+                                                 country="" if iso in US_TERRITORIES else iso))
+            a = repo.get_airport(icao)
+        dlg = ApproachEntryDialog(icao, a.vis_unit_default if a else "M", self)
+        if not dlg.exec() or dlg.chart is None:
+            return
+        try:
+            cid = repo.save_chart(dlg.chart)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Approach", f"Not saved: {exc}")
+            return
+        self._refresh_airports(select=(icao, cid))
+        self.main.status(f"{icao}: {dlg.chart.label} saved in the Approach Minima Database.")
+
+    # ------------------------------------------------------------------ run
+    def build_flight(self) -> tuple[Flight, list[str]]:
+        from ...engine.charts import chart_snapshot
+        problems = []
+        etd, eta = _from_qdt(self.std.dateTime()), _from_qdt(self.sta.dateTime())
+        if eta <= etd:
+            problems.append("STA / ETA must be after STD / ETD.")
+        windows, edto_alts = {}, []
+        if self.edto.isChecked():
+            for icao, f, t in self._edto_rows():
+                if len(icao) != 4:
+                    continue
+                edto_alts.append(icao)
+                s = _hhmm_after(f, etd)
+                e = _hhmm_after(t, s) if s else None
+                if s and e and e > s:
+                    windows[icao] = [int((s - etd).total_seconds() // 60), int((e - etd).total_seconds() // 60)]
+                else:
+                    problems.append(f"{icao}: WX window missing or invalid (HHMM-HHMM).")
+        planned = {}
+        repo = self.services.repo
+        for r in range(self.ap_table.rowCount()):
+            icao, role = self.ap_table.item(r, 0).text(), self.ap_table.item(r, 1).text()
+            data = self.ap_table.cellWidget(r, 2).currentData() or ""
+            if not str(data).startswith("chart:"):
+                continue
+            a = repo.get_airport(icao)
+            ch = next((c for c in (a.charts if a else []) if str(c.id) == data.split(":")[1]), None)
+            snap = chart_snapshot(ch, "C" if role == "EDTO" else self._cat(), a.elevation_ft) if ch else None
+            if snap and icao not in planned:
+                planned[icao] = snap
+        fl = Flight(flight_number="FLOW", flight_date=etd.date(), departure=self.dep.text().strip().upper(),
+                    destination=self.dest.text().strip().upper(), alternates=self._alternates(),
+                    registration=self.reg.text().strip().upper(), aircraft_type=self.aircraft.currentData() or "",
+                    etd=etd, eta=eta, std=etd, sta=eta, times_basis="STD/STA",
+                    commander_category="INEXPERIENCED" if self.inexp.isChecked() else "EXPERIENCED",
+                    edto=self.edto.isChecked(), edto_alternates=edto_alts, edto_alternate_windows=windows,
+                    planned_approaches=planned)
+        if len(fl.departure) != 4 or len(fl.destination) != 4:
+            problems.insert(0, "Enter departure and destination (ICAO).")
+        return fl, problems
+
+    def build_inputs(self, fl: Flight) -> dict[str, AirportDataInput]:
+        from ...parsers.briefing import split_briefing
+        codes = list(dict.fromkeys([fl.departure, fl.destination] + fl.alternates + fl.edto_alternates))
+        now = datetime.now(UTC)
+        res = split_briefing(self.wx.toPlainText(), codes, now)
+        out = {}
+        for c, parts in res.per_airport.items():
+            if any(parts.values()):
+                out[c] = AirportDataInput(c, metar_raw=parts["metar"], taf_raw=parts["taf"],
+                                          notam_raw=parts["notam"], runways_raw=parts.get("runways", ""),
+                                          entered_at=now)
+        return out
+
+    def run(self) -> None:
+        from ...engine import assess_flight
+        from ...engine.flow import flow_summary
+        fl, problems = self.build_flight()
+        if problems:
+            QMessageBox.warning(self, "Dispatch Flow", "\n".join(problems))
+            if not fl.departure or not fl.destination:
+                return
+        repo = self.services.repo
+        aircraft = repo.get_aircraft(fl.aircraft_type)
+        inputs = self.build_inputs(fl)
+        fa = assess_flight(fl, repo.get_airport, aircraft, inputs, repo.load_ruleset())
+        self.last = fa
+        self.rows = flow_summary(fa)
+        self._show_rows()
+
+    def _show_rows(self) -> None:
+        self.res.setRowCount(0)
+        for r, row in enumerate(self.rows):
+            self.res.insertRow(r)
+            for c, v in enumerate((row.icao, row.role, row.result, row.final_minima, row.forecast, row.window)):
+                it = QTableWidgetItem(v)
+                if c == 2:
+                    it.setForeground(QColor(STATUS_COLOR.get(row.status, "#c9d4e3")))
+                self.res.setItem(r, c, it)
+        edto = [x for x in self.rows if x.role == "EDTO"]
+        bad = [x for x in self.rows if x.status == Status.INVALID]
+        unk = [x for x in self.rows if x.status == Status.UNKNOWN]
+        parts = [f"<b>{len(self.rows) - len(bad) - len(unk)}</b> suitable, <b style='color:#ff4d4f'>{len(bad)}</b> "
+                 f"not suitable, <b style='color:#b48cff'>{len(unk)}</b> insufficient data."]
+        if edto:
+            if any(x.status == Status.INVALID for x in edto):
+                parts.append("<b style='color:#ff4d4f'>EDTO: NO-GO</b> (an EDTO airport is not suitable in its window)")
+            elif any(x.status == Status.UNKNOWN for x in edto):
+                parts.append("<b style='color:#b48cff'>EDTO: cannot be confirmed</b>")
+            else:
+                parts.append("<b style='color:#2ecc71'>EDTO: GO</b> (all EDTO airports suitable in their windows)")
+        self.summary.setText(" &nbsp; ".join(parts))
+        if self.rows:
+            self.res.selectRow(0)
+
+    def _show_detail(self) -> None:
+        from ...reports.html_report import _minima_section
+        r = self.res.currentRow()
+        if not (0 <= r < len(self.rows)):
+            return
+        row = self.rows[r]
+        col = STATUS_COLOR.get(row.status, "#c9d4e3")
+        h = [f"<h3>{escape(row.icao)} &nbsp; {escape(row.role)} &nbsp; <span style='color:{col}'>{escape(row.result)}"
+             f"</span></h3>", f"<p>Window: <b>{escape(row.window)}</b> &nbsp; Approach: <b>{escape(row.approach)}</b>"
+             + (f"<br>Chart: {escape(row.published)}" if row.published else "")
+             + f"<br>Final minima: <b>{escape(row.final_minima or '-')}</b> &nbsp; Forecast worst: "
+             f"<b>{escape(row.forecast or '-')}</b></p>"]
+        if row.why:
+            h.append("<p><b>Why:</b></p><ul>" + "".join(f"<li>{escape(x)}</li>" for x in row.why) + "</ul>")
+        if row.conditions:
+            h.append("<p><b>Conditions / to check:</b></p><ul>" + "".join(f"<li>{escape(x)}</li>"
+                                                                         for x in row.conditions) + "</ul>")
+        if row.assessment is not None and row.role != "DEP":
+            h.append(_minima_section(row.assessment))
+        self.detail.setHtml("".join(h))

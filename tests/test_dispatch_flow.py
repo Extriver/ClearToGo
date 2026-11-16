@@ -1,0 +1,151 @@
+"""Dispatch Flow (headless): flight -> alternates -> EDTO -> paste weather -> approaches -> one line per airport.
+
+Approach minima here are FICTIONAL test values (not operational data); ICAO codes are real only for the
+country lookup (USA / Canada / CAAI table selection).
+"""
+
+import os
+from datetime import datetime, timedelta, timezone
+
+import pytest
+
+os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+def _chart(icao, rwy, typ, oma, h, vis_value="", vis_unit="", rvr_value="", rvr_unit="", lights="FULL", hi="HI"):
+    from dispatch_assistant.core.models import ApproachChart, ChartMinima
+    prec = oma in ("CAT I", "CAT II", "CAT III")
+    return ApproachChart(icao, rwy, typ, oma, approach_lighting=lights, lighting_class=hi, chart_ref="TEST",
+                         minima=[ChartMinima("C", dh_ft=h if prec else None, mdh_ft=None if prec else h,
+                                             vis_value=vis_value, vis_unit=vis_unit, rvr_value=rvr_value,
+                                             rvr_unit=rvr_unit)])
+
+
+def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
+    from PySide6.QtCore import QDate, QDateTime, QTime
+    from dispatch_assistant.core.enums import Status
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    services = Services(tmp_path / "flow.db")
+    repo = services.repo
+    for code in ("KJFK", "KBOS", "BIKF", "CYYR"):
+        repo.save_airport_header(AirportInfo(code, code))  # country from the reference list
+    repo.save_chart(_chart("KJFK", "04R", "ILS", "CAT I", 200, rvr_value="1800", rvr_unit="FT"))
+    repo.save_chart(_chart("KBOS", "04R", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))
+    repo.save_chart(_chart("BIKF", "01", "ILS", "CAT I", 200, rvr_value="550", rvr_unit="M"))
+    repo.save_chart(_chart("CYYR", "08", "ILS", "CAT I", 200, rvr_value="2600", rvr_unit="FT"))
+
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    win.navigate("Dispatch Flow")
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    std, sta = now + timedelta(hours=2), now + timedelta(hours=13)
+    p.dep.setText("LLBG")
+    p.dest.setText("KJFK")
+    p.std.setDateTime(QDateTime(QDate(std.year, std.month, std.day), QTime(std.hour, 0)))
+    p.sta.setDateTime(QDateTime(QDate(sta.year, sta.month, sta.day), QTime(sta.hour, 0)))
+    p.reg.setText("4X-BAK"); p._reg_entered()
+    p.alt_in.setText("KBOS")
+    p._add_alt()
+    p.edto.setChecked(True)
+    e1, e2 = std + timedelta(hours=5), std + timedelta(hours=7)
+    for code, a, b in (("BIKF", e1, e1 + timedelta(hours=2)), ("CYYR", e2, e2 + timedelta(hours=2))):
+        p.edto_in.setText(code)
+        p.edto_from.setText(f"{a:%H%M}")
+        p.edto_to.setText(f"{b:%H%M}")
+        p._add_edto()
+    p._refresh_airports()
+    assert [p.ap_table.item(r, 0).text() for r in range(p.ap_table.rowCount())] == ["KJFK", "KBOS", "BIKF", "CYYR"]
+    for r in range(p.ap_table.rowCount()):  # pick the saved approach for each airport
+        combo = p.ap_table.cellWidget(r, 2)
+        combo.setCurrentIndex(1)
+        assert combo.currentText().startswith("ILS RWY")
+
+    v0 = now - timedelta(hours=1)
+    v1 = now + timedelta(hours=27)
+    vt = f"{v0:%d%H}/{v1:%d%H}"
+    issued = f"{now - timedelta(hours=1):%d%H%M}Z"
+    p.wx.setPlainText(
+        f"METAR LLBG {now:%d%H%M}Z 29010KT 9999 FEW030 22/12 Q1014 NOSIG=\n"
+        f"TAF LLBG {issued} {vt} 29010KT 9999 FEW030=\n"
+        f"TAF KJFK {issued} {vt} 04010KT P6SM BKN008=\n"
+        f"TAF KBOS {issued} {vt} 04012KT 1SM BR OVC004=\n"
+        f"BIKF -KEF - KEFLAVIK\n01/19  10020 10/28  10056\nFT {issued}  {vt} 09018KT 9999 FEW040=\n\n"
+        f"CYYR -YYR - GOOSE BAY\n08/26  11052 15/33  9584\nFT {issued}  {vt} 28008KT P6SM SCT020 BKN030=\n")
+    p.run()
+    rows = {(r.icao, r.role): r for r in p.rows}
+    assert set(rows) == {("LLBG", "DEP"), ("KJFK", "DEST"), ("KBOS", "ALTN"), ("BIKF", "EDTO"), ("CYYR", "EDTO")}
+    # departure: take-off minima only
+    assert rows[("LLBG", "DEP")].status in (Status.VALID, Status.CONDITIONAL)
+    # KBOS: USA table one facility: 200+400 = 600 ft, 1/2 SM (805 m) + 1600 = 2405 m VIS; TAF 1SM OVC004 -> NOT
+    kbos = rows[("KBOS", "ALTN")]
+    assert kbos.status == Status.INVALID and "600 ft" in kbos.final_minima
+    # CYYR: Canada format chart RVR 2600 FT (792 m) -> EDTO +200 ft / +800 m -> RVR 1592 m; TAF P6SM BKN020 -> OK
+    cyyr = rows[("CYYR", "EDTO")]
+    assert cyyr.status in (Status.VALID, Status.CONDITIONAL), cyyr.why
+    assert "400 ft" in cyyr.final_minima and "RVR" in cyyr.final_minima
+    assert rows[("BIKF", "EDTO")].status in (Status.VALID, Status.CONDITIONAL), rows[("BIKF", "EDTO")].why
+    # irrelevant checks do not appear as reasons (airport data, commander, regulatory, authorisation list)
+    for r in p.rows:
+        text = " ".join(r.why + r.conditions)
+        for noise in ("Commander", "Regulatory", "authorised airports list", "not in the airport database",
+                      "Operating hours"):
+            assert noise not in text, (r.icao, text)
+    assert "EDTO: GO" in p.summary.text()
+    p.res.selectRow(2)
+    assert "Minima calculation" in p.detail.toHtml()
+    win.close()
+
+
+def test_enter_approach_in_flow_is_saved(qapp, tmp_path, monkeypatch):
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+
+    services = Services(tmp_path / "flow2.db")
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    p.dest.setText("CYYR")
+    p._refresh_airports()
+    p.ap_table.selectRow(0)
+
+    def fake_exec(dlg):
+        dlg.rwy.setText("08")
+        dlg.type.setCurrentText("ILS")
+        dlg.height.setText("200")
+        dlg.vis.setText("RVR 2600FT")
+        dlg.lights.setCurrentIndex(dlg.lights.findData("FULL"))
+        dlg._ok()
+        return True
+    monkeypatch.setattr(df.ApproachEntryDialog, "exec", fake_exec)
+    p._enter_approach()
+    a = services.repo.get_airport("CYYR")
+    assert a.region == "CANADA" and len(a.charts) == 1
+    m = a.charts[0].minima_for("C")
+    assert (m.dh_ft, m.rvr_value, m.rvr_unit) == (200, "2600", "FT")
+    assert p.ap_table.cellWidget(0, 2).currentText().startswith("ILS RWY 08")
+    win.close()
+
+
+def test_registration_selects_aircraft_type(qapp, tmp_path):
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    win = MainWindow(Services(tmp_path / "reg.db"))
+    p = win.page("Dispatch Flow")
+    p.reg.setText("4X-BAK"); p._reg_entered()
+    p._reg_entered()
+    assert p.aircraft.currentData() == "A330"
+    p.reg.setText("4X-ABI")
+    p._reg_entered()
+    assert p.aircraft.currentData() == "A320"
+    win.close()

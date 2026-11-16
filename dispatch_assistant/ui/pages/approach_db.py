@@ -38,6 +38,9 @@ OMA_CATEGORIES = ["CAT I", "CAT II", "CAT III", "NPA", "CIRCLING"]
 LIGHTING = [("", "not entered (factor 1.0 used)"), ("HI", "HI approach + runway lighting"),
             ("OTHER", "other lighting installation"), ("NONE", "no lighting")]
 CATS = ["A", "B", "C", "D"]
+APPROACH_LIGHTS = [("", "not entered (Basic assumed)"), ("FULL", "Full - ALS 720 m or more"),
+                   ("INTERMEDIATE", "Intermediate - ALS 420-719 m"), ("BASIC", "Basic - ALS less than 420 m"),
+                   ("NIL", "Nil approach lights")]
 MIN_COLS = ["DA ft", "DH ft", "MDA ft", "MDH ft", "VIS", "VIS unit", "RVR", "RVR unit", "Remarks"]
 C_DA, C_DH, C_MDA, C_MDH, C_VIS, C_VU, C_RVR, C_RU, C_REM = range(len(MIN_COLS))
 
@@ -113,6 +116,7 @@ class ApproachMinimaPage(QWidget):
         self.icao = QLineEdit()
         self.icao.setMaxLength(4)
         self.icao.setMaximumWidth(70)
+        self.icao.editingFinished.connect(self._icao_entered)
         self.name = QLineEdit()
         self.country = QLineEdit()
         self.region = QComboBox()
@@ -192,6 +196,9 @@ class ApproachMinimaPage(QWidget):
         self.c_verified = QLineEdit()
         self.c_verified.setPlaceholderText("YYYY-MM-DD")
         self.c_need = QCheckBox("Needs verification")
+        self.c_alt_na = QCheckBox("Alternate minima NOT authorised")
+        self.c_alt_na.setToolTip("Tick if the chart states that alternate minima are not authorised - the approach is "
+                                 "then not used for alternate planning minima (OM-A 10.1.5.4).")
         self.c_tdze = QLineEdit()
         self.c_tdze.setPlaceholderText("ft")
         self.c_tdze.setMaximumWidth(60)
@@ -200,6 +207,14 @@ class ApproachMinimaPage(QWidget):
         for code, text in LIGHTING:
             self.c_light.addItem(text, code)
         self.c_light.setToolTip("Lighting row of OM-A 10.1.5.2.8 (visibility -> RVR conversion).")
+        self.c_als = QComboBox()
+        for code, text in APPROACH_LIGHTS:
+            self.c_als.addItem(text, code)
+        self.c_als.setToolTip("Approach light facility class (OM-A 10.1.5.2.3 / 10.1.5.2.4) - selects the OM-A lowest "
+                              "minima. Not entered = Basic facilities (highest floor) is assumed.")
+        self.c_faf_mm = QCheckBox("LOC with FAF + MM")
+        self.c_faf_mm.setToolTip("LOC approach with FAF and middle marker: OM-A lowest visibility 1200 m (10.1.5.2.3 "
+                                 "note 5).")
         self.c_light_req = QLineEdit()
         self.c_light_req.setPlaceholderText("lighting requirements from the chart")
         self.c_rem = QLineEdit()
@@ -221,13 +236,20 @@ class ApproachMinimaPage(QWidget):
         g3l.addWidget(QLabel("Verified"), row, 4)
         g3l.addWidget(self.c_verified, row, 5)
         row += 1
-        g3l.addWidget(QLabel("Lighting"), row, 0)
-        g3l.addWidget(self.c_light, row, 1, 1, 2)
-        g3l.addWidget(self.c_light_req, row, 3, 1, 3)
+        g3l.addWidget(QLabel("Appr. lights"), row, 0)
+        g3l.addWidget(self.c_als, row, 1, 1, 2)
+        g3l.addWidget(QLabel("RVR conv."), row, 3)
+        g3l.addWidget(self.c_light, row, 4, 1, 2)
+        row += 1
+        g3l.addWidget(QLabel("Lighting req."), row, 0)
+        g3l.addWidget(self.c_light_req, row, 1, 1, 3)
+        g3l.addWidget(self.c_faf_mm, row, 4, 1, 2)
         row += 1
         g3l.addWidget(QLabel("Remarks"), row, 0)
-        g3l.addWidget(self.c_rem, row, 1, 1, 4)
-        g3l.addWidget(self.c_need, row, 5)
+        g3l.addWidget(self.c_rem, row, 1, 1, 5)
+        row += 1
+        g3l.addWidget(self.c_alt_na, row, 1, 1, 3)
+        g3l.addWidget(self.c_need, row, 4, 1, 2)
         row += 1
         self.min_table = QTableWidget(len(CATS), len(MIN_COLS))
         self.min_table.setHorizontalHeaderLabels(MIN_COLS)
@@ -307,8 +329,9 @@ class ApproachMinimaPage(QWidget):
     def _fill_charts(self, select_id: Optional[int] = None) -> None:
         charts = self.current.charts if self.current else []
         self.ch_table.blockSignals(True)
-        fill_table(self.ch_table, [[c.label, c.runway, c.oma_category, c.chart_ref, c.chart_date,
-                                    c.last_verified or "", "VERIFY" if c.verification_due else "ok"] for c in charts])
+        fill_table(self.ch_table, [[c.label + ("" if c.alternate_minima_authorized else " (no ALTN)"), c.runway,
+                                    c.oma_category, c.chart_ref, c.chart_date, c.last_verified or "",
+                                    "VERIFY" if c.verification_due else "ok"] for c in charts])
         self.ch_table.blockSignals(False)
         for r, c in enumerate(charts):
             if c.id == select_id:
@@ -322,6 +345,23 @@ class ApproachMinimaPage(QWidget):
         vu, ru = region_defaults(text.upper())
         self.vis_unit.setCurrentText(vu)
         self.rvr_unit.setCurrentText(ru)
+
+    def _icao_entered(self) -> None:
+        """New airport: fill name / country / region from the bundled reference list (editable)."""
+        from ...data.geodata import US_TERRITORIES, airport_reference
+        code = self.icao.text().strip().upper()
+        if self.current is not None or len(code) != 4:
+            return
+        ref = airport_reference(code)
+        if not ref:
+            return
+        iso, name, iata = ref
+        if not self.name.text().strip():
+            self.name.setText(name)
+        if not self.country.text().strip() and iso not in US_TERRITORIES:
+            self.country.setText(iso)
+        if not self.region.currentText():
+            self.region.setCurrentText({"US": "United States", "CA": "Canada"}.get(iso, ""))
 
     def _new_airport(self) -> None:
         self.ap_table.clearSelection()
@@ -397,7 +437,10 @@ class ApproachMinimaPage(QWidget):
         self.c_type.setCurrentText("ILS")
         self.c_oma.setCurrentText("CAT I")
         self.c_light.setCurrentIndex(0)
+        self.c_als.setCurrentIndex(0)
+        self.c_faf_mm.setChecked(False)
         self.c_need.setChecked(False)
+        self.c_alt_na.setChecked(False)
         self._reset_minima_grid()
         self.msg.setText("New approach - enter the details and the minima, then 'Save approach'.")
 
@@ -416,8 +459,11 @@ class ApproachMinimaPage(QWidget):
         self.c_date.setText(c.chart_date)
         self.c_verified.setText(c.last_verified.isoformat() if c.last_verified else "")
         self.c_need.setChecked(c.needs_verification)
+        self.c_alt_na.setChecked(not c.alternate_minima_authorized)
         self.c_tdze.setText("" if c.tdze_ft is None else str(c.tdze_ft))
         self.c_light.setCurrentIndex(max(0, self.c_light.findData(c.lighting_class)))
+        self.c_als.setCurrentIndex(max(0, self.c_als.findData(c.approach_lighting)))
+        self.c_faf_mm.setChecked(c.faf_mm)
         self.c_light_req.setText(c.lighting_req)
         self.c_rem.setText(c.remarks)
         self._reset_minima_grid()
@@ -466,7 +512,9 @@ class ApproachMinimaPage(QWidget):
             lighting_req=self.c_light_req.text().strip(), lighting_class=self.c_light.currentData() or "",
             tdze_ft=tdze, remarks=self.c_rem.text().strip(), chart_ref=self.c_ref.text().strip(),
             chart_date=self.c_date.text().strip(), last_verified=verified, needs_verification=self.c_need.isChecked(),
-            minima=minima, id=self.chart.id if self.chart else None)
+            minima=minima, id=self.chart.id if self.chart else None,
+            alternate_minima_authorized=not self.c_alt_na.isChecked(),
+            approach_lighting=self.c_als.currentData() or "", faf_mm=self.c_faf_mm.isChecked())
 
     def save_chart(self) -> Optional[int]:
         try:

@@ -34,6 +34,7 @@ class AirportContext:
     window_notes: list[str] = field(default_factory=list)
     window_assumed: bool = False
     flags: dict = field(default_factory=dict)  # facts exported to flight-level checks
+    landing_minima: dict = field(default_factory=dict)  # approach label -> LandingMinima (landing_minima.py)
     # derived during evaluation (filled by earlier checks)
     notam_effects: Optional[NotamEffects] = None
     usable_runways: list[Runway] = field(default_factory=list)

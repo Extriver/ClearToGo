@@ -42,6 +42,30 @@ def airport_position(icao: str, repo=None) -> Optional[tuple[float, float, str, 
     return None
 
 
+# US territories have their own ISO codes in the reference list. Which OM-A table applies there ("USA only"?) is not
+# decided by the app - the dispatcher confirms the country (register Q29).
+US_TERRITORIES = {"PR": "Puerto Rico", "GU": "Guam", "VI": "US Virgin Islands", "AS": "American Samoa",
+                  "MP": "Northern Mariana Islands", "UM": "US Minor Outlying Islands"}
+
+
+@lru_cache(maxsize=1)
+def _countries() -> dict[str, tuple[str, str, str]]:
+    """icao -> (ISO country code, name, IATA) from the bundled OurAirports list."""
+    out: dict[str, tuple[str, str, str]] = {}
+    path = RES / "airports_coords.csv"
+    if not path.exists():
+        return out
+    with open(path, encoding="utf-8") as f:
+        for r in csv.DictReader(f):
+            out[r["icao"]] = (r.get("country", "").strip().upper(), r["name"], r.get("iata", ""))
+    return out
+
+
+def airport_reference(icao: str) -> Optional[tuple[str, str, str]]:
+    """(ISO country, name, IATA) of an airport from the bundled reference list, or None."""
+    return _countries().get((icao or "").strip().upper())
+
+
 @lru_cache(maxsize=1)
 def coastlines() -> list[list[list[float]]]:
     path = RES / "coastline_50m.json"

@@ -21,6 +21,7 @@ from .. import APP_NAME, APP_SHORT_NAME, DISCLAIMER, __version__
 from .pages.airport_db import AirportDatabasePage
 from .pages.approach_db import ApproachMinimaPage
 from .pages.dashboard import DashboardPage
+from .pages.dispatch_flow import DispatchFlowPage
 from .pages.edto import EdtoPage
 from .pages.edto_map import EdtoMapPage
 from .pages.flight_assessment import FlightAssessmentPage
@@ -34,6 +35,7 @@ from .services import Services
 
 NAV = [
     ("Dashboard", DashboardPage),
+    ("Dispatch Flow", DispatchFlowPage),
     ("Flight Assessment", FlightAssessmentPage),
     ("Airport Database", AirportDatabasePage),
     ("Approach Minima", ApproachMinimaPage),

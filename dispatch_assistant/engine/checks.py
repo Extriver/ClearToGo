@@ -764,6 +764,13 @@ def check_approaches(ctx: AirportContext) -> CheckResult:
         if ap.minimum_height_ft is None or ap.minimum_visibility_m is None:
             st = combine_status([st, Status.UNKNOWN])
             row["remarks"].append("minima not recorded")
+        lm = ctx.landing_minima.get(ap.label)
+        if lm is not None:
+            pens = [s.text for s in lm.steps if s.layer == "EQUIPMENT"]
+            row["remarks"].extend(f"penalty: {p}" for p in pens)
+            if lm.status != Status.VALID:
+                st = combine_status([st, lm.status])
+                row["remarks"].extend(lm.reasons)
         row["status"] = st.value
         ctx.approach_rows.append(row)
         if st == Status.VALID:
@@ -820,6 +827,16 @@ def _is_significant(raw: str, desc: str, phen: list[str], codes: set[str]) -> bo
     return any(c in raw for c in codes if len(c) > 2)
 
 
+def _effective_requirement(vis: Optional[int], rvr: Optional[int], opt: MinimaOption,
+                           unknowns: list[str]) -> tuple[Optional[int], str, tuple[int, str]]:
+    """(value, description, (required value, required label)). An option with an alternative RVR requirement
+    (rvr_alt_m, e.g. '1/2 SM or RVR 1800 ft') uses it only when an RVR is reported, otherwise the visibility."""
+    if opt.rvr_alt_m is not None and rvr is not None:
+        return rvr, f"RVR {_fmt_vis(rvr)} (reported)", (opt.rvr_alt_m, f"RVR {opt.rvr_alt_m} m")
+    value, name = _effective_visibility(vis, rvr, opt, unknowns)
+    return value, name, (opt.vis_m, opt.vis_label)
+
+
 def _effective_visibility(vis: Optional[int], rvr: Optional[int], opt: MinimaOption,
                           unknowns: list[str]) -> tuple[Optional[int], str]:
     """Value to compare with the option's visibility requirement - like with like:
@@ -849,12 +866,12 @@ def _compare(reasons: list[str], details: list[str], label: str, vis: Optional[i
              policy_text: str, temporary: bool, raw: Optional[str]) -> Status:
     ceil, ceil_known = ceiling
     problems, unknowns = [], []
-    eff_vis, vis_name = _effective_visibility(vis, rvr, opt, unknowns)
+    eff_vis, vis_name, (req_v, req_label) = _effective_requirement(vis, rvr, opt, unknowns)
     if eff_vis is None:
         if not temporary and not unknowns:
             unknowns.append("visibility not available")
-    elif eff_vis < opt.vis_m:
-        problems.append(f"{vis_name} below required {opt.vis_label}")
+    elif eff_vis < req_v:
+        problems.append(f"{vis_name} below required {req_label}")
     if opt.ceiling_ft:
         if not ceil_known:
             unknowns.append("ceiling height unknown")
@@ -1011,6 +1028,9 @@ def check_weather(ctx: AirportContext) -> CheckResult:
         if best[5] and ctx.role == AirportRole.DESTINATION:
             ctx.flags["note1_groups"] = list(best[5])  # checked at flight level against the filed alternate(s)
         r.details.insert(0, f"Minima applied ({mres.table}): {best[0].description}")
+        ctx.flags["planning_min"] = {"ceiling_ft": best[0].ceiling_ft, "vis_m": best[0].vis_m,
+                                     "vis_kind": best[0].vis_kind or "VIS", "table": mres.table,
+                                     "description": best[0].description, "approaches": list(best[0].approaches)}
         r.reasons.extend(best[2])
         r.details.extend(best[3])
         if len(evals) > 1:
@@ -1045,6 +1065,13 @@ def check_weather(ctx: AirportContext) -> CheckResult:
 
     r.status = combine_status(statuses) if statuses else Status.UNKNOWN
     ctx.flags["weather_status"] = r.status
+    if periods:  # worst forecast in the assessed period (prevailing / including temporary groups)
+        def worst(ps):
+            vis = [p.conditions.visibility_m for p in ps if p.conditions.visibility_m is not None]
+            ceil = [p.conditions.ceiling[0] for p in ps if p.conditions.ceiling[1] and p.conditions.ceiling[0]]
+            return [min(vis) if vis else None, min(ceil) if ceil else None]
+        ctx.flags["forecast_worst"] = {"prevailing": worst([p for p in periods if not p.is_temporary]),
+                                       "all": worst(periods)}
     if ctx.role == AirportRole.DESTINATION:
         ctx.flags["closed"] = True if (prevailing_below or no_met) else (None if r.status == Status.UNKNOWN else False)
         if no_met:
