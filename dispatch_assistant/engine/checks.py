@@ -101,6 +101,8 @@ def metar_validity_min(ctx: AirportContext) -> Optional[int]:
 
 def _metar_applicable_time(ctx: AirportContext) -> bool:
     """Is the assessed time near enough that a current observation is required/used?"""
+    if ctx.flight.forecast_only:  # Dispatch Flow: TAF only (operator decision 2026-11-17)
+        return False
     horizon = ctx.rules.param(R_WXVAL, "metar_required_within_min")
     if not (ctx.has_window and horizon is not None and ctx.window_start):
         return False
@@ -965,6 +967,14 @@ def check_weather(ctx: AirportContext) -> CheckResult:
         r.missing_info.append(f"Approach minima / categories for {ctx.icao} sufficient to apply {mres.table}.")
     else:
         r.details.extend(mres.problems)
+        # planning minima are known without a forecast: export the lowest option now (replaced by the option
+        # actually used once the forecast is compared)
+        low = min(mres.options, key=lambda o: (o.ceiling_ft, o.vis_m))
+        ctx.flags["planning_min"] = {"ceiling_ft": low.ceiling_ft, "vis_m": low.vis_m,
+                                     "vis_kind": low.vis_kind or "VIS", "table": mres.table,
+                                     "description": low.description, "approaches": list(low.approaches),
+                                     "provisional": True}
+        r.details.append(f"Planning minima ({mres.table}): {low.description}")
 
     sig_codes = set(ctx.rules.param("DEMO-WX-008", "codes", []) or [])
 
@@ -1027,6 +1037,7 @@ def check_weather(ctx: AirportContext) -> CheckResult:
         prevailing_below = best[4]
         if best[5] and ctx.role == AirportRole.DESTINATION:
             ctx.flags["note1_groups"] = list(best[5])  # checked at flight level against the filed alternate(s)
+        r.details = [d for d in r.details if not d.startswith("Planning minima (")]
         r.details.insert(0, f"Minima applied ({mres.table}): {best[0].description}")
         ctx.flags["planning_min"] = {"ceiling_ft": best[0].ceiling_ft, "vis_m": best[0].vis_m,
                                      "vis_kind": best[0].vis_kind or "VIS", "table": mres.table,

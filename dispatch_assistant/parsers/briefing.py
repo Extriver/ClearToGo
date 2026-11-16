@@ -24,6 +24,8 @@ _NOTAM_START = re.compile(r"^\(?[A-Z]\d{4}/\d{2}\s+NOTAM[NRC]\b|^!")
 _TAF_START = re.compile(r"^TAF\b")
 _METAR_KEYWORD = re.compile(r"^(METAR|SPECI)\b")
 _METAR_BARE = re.compile(r"^(COR\s+)?[A-Z][A-Z0-9]{3}\s+\d{6}Z\b")
+# bare TAF without the 'TAF' keyword: station, issue time, validity period ('KJFK 162030Z 1620/1724 ...')
+_TAF_BARE = re.compile(r"^(AMD\s+|COR\s+)?[A-Z][A-Z0-9]{3}\s+\d{6}Z\s+\d{4}/\d{4}\b")
 
 
 @dataclass
@@ -92,6 +94,9 @@ def _blocks(text: str) -> list[tuple[str, str]]:
             kind = "TAF"
         elif _METAR_KEYWORD.match(s):
             kind = "METAR"
+        elif _TAF_BARE.match(s) and not (out and out[-1][0] == "NOTAM"):
+            kind = "TAF"
+            s = "TAF " + s  # keyword added so the TAF parser reads it; the report text is otherwise unchanged
         elif _METAR_BARE.match(s) and not (out and out[-1][0] == "NOTAM"):
             kind = "METAR"  # bare 'XXXX DDHHMMZ' inside a NOTAM text is treated as NOTAM text
         if kind:

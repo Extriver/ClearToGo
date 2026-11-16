@@ -101,7 +101,7 @@ def _minima_section(a: AirportAssessment) -> str:
                         f"{escape(st['layer'])}</td><td>{escape(st['text'])}</td>"
                         f"<td width='16%'>{escape(st['ref'])}</td></tr>")
     if wx:
-        applied = [d for d in wx.details if d.startswith("Minima applied")]
+        applied = [d for d in wx.details if d.startswith(("Minima applied", "Planning minima ("))]
         purpose = {"DESTINATION": "Destination (landing minima)", "DESTINATION_ALTERNATE": "Destination alternate",
                    "TAKEOFF_ALTERNATE": "Take-off alternate", "EDTO_ALTERNATE": "EDTO en-route alternate",
                    "DEPARTURE": "Departure"}.get(a.role.name, a.role.value)

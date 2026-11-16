@@ -233,11 +233,11 @@ class DispatchFlowPage(QWidget):
         self.edto.toggled.connect(lambda _b: self._refresh_airports())
         fl.addWidget(g3)
         # 4 weather
-        g4 = QGroupBox("4  Weather and NOTAMs (paste everything, all airports)")
+        g4 = QGroupBox("4  TAF and NOTAMs (paste everything, all airports)")
         v4 = QVBoxLayout(g4)
         self.wx = QPlainTextEdit()
-        self.wx.setPlaceholderText("METAR / TAF / NOTAM - any order, several airports. Company format (header, "
-                                   "SA, FT) is understood.")
+        self.wx.setPlaceholderText("TAF / NOTAM - any order, several airports. Company format (header, SA, FT) is "
+                                   "understood. Only the TAF is used; METARs (SA) in the paste are ignored.")
         self.wx.setMinimumHeight(110)
         v4.addWidget(self.wx)
         fl.addWidget(g4)
@@ -487,7 +487,7 @@ class DispatchFlowPage(QWidget):
                     etd=etd, eta=eta, std=etd, sta=eta, times_basis="STD/STA",
                     commander_category="INEXPERIENCED" if self.inexp.isChecked() else "EXPERIENCED",
                     edto=self.edto.isChecked(), edto_alternates=edto_alts, edto_alternate_windows=windows,
-                    planned_approaches=planned)
+                    planned_approaches=planned, forecast_only=True)
         if len(fl.departure) != 4 or len(fl.destination) != 4:
             problems.insert(0, "Enter departure and destination (ICAO).")
         return fl, problems
@@ -500,7 +500,7 @@ class DispatchFlowPage(QWidget):
         out = {}
         for c, parts in res.per_airport.items():
             if any(parts.values()):
-                out[c] = AirportDataInput(c, metar_raw=parts["metar"], taf_raw=parts["taf"],
+                out[c] = AirportDataInput(c, metar_raw="", taf_raw=parts["taf"],  # TAF only - METARs ignored
                                           notam_raw=parts["notam"], runways_raw=parts.get("runways", ""),
                                           entered_at=now)
         return out

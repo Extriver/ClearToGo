@@ -83,9 +83,12 @@ def flow_row(a: AirportAssessment) -> FlowRow:
         row.published = "; ".join(s["text"].split(": ", 1)[-1] for c in calc[:1] for s in c["steps"]
                                   if s["layer"] == "PUBLISHED")
         if pm:
+            t = pm.get("table", "")
+            table = ("USA table" if "USA" in t else "Canada table" if "Canada" in t else "EDTO" if "EDTO" in t
+                     else "landing minima" if a.role == AirportRole.DESTINATION else "CAAI table")
             row.final_minima = (f"{pm['ceiling_ft']} ft / {'RVR' if pm['vis_kind'] == 'RVR' else 'VIS'} "
                                 f"{pm['vis_m']} m" if pm["ceiling_ft"] else
-                                f"{'RVR' if pm['vis_kind'] == 'RVR' else 'VIS'} {pm['vis_m']} m")
+                                f"{'RVR' if pm['vis_kind'] == 'RVR' else 'VIS'} {pm['vis_m']} m") + f" ({table})"
         fw = (a.flags.get("forecast_worst") or {}).get("all")
         if fw:
             row.forecast = f"vis {_vis(fw[0])}, ceiling {'none' if fw[1] is None else str(fw[1]) + ' ft'}"

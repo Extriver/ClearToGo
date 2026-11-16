@@ -88,6 +88,8 @@ def make_visibility(kind: str, value_text: str, unit: str) -> Optional[Visibilit
     v = parse_number(value_text)
     if v is None:
         return None
+    if "/" in value_text and (unit or "").upper() != "SM":  # fractions are statute miles only
+        return None
     m = to_metres(v, unit)
     if m is None:
         return None
@@ -105,11 +107,13 @@ def parse_entry(text: str, default_vis_unit: str = "M") -> Optional[Visibility]:
     m = _ENTRY.match(t)
     if not m:
         return None
-    unit = m["unit"] or ("M" if m["rvr"] else default_vis_unit)
+    unit = m["unit"] or ("M" if m["rvr"] else ("SM" if "/" in m["val"] else default_vis_unit))
     kind = "RVR" if (m["rvr"] or unit == "FT") else "VIS"
     if kind == "RVR" and unit not in RVR_UNITS:
         return None
     if kind == "VIS" and unit not in VIS_UNITS:
+        return None
+    if "/" in m["val"] and unit != "SM":  # fractions are statute miles only ('1/2 M' is not a minimum)
         return None
     return make_visibility(kind, m["val"], unit)
 
@@ -120,6 +124,6 @@ def split_entry(text: str, default_vis_unit: str = "M") -> Optional[tuple[str, s
     m = _ENTRY.match(t)
     if not m or parse_entry(text, default_vis_unit) is None:
         return None
-    unit = m["unit"] or ("M" if m["rvr"] else default_vis_unit)
+    unit = m["unit"] or ("M" if m["rvr"] else ("SM" if "/" in m["val"] else default_vis_unit))
     kind = "RVR" if (m["rvr"] or unit == "FT") else "VIS"
     return kind, m["val"], unit

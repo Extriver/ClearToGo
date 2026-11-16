@@ -252,3 +252,13 @@ def test_alternate_table_selection_is_explained():
     assert any("Canada table selected: airport country 'CA'" in d for d in w.details)
     w = _alt(apps, "27008KT 9999 SCT040", "IS")
     assert any("CAAI table selected" in d for d in w.details + w.reasons)
+
+
+def test_fraction_means_statute_miles():
+    assert parse_entry("1/2").original == "1/2 SM" and parse_entry("1/2").metres == 805
+    assert parse_entry("1/2M") is None  # a fraction in metres is not a minimum
+    assert make_visibility("VIS", "1/2", "M") is None
+    errs = " ".join(ChartMinima("C", dh_ft=300, vis_value="1/2", vis_unit="M").validate())
+    assert "not understood" in errs or "statute miles" in errs
+    a, why = chart_approach(ils([ChartMinima("C", dh_ft=300, vis_value="1/2", vis_unit="M")]), "C", 0)
+    assert a is None and "invalid" in why

@@ -39,6 +39,9 @@ def chart_approach(chart: ApproachChart, cat: str, elevation_ft: Optional[int]) 
     m = chart.minima_for(cat)
     if m is None:
         return None, f"{chart.label}: no CAT {cat} minima entered."
+    bad = [p for p in m.validate() if "not understood" in p or "fraction" in p or "whole number" in p]
+    if bad:
+        return None, f"{chart.label} CAT {cat}: entry invalid ({'; '.join(bad)}) - correct it in Approach Minima."
     h, how = chart_height(chart, m, elevation_ft)
     vis = m.visibility() or m.rvr()  # a published visibility is compared directly; otherwise the RVR
     if h is None or vis is None:

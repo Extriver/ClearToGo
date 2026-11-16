@@ -155,6 +155,10 @@ class ChartMinima:
             out.append("MDA is lower than MDH")
         if self.vis_value and (self.vis_unit not in VIS_UNITS or self.visibility() is None):
             out.append(f"visibility '{self.vis_value} {self.vis_unit}' not understood (units {', '.join(VIS_UNITS)})")
+        elif "/" in self.vis_value and self.vis_unit != "SM":
+            out.append(f"visibility '{self.vis_value} {self.vis_unit}': a fraction is statute miles - choose SM")
+        if "/" in self.rvr_value:
+            out.append(f"RVR '{self.rvr_value}': RVR is a whole number of metres or feet")
         if self.rvr_value and (self.rvr_unit not in RVR_UNITS or self.rvr() is None):
             out.append(f"RVR '{self.rvr_value} {self.rvr_unit}' not understood (units {', '.join(RVR_UNITS)})")
         if not (self.vis_value or self.rvr_value):
@@ -304,6 +308,8 @@ class Flight:
     edto_alternate_minima: dict[str, dict] = field(default_factory=dict)
     # approach chosen per airport in the Dispatch Flow (same snapshot format; any role except departure)
     planned_approaches: dict[str, dict] = field(default_factory=dict)
+    # Dispatch Flow (operator 2026-11-17): planning on the TAF only - METARs are not used or required
+    forecast_only: bool = False
 
     @property
     def commander_inexperienced(self) -> Optional[bool]:

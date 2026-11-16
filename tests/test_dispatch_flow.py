@@ -149,3 +149,62 @@ def test_registration_selects_aircraft_type(qapp, tmp_path):
     p._reg_entered()
     assert p.aircraft.currentData() == "A320"
     win.close()
+
+
+def test_flow_uses_taf_only(qapp, tmp_path, monkeypatch):
+    from PySide6.QtCore import QDate, QDateTime, QTime
+    from dispatch_assistant.core.enums import Status
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    win = MainWindow(Services(tmp_path / "taf.db"))
+    p = win.page("Dispatch Flow")
+    now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+    std = now + timedelta(minutes=30)  # near-term departure: normally a current METAR would be required
+    sta = std + timedelta(hours=4)
+    p.dep.setText("LLBG")
+    p.dest.setText("LCLK")
+    p.std.setDateTime(QDateTime(QDate(std.year, std.month, std.day), QTime(std.hour, std.minute)))
+    p.sta.setDateTime(QDateTime(QDate(sta.year, sta.month, sta.day), QTime(sta.hour, sta.minute)))
+    v0, v1 = now - timedelta(hours=1), now + timedelta(hours=23)
+    # METAR reports fog / RVR 100 m - must be ignored; the TAF is good
+    p.wx.setPlainText(f"METAR LLBG {now:%d%H%M}Z 00000KT 0100 R12/0100 FG VV001 10/10 Q1014=\n"
+                      f"TAF LLBG {now - timedelta(hours=1):%d%H%M}Z {v0:%d%H}/{v1:%d%H} 29010KT 9999 FEW030=")
+    p.run()
+    dep = next(r for r in p.rows if r.role == "DEP")
+    assert dep.status in (Status.VALID, Status.CONDITIONAL), dep.why
+    assert dep.assessment.metar_raw == ""
+    for r in p.rows:
+        assert "METAR" not in " ".join(r.why + r.conditions), r.why
+    win.close()
+
+
+def test_flow_shows_converted_minima_without_taf(qapp, tmp_path, monkeypatch):
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    services = Services(tmp_path / "notaf.db")
+    for code in ("KBOS", "CYYR"):
+        services.repo.save_airport_header(AirportInfo(code, code))
+    services.repo.save_chart(_chart("KBOS", "04R", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))
+    services.repo.save_chart(_chart("CYYR", "08", "ILS", "CAT I", 200, rvr_value="2600", rvr_unit="FT"))
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG")
+    p.dest.setText("LCLK")
+    for c in ("KBOS", "CYYR"):
+        p.alt_in.setText(c)
+        p._add_alt()
+    p.run()  # no TAF pasted at all
+    rows = {r.icao: r for r in p.rows}
+    # USA: 200 + 400 = 600 ft; 1/2 SM (805 m) + 1600 m = 2405 m visibility
+    assert rows["KBOS"].final_minima == "600 ft / VIS 2405 m (USA table)"
+    # Canada one precision: max(600, 200 + 300) = 600 ft; max(2 SM 3219 m, 792 + 1609 = 2401) = 3219 m
+    assert rows["CYYR"].final_minima == "600 ft / VIS 3219 m (Canada table)"
+    assert rows["KBOS"].result == "INSUFFICIENT DATA" and any("TAF" in w for w in rows["KBOS"].why)
+    win.close()

@@ -89,3 +89,21 @@ def test_runway_line_kept_for_airport():
     text, rwys = extract_runways(COMPANY)
     assert rwys == {"BIKF": "01/19 10020 10/28 10056", "CYYR": "08/26 11052 15/33 9584"}
     assert "RUNWAYS" not in text and "TAF CYYR 161740Z" in text
+
+
+def test_bare_taf_without_keyword_is_a_taf():
+    from dispatch_assistant.parsers.taf import parse_taf
+    text = ("KJFK 162030Z 1620/1724 30008KT P6SM FEW240 FM172200 27005KT P6SM SKC=\n"
+            "KBOS 162030Z 1620/1724 25015G27KT P6SM BKN025\n"
+            "BECMG 1714/1716 25015G27KT\n"
+            "FM172100 25012G22KT P6SM BKN025 BKN060 TEMPO 1721/1724 P6SM\n"
+            "-SHRASN BKN020\n"
+            "RMK NXT FCST BY 170000Z=\n"
+            "KBOS 162054Z 25012KT 10SM FEW040 05/M03 A2990=")
+    ref = datetime(2026, 11, 16, 21, 0, tzinfo=timezone.utc)
+    r = split_briefing(text, ["KJFK", "KBOS"], ref)
+    assert r.per_airport["KJFK"]["taf"].startswith("TAF KJFK 162030Z 1620/1724")
+    assert r.per_airport["KBOS"]["taf"].startswith("TAF KBOS") and "RMK NXT FCST" in r.per_airport["KBOS"]["taf"]
+    assert r.per_airport["KBOS"]["metar"].startswith("KBOS 162054Z")  # bare METAR (no validity period) stays METAR
+    t = parse_taf(r.per_airport["KJFK"]["taf"], ref)
+    assert t.station == "KJFK" and not t.messages
