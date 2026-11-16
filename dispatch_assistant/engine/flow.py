@@ -20,6 +20,10 @@ from ..core.models import AirportAssessment, FlightAssessment
 
 RESULT = {Status.VALID: "SUITABLE", Status.CONDITIONAL: "SUITABLE (conditions)", Status.INVALID: "NOT SUITABLE",
           Status.UNKNOWN: "INSUFFICIENT DATA"}
+WX_RESULT = {Status.VALID: "WX OK", Status.CONDITIONAL: "WX OK (conditions)", Status.INVALID: "WX BELOW MINIMA",
+             Status.UNKNOWN: "WX NOT ASSESSED"}
+OTHER_RESULT = {Status.VALID: "OK", Status.CONDITIONAL: "OK (check)", Status.INVALID: "NOT OK",
+                Status.UNKNOWN: "MISSING DATA"}
 ROLE = {AirportRole.DEPARTURE: "DEP", AirportRole.DESTINATION: "DEST", AirportRole.DESTINATION_ALTERNATE: "ALTN",
         AirportRole.TAKEOFF_ALTERNATE: "T/O ALTN", AirportRole.EDTO_ALTERNATE: "EDTO"}
 
@@ -33,9 +37,20 @@ class FlowRow:
     published: str = ""
     final_minima: str = ""
     forecast: str = ""
+    # weather: TAF vs the final minima in the window (departure: TAF vs take-off minimum)
+    wx_status: Status = Status.UNKNOWN
+    wx_result: str = ""
+    wx_why: list[str] = field(default_factory=list)
+    wx_conditions: list[str] = field(default_factory=list)
+    # other: approach usable / minima available, NOTAM closures and equipment penalties, review flags, RFF
+    other_status: Status = Status.VALID
+    other_result: str = ""
+    other_why: list[str] = field(default_factory=list)
+    other_conditions: list[str] = field(default_factory=list)
+    # overall = weather + other
     status: Status = Status.UNKNOWN
     result: str = ""
-    why: list[str] = field(default_factory=list)  # reasons for NOT SUITABLE / INSUFFICIENT DATA
+    why: list[str] = field(default_factory=list)
     conditions: list[str] = field(default_factory=list)
     assessment: Optional[AirportAssessment] = None
 
@@ -51,29 +66,33 @@ def flow_row(a: AirportAssessment) -> FlowRow:
         win = (f"{a.window_start:%d %H%MZ}-{a.window_end:%H%MZ}" if a.window_start and a.window_end
                else "-")
     row = FlowRow(a.icao, ROLE.get(a.role, a.role.value), win, assessment=a)
-    st: list[Status] = []
+    wx_st: list[Status] = []
+    ot_st: list[Status] = []
+
+    def other(status, text, why=True):
+        ot_st.append(status)
+        (row.other_why if why else row.other_conditions).append(text)
 
     def block(check, label):
         if check and check.status == Status.INVALID:
-            st.append(Status.INVALID)
-            row.why.append(f"{label}: {check.reasons[0] if check.reasons else 'not met'}")
+            other(Status.INVALID, f"{label}: {check.reasons[0] if check.reasons else 'not met'}")
 
-    avail, rwy = a.check(CheckCategory.AVAILABILITY), a.check(CheckCategory.RUNWAY)
-    block(avail, "Airport")
-    block(rwy, "Runway")
+    block(a.check(CheckCategory.AVAILABILITY), "Airport")
+    block(a.check(CheckCategory.RUNWAY), "Runway")
     notam = a.check(CheckCategory.NOTAM)
     if notam and notam.status == Status.UNKNOWN and not a.notam_items:
-        row.conditions.append("NOTAMs not provided (closures / equipment outages not checked).")
-        st.append(Status.CONDITIONAL)
+        other(Status.CONDITIONAL, "NOTAMs not provided (closures / equipment outages not checked).", why=False)
 
     if a.role == AirportRole.DEPARTURE:
         to = a.check(CheckCategory.TAKEOFF_MINIMA)
         row.approach = "Take-off"
         row.final_minima = (to.details[0].split(";")[0].replace("Applied: ", "") if to and to.details else "-")
         if to:
-            st.append(to.status)
-            (row.why if to.status in (Status.INVALID, Status.UNKNOWN) else row.conditions).extend(
-                to.reasons[:2] if to.status != Status.VALID else [])
+            wx_st.append(to.status)
+            if to.status in (Status.INVALID, Status.UNKNOWN):
+                row.wx_why.extend(to.reasons[:2])
+            elif to.status == Status.CONDITIONAL:
+                row.wx_conditions.extend(to.reasons[:2])
     else:
         wx, apc, rff = a.check(CheckCategory.WEATHER), a.check(CheckCategory.APPROACH), a.check(CheckCategory.RFF)
         pm = a.flags.get("planning_min") or {}
@@ -92,35 +111,44 @@ def flow_row(a: AirportAssessment) -> FlowRow:
         fw = (a.flags.get("forecast_worst") or {}).get("all")
         if fw:
             row.forecast = f"vis {_vis(fw[0])}, ceiling {'none' if fw[1] is None else str(fw[1]) + ' ft'}"
+        # ---- weather
         if wx:
-            st.append(wx.status)
+            wx_st.append(wx.status)
             if wx.status in (Status.INVALID, Status.UNKNOWN):
-                row.why.extend(r for r in wx.reasons if "Significant weather" not in r)
-                if not wx.reasons:
-                    row.why.append("Weather: not determined.")
+                if not pm:  # no minima to compare with - the reason is the approach (see Other)
+                    row.wx_why.append("Not compared - no planning minima (approach missing, see Other).")
+                    row.wx_why.extend(r for r in wx.reasons if r.startswith(("Forecast not usable", "No TAF")))
+                else:
+                    row.wx_why.extend(r for r in wx.reasons if "Significant weather" not in r)
+                if not row.wx_why:
+                    row.wx_why.append("Weather: not determined.")
             elif wx.status == Status.CONDITIONAL:
-                row.conditions.extend(wx.reasons)
+                row.wx_conditions.extend(wx.reasons)
+        # ---- other
         if apc:
             if apc.status == Status.INVALID:
                 block(apc, "Approach")
-            elif apc.status == Status.UNKNOWN and not a.flags.get("minima_calc"):
-                st.append(Status.UNKNOWN)
-                row.why.append("No approach minima - choose or enter the approach for this airport.")
+            elif not a.flags.get("minima_calc") or not pm:
+                other(Status.UNKNOWN, "No approach minima - choose or enter the approach for this airport.")
         for c in calc:  # review flags of the landing-minima layer (penalties, OM-A cases not defined)
             if c["status"] == Status.UNKNOWN.value:
-                st.append(Status.UNKNOWN)
-                row.why.extend(c["reasons"])
-            elif c["reasons"]:
-                st.append(Status.CONDITIONAL)
-                row.conditions.extend(c["reasons"])
+                for x in c["reasons"]:
+                    other(Status.UNKNOWN, x)
+            for x in (c["reasons"] if c["status"] != Status.UNKNOWN.value else []):
+                other(Status.CONDITIONAL, x, why=False)
         if rff:
             if rff.status == Status.INVALID:
                 block(rff, "RFF")
             elif rff.status == Status.UNKNOWN:
-                st.append(Status.CONDITIONAL)
-                row.conditions.append("RFF category not recorded - check.")
-    row.status = combine_status(st) if st else Status.UNKNOWN
+                other(Status.CONDITIONAL, "RFF category not recorded - check.", why=False)
+    row.wx_status = combine_status(wx_st) if wx_st else Status.UNKNOWN
+    row.other_status = combine_status(ot_st) if ot_st else Status.VALID
+    row.wx_result = WX_RESULT.get(row.wx_status, row.wx_status.value)
+    row.other_result = OTHER_RESULT.get(row.other_status, row.other_status.value)
+    row.status = combine_status([row.wx_status, row.other_status])
     row.result = RESULT.get(row.status, row.status.value)
+    row.why = row.wx_why + row.other_why
+    row.conditions = row.wx_conditions + row.other_conditions
     return row
 
 

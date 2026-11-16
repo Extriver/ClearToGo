@@ -273,8 +273,13 @@ class DispatchFlowPage(QWidget):
         self.summary.setWordWrap(True)
         self.summary.setTextFormat(Qt.TextFormat.RichText)
         rl.addWidget(self.summary)
-        self.res = QTableWidget(0, 6)
-        self.res.setHorizontalHeaderLabels(["Airport", "Role", "Result", "Final minima", "Forecast (worst)", "Window"])
+        self.res = QTableWidget(0, 7)
+        self.res.setHorizontalHeaderLabels(["Airport", "Role", "Weather", "Other", "Final minima", "Forecast (worst)",
+                                            "Window"])
+        self.res.horizontalHeaderItem(2).setToolTip("TAF against the final minima in the airport's window "
+                                                    "(departure: TAF against the take-off minimum).")
+        self.res.horizontalHeaderItem(3).setToolTip("Approach usable / minima available, NOTAM closures and "
+                                                    "equipment penalties, review flags, RFF.")
         self.res.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
         self.res.horizontalHeader().setStretchLastSection(True)
         self.res.verticalHeader().setVisible(False)
@@ -525,10 +530,15 @@ class DispatchFlowPage(QWidget):
         self.res.setRowCount(0)
         for r, row in enumerate(self.rows):
             self.res.insertRow(r)
-            for c, v in enumerate((row.icao, row.role, row.result, row.final_minima, row.forecast, row.window)):
+            for c, v in enumerate((row.icao, row.role, row.wx_result, row.other_result, row.final_minima,
+                                   row.forecast, row.window)):
                 it = QTableWidgetItem(v)
                 if c == 2:
-                    it.setForeground(QColor(STATUS_COLOR.get(row.status, "#c9d4e3")))
+                    it.setForeground(QColor(STATUS_COLOR.get(row.wx_status, "#c9d4e3")))
+                elif c == 3:
+                    it.setForeground(QColor(STATUS_COLOR.get(row.other_status, "#c9d4e3")))
+                elif c == 0:
+                    it.setToolTip(f"Overall: {row.result}")
                 self.res.setItem(r, c, it)
         edto = [x for x in self.rows if x.role == "EDTO"]
         bad = [x for x in self.rows if x.status == Status.INVALID]
@@ -558,11 +568,14 @@ class DispatchFlowPage(QWidget):
              + (f"<br>Chart: {escape(row.published)}" if row.published else "")
              + f"<br>Final minima: <b>{escape(row.final_minima or '-')}</b> &nbsp; Forecast worst: "
              f"<b>{escape(row.forecast or '-')}</b></p>"]
-        if row.why:
-            h.append("<p><b>Why:</b></p><ul>" + "".join(f"<li>{escape(x)}</li>" for x in row.why) + "</ul>")
-        if row.conditions:
-            h.append("<p><b>Conditions / to check:</b></p><ul>" + "".join(f"<li>{escape(x)}</li>"
-                                                                         for x in row.conditions) + "</ul>")
+        for title, st, res, why, cond in (
+                ("Weather", row.wx_status, row.wx_result, row.wx_why, row.wx_conditions),
+                ("Other", row.other_status, row.other_result, row.other_why, row.other_conditions)):
+            c2 = STATUS_COLOR.get(st, "#c9d4e3")
+            h.append(f"<p><b>{title}:</b> <span style='color:{c2}'><b>{escape(res)}</b></span></p>")
+            items = [escape(x) for x in why] + [f"<i>check:</i> {escape(x)}" for x in cond]
+            if items:
+                h.append("<ul>" + "".join(f"<li>{x}</li>" for x in items) + "</ul>")
         if row.assessment is not None and row.role != "DEP":
             h.append(_minima_section(row.assessment))
         self.detail.setHtml("".join(h))

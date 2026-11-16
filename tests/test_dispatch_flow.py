@@ -90,6 +90,10 @@ def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
     # KBOS: USA table one facility: 200+400 = 600 ft, 1/2 SM (805 m) + 1600 = 2405 m VIS; TAF 1SM OVC004 -> NOT
     kbos = rows[("KBOS", "ALTN")]
     assert kbos.status == Status.INVALID and "600 ft" in kbos.final_minima
+    # weather and the rest are reported separately: the TAF is the problem, not the airport
+    assert kbos.wx_status == Status.INVALID and kbos.wx_result == "WX BELOW MINIMA"
+    assert kbos.other_status in (Status.VALID, Status.CONDITIONAL) and kbos.other_result.startswith("OK")
+    assert p.res.item(2, 2).text() == "WX BELOW MINIMA"  # KBOS row, Weather column
     # CYYR: Canada format chart RVR 2600 FT (792 m) -> EDTO +200 ft / +800 m -> RVR 1592 m; TAF P6SM BKN020 -> OK
     cyyr = rows[("CYYR", "EDTO")]
     assert cyyr.status in (Status.VALID, Status.CONDITIONAL), cyyr.why
@@ -182,6 +186,7 @@ def test_flow_uses_taf_only(qapp, tmp_path, monkeypatch):
 
 
 def test_flow_shows_converted_minima_without_taf(qapp, tmp_path, monkeypatch):
+    from dispatch_assistant.core.enums import Status
     from dispatch_assistant.core.models import AirportInfo
     from dispatch_assistant.ui.main_window import MainWindow
     from dispatch_assistant.ui.pages import dispatch_flow as df
@@ -207,4 +212,5 @@ def test_flow_shows_converted_minima_without_taf(qapp, tmp_path, monkeypatch):
     # Canada one precision: max(600, 200 + 300) = 600 ft; max(2 SM 3219 m, 792 + 1609 = 2401) = 3219 m
     assert rows["CYYR"].final_minima == "600 ft / VIS 3219 m (Canada table)"
     assert rows["KBOS"].result == "INSUFFICIENT DATA" and any("TAF" in w for w in rows["KBOS"].why)
+    assert rows["KBOS"].wx_result == "WX NOT ASSESSED" and rows["KBOS"].other_status != Status.UNKNOWN
     win.close()

@@ -202,7 +202,7 @@ See git history and `docs/ARCHITECTURE.md`.
   alternates (arrival +/- 1 h) -> 3 EDTO? opens airports + WX windows -> 4 paste all weather / NOTAMs (company format)
   -> 5 approach per airport (saved, or "Enter approach..." as printed on the chart; saved to the Approach Minima
   Database; airport record created with name / country from the reference list) -> Calculate.
-- Result: one line per airport (role, result, final minima, worst forecast, window) + "EDTO: GO / NO-GO"; selecting
+- Result: one line per airport with SEPARATE Weather (TAF vs final minima in the window) and Other (approach / minima, NOTAM closures and penalties, review flags, RFF) columns, final minima, worst forecast, window + "EDTO: GO / NO-GO"; selecting
   a line shows why, conditions and the full minima calculation.
 - Result decided only by: departure take-off minima; weather vs final planning minima; approach usable (NOTAM
   ILS / navaid / runway closures, landing-minima review flags); airport / runway closed; RFF (not recorded ->
