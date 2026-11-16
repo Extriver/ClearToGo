@@ -1,0 +1,170 @@
+"""Assess a single airport in a given role."""
+
+from __future__ import annotations
+
+from dataclasses import replace
+from datetime import datetime
+from typing import Optional
+
+from ..core.enums import AirportRole, Status, combine_status
+from ..core.models import (
+    AircraftType,
+    AirportAssessment,
+    AirportDataInput,
+    AirportInfo,
+    Approach,
+    CheckResult,
+    DataSourceRecord,
+    Flight,
+    Runway,
+)
+from ..parsers.metar import parse_metar
+from ..parsers.notam import parse_notams
+from ..parsers.taf import parse_taf
+from ..rules.rule import RuleSet
+from .charts import apply_charts
+from .checks import AIRPORT_CHECKS, EDTO_ALTERNATE_CHECKS
+from .context import AirportContext
+from .notam_analysis import analyze_notams
+from .windows import assessment_window
+
+
+APPROACH_TYPE = {"CAT I": "ILS", "NPA": "NPA", "CIRCLING": "CIRCLING"}
+
+
+def edto_airport(flight: Flight, icao: str, airport: Optional[AirportInfo],
+                 data: Optional[AirportDataInput]) -> tuple[Optional[AirportInfo], list[str]]:
+    """EDTO alternate: complete the airport record with what the dispatcher supplied for this flight -
+    the runway line of the pasted briefing (designators / length) and the planned approach entered on the
+    EDTO alternate row. Nothing is invented: runway headings stay unknown (runway number used, CONDITIONAL)."""
+    notes: list[str] = []
+    entry = flight.edto_alternate_minima.get(icao.upper()) or {}
+    rwy_line = data.runways_raw if data else ""
+    if not entry and not rwy_line:
+        return airport, notes
+    from ..parsers.briefing import parse_runway_line
+    a = replace(airport) if airport else AirportInfo(icao=icao.upper(), name="(not in database)", reference_stub=True)
+    if rwy_line and not a.runways:
+        rw = []
+        for e1, e2, ft in parse_runway_line(rwy_line):
+            m = int(ft * 0.3048)
+            rw += [Runway(e1, None, m), Runway(e2, None, m)]
+        a.runways = rw
+        notes.append(f"Runways from the pasted briefing: {rwy_line} (length ft; headings from runway numbers).")
+    if entry and entry.get("min_ft") is not None and entry.get("vis_m") is not None:
+        cat = entry.get("approach", "CAT I")
+        rwy = str(entry.get("runway", "")).upper()
+        a.approaches = [Approach(rwy, entry.get("approach_type") or APPROACH_TYPE.get(cat, cat), entry.get("label") or f"RWY {rwy or '-'} (entered)",
+                                 int(entry["min_ft"]), int(entry["vis_m"]), [], cat in ("CAT I", "CAT II", "CAT III"),
+                                 cat, True, vis_kind=entry.get("vis_kind", "VIS"), vis_text=entry.get("vis_text", ""),
+                                 lighting_class=entry.get("lighting_class", ""), source=entry.get("source", ""))]
+        if rwy and a.runways and rwy not in {r.designator for r in a.runways}:
+            notes.append(f"Planned runway {rwy} is not in the runway list.")
+        notes.append(f"Planned approach entered by the dispatcher: {cat} RWY {rwy or '-'}, "
+                     f"{'DH' if cat == 'CAT I' else 'MDH'} {entry['min_ft']} ft, visibility {entry['vis_m']} m.")
+    return a, notes
+
+
+def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Optional[AirportInfo],
+                   aircraft: Optional[AircraftType], data: Optional[AirportDataInput],
+                   rules: RuleSet, now: datetime) -> AirportAssessment:
+    supplied: list[str] = []
+    # published minima (Approach Minima Database) for the aircraft category; EDTO: category C (OM-A 10.5.1.7.2)
+    cat = "C" if role == AirportRole.EDTO_ALTERNATE else (aircraft.approach_category if aircraft else "")
+    airport, supplied = apply_charts(airport, cat)
+    if role == AirportRole.EDTO_ALTERNATE:
+        airport, more = edto_airport(flight, icao, airport, data)
+        supplied += more
+    start, end, window_notes, assumed = assessment_window(flight, role, rules, icao,
+                                                          isolated=bool(airport and airport.isolated))
+
+    metar = parse_metar(data.metar_raw, reference=_obs_reference(data, now)) if data and data.metar_raw.strip() else None
+    taf = parse_taf(data.taf_raw, reference=_obs_reference(data, now)) if data and data.taf_raw.strip() else None
+    notam_text = data.notam_raw.strip() if data else ""
+    nil_confirmed = notam_text.upper() in ("NIL", "NIL NOTAM", "NO NOTAM", "NONE")
+    notams = [] if nil_confirmed else parse_notams(notam_text)
+
+    ctx = AirportContext(
+        flight=flight, role=role, icao=icao, airport=airport, aircraft=aircraft, data=data,
+        metar=metar, taf=taf, notams=notams, notam_nil_confirmed=nil_confirmed,
+        window_start=start, window_end=end, now=now, rules=rules, window_notes=window_notes,
+        window_assumed=assumed,
+    )
+    if start and end:
+        ctx.notam_effects = analyze_notams(
+            notams, icao, start, end,
+            informational_categories=rules.param("DEMO-NOTAM-001", "informational_categories", []))
+
+    checks: list[CheckResult] = []
+    for fn in (EDTO_ALTERNATE_CHECKS if role == AirportRole.EDTO_ALTERNATE else AIRPORT_CHECKS):
+        try:
+            checks.append(fn(ctx))
+        except Exception as exc:  # never let a failing check silently pass
+            from ..core.enums import CheckCategory
+            checks.append(CheckResult(CheckCategory.DATA, Status.UNKNOWN, title=f"Internal error in {fn.__name__}",
+                                      reasons=[f"Check failed with an internal error: {exc!r}. "
+                                               "Result cannot be relied upon."]))
+
+    if supplied:
+        for c in checks:
+            if c.category.name in ("RUNWAY", "APPROACH"):
+                c.details[:0] = supplied
+                break
+    status = combine_status(c.status for c in checks)
+    implemented = combine_status(c.status for c in checks if not c.pending_implementation)
+
+    sources: list[DataSourceRecord] = []
+    parse_messages: list[str] = []
+    if metar:
+        sources.append(DataSourceRecord("METAR", data.source if data else "", data.entered_at if data else None,
+                                        f"observed {metar.observed_at:%d %b %Y %H:%MZ}" if metar.observed_at else
+                                        "observation time unknown"))
+        parse_messages += [f"METAR {m}" for m in metar.messages]
+    if taf:
+        sources.append(DataSourceRecord("TAF", data.source if data else "", data.entered_at if data else None,
+                                        f"issued {taf.issued_at:%d %b %Y %H:%MZ}" if taf.issued_at else
+                                        "issue time unknown"))
+        parse_messages += [f"TAF {m}" for m in taf.messages]
+    if notam_text:
+        sources.append(DataSourceRecord("NOTAM", data.source if data else "", data.entered_at if data else None,
+                                        "dispatcher-confirmed NIL" if nil_confirmed else f"{len(notams)} NOTAM(s)"))
+        for n in notams:
+            parse_messages += [f"NOTAM {n.notam_id or '(no id)'} {m}" for m in n.messages]
+    if airport:
+        sources.append(DataSourceRecord("AIRPORT DB", airport.data_source or "local database", None,
+                                        "FICTIONAL DEMO DATA" if airport.is_demo else ""))
+    if aircraft:
+        sources.append(DataSourceRecord("AIRCRAFT DB", aircraft.data_source or "local database", None,
+                                        "FICTIONAL DEMO DATA" if aircraft.is_demo else ""))
+
+    return AirportAssessment(
+        icao=icao,
+        role=role,
+        airport_name=airport.name if airport else "(not in database)",
+        status=status,
+        implemented_checks_status=implemented,
+        window_start=start,
+        window_end=end,
+        checks=checks,
+        metar_raw=metar.raw if metar else "",
+        metar_summary=metar.summary_lines() if metar else [],
+        taf_raw=taf.raw if taf else "",
+        taf_summary=taf.summary_lines() if taf else [],
+        notam_items=[i.as_row() for i in ctx.notam_effects.items] if ctx.notam_effects else
+        [{"id": n.notam_id, "raw": n.raw, "interpretation": n.interpretation, "status": "UNKNOWN",
+          "note": "Not analysed (assessment period unknown)", "category": n.category.value,
+          "validity": n.validity_text(), "activity": "", "manual_review": True,
+          "review_reasons": [], "type": n.notam_type, "q_code": n.q_code, "confidence": n.confidence,
+          "activity_reason": "", "handled_by": ""} for n in notams],
+        runway_rows=ctx.runway_rows,
+        approach_rows=ctx.approach_rows,
+        data_sources=sources,
+        parse_messages=parse_messages,
+        is_demo_data=bool((airport and airport.is_demo) or (data and data.is_demo)),
+        flags=dict(ctx.flags),
+    )
+
+
+def _obs_reference(data: Optional[AirportDataInput], now: datetime) -> datetime:
+    """Reference time used to resolve DDHHMM groups: when the data was entered/retrieved."""
+    return data.entered_at if data and data.entered_at else now

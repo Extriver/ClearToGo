@@ -1,0 +1,36 @@
+"""Application paths and configuration."""
+
+from __future__ import annotations
+
+import os
+import sys
+from pathlib import Path
+
+PROJECT_ROOT = Path(__file__).resolve().parent.parent
+
+
+def data_dir() -> Path:
+    """Directory holding the SQLite database and imported documents.
+
+    Override with the DISPATCH_DATA_DIR environment variable.
+    Running from source -> <project>/data ; packaged exe -> %LOCALAPPDATA%/DispatchAssistant
+    """
+    override = os.environ.get("DISPATCH_DATA_DIR")
+    if override:
+        path = Path(override)
+    elif getattr(sys, "frozen", False):
+        path = Path(os.environ.get("LOCALAPPDATA", Path.home())) / "DispatchAssistant"
+    else:
+        path = PROJECT_ROOT / "data"
+    path.mkdir(parents=True, exist_ok=True)
+    return path
+
+
+def database_path() -> Path:
+    return data_dir() / "dispatch.db"
+
+
+def oma_library_dir() -> Path:
+    path = data_dir() / "oma_library"
+    path.mkdir(parents=True, exist_ok=True)
+    return path

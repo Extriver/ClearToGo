@@ -1,0 +1,212 @@
+"""Built-in rule library.
+
+IMPORTANT
+---------
+* OM-A rules live in ``oma_rev41.py`` (Phase 2, DRAFT until verified).
+* No rule in THIS file is derived from the airline's OM-A.
+* DEMO rules replaced by OM-A rules are listed in ``oma_rev41.SUPERSEDES`` and
+  are deactivated (SUPERSEDED) automatically.
+* DEMO rules contain FICTIONAL demonstration parameters so the engine can be
+  exercised. They are NOT operational values.
+* PLACEHOLDER rules mark requirements that need the airline's documentation.
+  Checks that depend on them return UNKNOWN until they are implemented.
+* SYSTEM rules are built-in safety principles of the application itself.
+
+Rule ID convention:  SYS-*  system principle
+                     DEMO-* demonstration parameters (replace in Phase 2)
+                     PH-*   placeholder awaiting OM-A / regulatory content
+"""
+
+from __future__ import annotations
+
+from ..core.enums import RuleSourceType as Src
+from ..core.enums import Severity as Sev
+from ..core.enums import VerificationStatus as V
+from .rule import Rule
+
+DEMO_NOTE = "DEMONSTRATION VALUE ONLY - not taken from the OM-A or any regulation."
+
+
+def default_rules() -> list[Rule]:
+    """All built-in rules: Phase 1 library (with superseded rules deactivated) + OM-A Rev 41 rules."""
+    from .oma_rev41 import SUPERSEDES, oma_rules
+
+    rules = _phase1_rules()
+    for r in rules:
+        if r.rule_id in SUPERSEDES:
+            r.verification_status = V.SUPERSEDED
+            r.is_active = False
+            r.notes = f"Superseded by {', '.join(SUPERSEDES[r.rule_id])} (OM-A Rev 41)."
+    return rules + oma_rules()
+
+
+def _phase1_rules() -> list[Rule]:
+    return [
+        # ------------------------------------------------------------- system principles
+        Rule("SYS-001", "Missing information is never treated as suitable",
+             "If information required by a check is missing, stale, or cannot be parsed, the check "
+             "returns UNKNOWN. Absence of data never implies an airport is suitable.",
+             Src.SYSTEM, "General", source_document="Application safety principles",
+             logic_ref="all checks", severity=Sev.CRITICAL, verification_status=V.SYSTEM),
+        Rule("SYS-002", "Uninterpretable NOTAMs require manual review",
+             "Any NOTAM that cannot be interpreted reliably, or whose schedule cannot be evaluated, "
+             "is flagged for manual review and sets the NOTAM check to CONDITIONAL.",
+             Src.SYSTEM, "NOTAM", source_document="Application safety principles",
+             logic_ref="NotamCheck", severity=Sev.CRITICAL, verification_status=V.SYSTEM),
+        Rule("DEMO-NOTAM-001", "NOTAM categories treated as informational",
+             "NOTAM categories listed here are reported as informational (VALID) when interpreted with "
+             "confidence; all other active NOTAM categories without a dedicated check are flagged "
+             "CONDITIONAL for review. Default: empty list (everything is reviewed).",
+             Src.DISPATCHER, "NOTAM", logic_ref="NotamCheck",
+             parameters={"informational_categories": []},
+             verification_status=V.DEMO, severity=Sev.ADVISORY,
+             required_information="Airline policy on which NOTAM types require dispatcher action."),
+        Rule("OPR-WX-001", "METAR / TAF validity (operator policy)",
+             "Operator policy 2026-11-16: METAR and TAF are used according to their own expiry. TAF: within its "
+             "validity period (DDHH/DDHH) only; no separate age limit (an amended TAF must be entered when issued). "
+             "METAR: valid 2 h from observation when it contains a TREND (NOSIG / BECMG / TEMPO; ICAO Annex 3 trend "
+             "validity); without TREND, valid until the next routine report. A METAR is required when the assessed "
+             "time is within 2 h of now.",
+             Src.DISPATCHER, "Weather", source_document="Operator decision (dispatcher, 2026-11-16)",
+             logic_ref="WeatherCheck / TakeoffMinima",
+             parameters={"metar_trend_validity_min": 120, "metar_no_trend_validity_min": 60,
+                         "metar_required_within_min": 120},
+             verification_status=V.DRAFT, severity=Sev.RESTRICTIVE,
+             required_information="Confirm the validity of a METAR without TREND (routine interval 60 min, or 30 min "
+                                  "at half-hourly stations)."),
+        Rule("SYS-003", "Raw data retention",
+             "Original METAR, TAF and NOTAM text and identifiers are retained with every assessment.",
+             Src.SYSTEM, "General", source_document="Application safety principles",
+             severity=Sev.INFO, verification_status=V.SYSTEM),
+
+        # ------------------------------------------------------------- weather (DEMO)
+        Rule("DEMO-WX-001", "Weather report freshness limits",
+             "Maximum age of a METAR and of a TAF for use in an assessment, and how far ahead of "
+             "the assessed period a METAR is considered representative. " + DEMO_NOTE,
+             Src.DISPATCHER, "Weather", logic_ref="WeatherCheck",
+             parameters={"metar_max_age_min": 90, "taf_max_age_h": 12, "metar_applicable_within_min": 120},
+             verification_status=V.DEMO, severity=Sev.RESTRICTIVE,
+             required_information="Airline policy on maximum age of METAR/TAF used for dispatch."),
+        Rule("DEMO-WX-002", "Arrival weather assessment window",
+             "Time window around the ETA in which forecast conditions are evaluated at the destination. "
+             + DEMO_NOTE,
+             Src.DISPATCHER, "Weather", logic_ref="time window",
+             parameters={"before_eta_min": 60, "after_eta_min": 60},
+             verification_status=V.DEMO,
+             required_information="OM-A definition of the destination planning period (e.g. ETA +/- X)."),
+        Rule("DEMO-WX-003", "Departure weather assessment window",
+             "Time window around the ETD in which conditions are evaluated at the departure airport. "
+             + DEMO_NOTE,
+             Src.DISPATCHER, "Weather", logic_ref="time window",
+             parameters={"before_etd_min": 0, "after_etd_min": 60},
+             verification_status=V.DEMO,
+             required_information="OM-A departure weather assessment requirements."),
+        Rule("DEMO-WX-004", "Alternate weather assessment window",
+             "Window for destination alternates. Phase 1 has no alternate ETA calculation, so the "
+             "destination window is extended by a fixed amount. " + DEMO_NOTE,
+             Src.DISPATCHER, "Weather", logic_ref="time window",
+             parameters={"extra_after_destination_window_min": 60},
+             verification_status=V.DEMO,
+             required_information="OM-A alternate planning period definition and diversion time basis."),
+        Rule("DEMO-WX-005", "Planning minima increments",
+             "Increments added to the published approach minima for planning purposes, per airport role. "
+             + DEMO_NOTE,
+             Src.DISPATCHER, "Weather", logic_ref="WeatherCheck",
+             parameters={
+                 "DESTINATION": {"ceiling_add_ft": 0, "visibility_add_m": 0},
+                 "DESTINATION ALTERNATE": {"ceiling_add_ft": 200, "visibility_add_m": 1000},
+             },
+             verification_status=V.DEMO,
+             required_information="OM-A planning minima for destination and alternates, by approach type."),
+        Rule("DEMO-WX-006", "Take-off minima",
+             "Minimum visibility/RVR for take-off. " + DEMO_NOTE,
+             Src.DISPATCHER, "Weather", logic_ref="WeatherCheck",
+             parameters={"min_visibility_m": 400, "min_ceiling_ft": None},
+             verification_status=V.DEMO,
+             required_information="OM-A take-off minima (by runway lighting/approach aids) and "
+                                  "take-off alternate requirement."),
+        Rule("DEMO-WX-007", "Treatment of TEMPO / PROB deteriorations",
+             "Policy applied when only temporary (TEMPO) or probable (PROB30/40) conditions fall below "
+             "minima. Phase 1 policy: flag as CONDITIONAL for dispatcher review. The approved treatment "
+             "must come from the OM-A.",
+             Src.DISPATCHER, "Weather", logic_ref="WeatherCheck",
+             parameters={"tempo_below_minima": "CONDITIONAL", "prob_below_minima": "CONDITIONAL"},
+             verification_status=V.DEMO,
+             required_information="OM-A rules for applying TEMPO, BECMG, PROB30/40 groups at destination "
+                                  "and alternates."),
+        Rule("DEMO-WX-008", "Significant weather flag",
+             "Weather phenomena that are flagged for dispatcher review when reported/forecast in the window.",
+             Src.DISPATCHER, "Weather", logic_ref="WeatherCheck",
+             parameters={"codes": ["TS", "FZ", "GR", "GS", "SQ", "FC", "VA", "SS", "DS", "+SN", "+RA", "PL"]},
+             verification_status=V.DEMO, severity=Sev.ADVISORY,
+             required_information="Airline list of weather phenomena with operational restrictions."),
+
+        # ------------------------------------------------------------- runway / wind / RFF (DEMO)
+        Rule("DEMO-RWY-001", "Runway length/width vs aircraft type",
+             "Runway LDA (arrival) / TORA (departure) and width must be at least the aircraft-type "
+             "minimum held in the aircraft database. This is NOT a performance calculation. " + DEMO_NOTE,
+             Src.AIRCRAFT, "Runway", logic_ref="RunwayCheck",
+             verification_status=V.DEMO,
+             required_information="Approved performance method / minimum runway requirements per type."),
+        Rule("DEMO-WIND-001", "Crosswind and tailwind limits",
+             "Wind components on each available runway must not exceed the aircraft-type limits in the "
+             "aircraft database. Gusts are included. Runway-condition dependent limits not implemented. "
+             + DEMO_NOTE,
+             Src.AIRCRAFT, "Wind", logic_ref="WindCheck",
+             parameters={"include_gusts": True},
+             verification_status=V.DEMO,
+             required_information="AFM/OM-B crosswind and tailwind limits by runway condition (RWYCC)."),
+        Rule("DEMO-RFF-001", "Rescue & firefighting category",
+             "Airport RFF category (including NOTAM reductions) compared with the aircraft-type required "
+             "category. Outcome when below requirement is configurable per role. " + DEMO_NOTE,
+             Src.AIRCRAFT, "RFF", logic_ref="RffCheck",
+             parameters={"primary_below_required": "INVALID", "alternate_below_required": "CONDITIONAL"},
+             verification_status=V.DEMO,
+             required_information="OM-A RFF requirements for departure, destination, alternates and "
+                                  "EDTO alternates, including any permitted remission."),
+        Rule("DEMO-HRS-001", "Airport operating hours",
+             "The planned period must fall within the airport operating hours from the airport database "
+             "and must not be affected by an aerodrome-hours NOTAM.",
+             Src.AIRPORT, "Availability", logic_ref="AvailabilityCheck",
+             verification_status=V.DEMO,
+             required_information="Verified airport operating hours source (AIP) and buffer policy."),
+
+        # ------------------------------------------------------------- placeholders (OM-A required)
+        Rule("PH-OMA-GEN-001", "OM-A requirements not yet implemented",
+             "OM-A Rev 41 sections relevant to dispatch that are not yet implemented as rules: EDTO route "
+             "geometry / ETP / CP and critical fuel computation (10.5 - checked as dispatcher checklist only), "
+             "en-route alternates / 60-minute rule "
+             "(10.1.5.5), USA/Canada take-off minima tables (10.1.5.1.3), failed ground equipment effects "
+             "(10.1.5.2.9), LVP / approach ban (10.4), conflict-zone procedures (3.7.1).",
+             Src.OMA, "OM-A", logic_ref="check_oma", verification_status=V.PLACEHOLDER,
+             severity=Sev.CRITICAL,
+             required_information="Operator review of the implemented OM-A Rev 41 DRAFT rules; next OM-A "
+                                  "sections to implement in priority order."),
+        Rule("PH-OMA-ALT-001", "Alternate aerodrome requirements",
+             "When a destination alternate is required, how many, and selection criteria.",
+             Src.OMA, "Alternates", logic_ref="AlternateRequirementCheck",
+             verification_status=V.PLACEHOLDER, severity=Sev.CRITICAL,
+             required_information="OM-A alternate selection policy (destination, take-off, en-route, "
+                                  "isolated aerodrome procedures)."),
+        Rule("PH-OMA-CMD-001", "Commander experience restrictions",
+             "Additional restrictions for commanders by experience category (e.g. higher minima, "
+             "airport restrictions). Categories and restrictions must come from the OM-A.",
+             Src.OMA, "Crew", logic_ref="CommanderCheck", verification_status=V.PLACEHOLDER,
+             severity=Sev.CRITICAL,
+             required_information="OM-A definition of commander experience categories and the "
+                                  "associated operational restrictions; airport category list (A/B/C)."),
+        Rule("PH-OMA-EDTO-001", "EDTO requirements",
+             "EDTO diversion times, en-route alternate suitability, weather/facility requirements.",
+             Src.OMA, "EDTO", logic_ref="EdtoCheck", verification_status=V.PLACEHOLDER,
+             severity=Sev.CRITICAL,
+             required_information="EDTO approval (max diversion time per type), OM-A EDTO chapter, EDTO "
+                                  "alternate planning minima, critical fuel policy."),
+        Rule("PH-REG-001", "Applicable regulatory framework",
+             "Determination of the applicable regulatory requirements (operator AOC, State of the "
+             "aerodrome, airspace). Must not be based on geography alone.",
+             Src.REGULATORY, "Regulatory", logic_ref="RegulatoryCheck",
+             verification_status=V.PLACEHOLDER, severity=Sev.CRITICAL,
+             required_information="Known from OM-A: AOC issued by CAAI under IAR (operation) chapter 13. Still "
+                                  "required: foreign operator authorisations (FAA Part 129 OpSpecs, TCCA FOC, "
+                                  "EASA TCO) and State-specific requirements to be applied."),
+    ]

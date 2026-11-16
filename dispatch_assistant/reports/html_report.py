@@ -1,0 +1,225 @@
+"""Render a FlightAssessment as a self-contained HTML report.
+
+The HTML is restricted to the subset supported by Qt's rich-text engine
+(QTextBrowser) so it renders both in the application and in a web browser.
+"""
+
+from __future__ import annotations
+
+from html import escape
+
+from ..core.enums import AirportRole, CheckCategory, Status
+from ..core.models import AirportAssessment, CheckResult, FlightAssessment
+
+STATUS_COLORS = {
+    Status.VALID.value: "#2ecc71",
+    Status.CONDITIONAL.value: "#f5a623",
+    Status.UNKNOWN.value: "#b48cff",
+    Status.INVALID.value: "#ff4d4f",
+    Status.NOT_APPLICABLE.value: "#6b7787",
+}
+
+
+SHORT_TITLES = {
+    "DATA": "Data", "AVAILABILITY": "Hours", "RUNWAY": "RWY", "WIND": "Wind", "APPROACH": "APCH",
+    "WEATHER": "WX", "RFF": "RFF", "NOTAM": "NOTAM", "COMMANDER": "CMD", "OMA": "AUTH", "REGULATORY": "REG",
+    "TAKEOFF_MINIMA": "T/O min",
+}
+
+
+def badge(status: str) -> str:
+    color = STATUS_COLORS.get(status, "#6b7787")
+    return (f'<span style="background-color:{color}; color:#0b0f14; font-weight:bold; white-space:nowrap;">'
+            f'&nbsp;{escape(status)}&nbsp;</span>')
+
+
+def _ul(items: list[str]) -> str:
+    if not items:
+        return ""
+    return "<ul>" + "".join(f"<li>{escape(i)}</li>" for i in items) + "</ul>"
+
+
+def _edto_table(fa: FlightAssessment, edto: list[AirportAssessment]) -> str:
+    from ..engine.flight_engine import edto_alternate_decision
+    chk = next((c for c in fa.flight_checks if c.category == CheckCategory.EDTO), None)
+    head = (f"<p>{badge(chk.status.value)} <b>{escape(chk.reasons[0])}</b></p>" if chk and chk.reasons else "")
+    rows = []
+    for a in edto:
+        d = edto_alternate_decision(a)
+        rows.append(f"<tr><td><a href='#{escape(a.icao)}_{escape(a.role.name)}'><b>{escape(a.icao)}</b></a></td>"
+                    f"<td>{escape(d['window'])}</td><td>{badge(d['status'].value)}<br>{escape(d['decision'])}</td>"
+                    f"<td>{'<br>'.join(f'{escape(k)} {badge(v.value)}' for k, v in d['checks'].items())}</td>"
+                    f"<td>{escape(d['required']) or '-'}</td><td>{_ul(d['taf_lines']) or escape(d['action']) or '-'}</td>"
+                    f"<td>{_ul(d['to_check']) or '-'}</td></tr>")
+    return ("<h2>EDTO en-route alternates (OM-A 10.5.1.7)</h2>" + head +
+            "<table width='100%' cellspacing='0' cellpadding='4' border='1' "
+            "style='border-color:#243040; border-collapse:collapse;'><tr><th>Airport</th><th>WX window</th>"
+            "<th>Decision</th><th>Checks</th><th>EDTO dispatch minima</th><th>TAF in the window</th><th>Also check</th></tr>"
+            + "".join(rows) + "</table>")
+
+
+def _dt(d) -> str:
+    return f"{d:%d %b %Y %H:%MZ}" if d else "-"
+
+
+def _check_rows(checks: list[CheckResult]) -> str:
+    rows = []
+    for c in checks:
+        tag = " <i>(pending implementation)</i>" if c.pending_implementation else ""
+        rows.append(
+            f"<tr><td width='26%'><b>{escape(c.title)}</b>{tag}</td><td width='12%'>{badge(c.status.value)}</td>"
+            f"<td>{_ul(c.reasons) or '-'}"
+            + (f"<div style='color:#8b98a9;'>{_ul(c.details)}</div>" if c.details else "")
+            + (f"<div style='color:#8b98a9;'>Rules: {escape(', '.join(c.rule_refs))}</div>" if c.rule_refs else "")
+            + "</td></tr>")
+    return ("<table width='100%' cellspacing='0' cellpadding='4' border='1' "
+            "style='border-color:#243040; border-collapse:collapse;'>" + "".join(rows) + "</table>")
+
+
+def _airport_section(a: AirportAssessment) -> str:
+    h = [f"<a name='{escape(a.icao)}_{escape(a.role.name)}'></a>",
+         f"<h2>{escape(a.role.value)}: {escape(a.icao)} - {escape(a.airport_name)}</h2>",
+         f"<p>Overall: {badge(a.status.value)} &nbsp; Implemented checks: {badge(a.implemented_checks_status.value)}"
+         f" &nbsp; Assessed period: <b>{_dt(a.window_start)} - {_dt(a.window_end)}</b>"
+         + (" &nbsp; <span style='color:#f5a623;'><b>DEMO DATA</b></span>" if a.is_demo_data else "") + "</p>",
+         _check_rows(a.checks)]
+
+    h.append("<h3>Weather</h3>")
+    if a.metar_raw:
+        h.append(f"<p><b>METAR</b> <code>{escape(a.metar_raw)}</code></p>{_ul(a.metar_summary)}")
+    else:
+        h.append("<p><b>METAR:</b> <span style='color:#b48cff;'>not provided</span></p>")
+    if a.taf_raw:
+        h.append(f"<p><b>TAF</b> <code>{escape(a.taf_raw)}</code></p><pre>{escape(chr(10).join(a.taf_summary))}</pre>")
+    else:
+        h.append("<p><b>TAF:</b> <span style='color:#b48cff;'>not provided</span></p>")
+
+    h.append("<h3>NOTAMs</h3>")
+    if a.notam_items:
+        rows = []
+        for n in a.notam_items:
+            review = "<br><b style='color:#f5a623;'>MANUAL REVIEW</b>" if n.get("manual_review") else ""
+            rows.append(
+                f"<tr><td width='14%'><b>{escape(n.get('id') or '')}</b><br>{escape(n.get('type') or '')} "
+                f"{escape(n.get('q_code') or '')}</td>"
+                f"<td width='12%'>{badge(n.get('status', 'UNKNOWN'))}<br>{escape(n.get('activity') or '')}{review}</td>"
+                f"<td><b>{escape(n.get('category') or '')}</b> ({escape(n.get('confidence') or '')}): "
+                f"{escape(n.get('interpretation') or '')}<br>{escape(n.get('note') or '')}"
+                f"<br><span style='color:#8b98a9;'>Validity: {escape(n.get('validity') or '')}"
+                f" - {escape(n.get('activity_reason') or '')}</span>"
+                f"<br><code style='color:#8b98a9;'>{escape(n.get('raw') or '')}</code></td></tr>")
+        h.append("<table width='100%' cellspacing='0' cellpadding='4' border='1' "
+                 "style='border-color:#243040; border-collapse:collapse;'>" + "".join(rows) + "</table>")
+    else:
+        h.append("<p>No NOTAMs analysed.</p>")
+
+    if a.runway_rows:
+        h.append("<h3>Runways</h3><table cellspacing='0' cellpadding='3' border='1' "
+                 "style='border-color:#243040; border-collapse:collapse;'>"
+                 "<tr><th>RWY</th><th>Hdg (T)</th><th>Length</th><th>Width</th><th>TORA</th><th>LDA</th>"
+                 "<th>Status</th><th>Remarks</th></tr>")
+        for r in a.runway_rows:
+            h.append(f"<tr><td>{escape(str(r['runway']))}</td><td>{r['heading_true'] or '-'}</td>"
+                     f"<td>{r['length_m'] or '-'}</td><td>{r['width_m'] or '-'}</td><td>{r['tora_m'] or '-'}</td>"
+                     f"<td>{r['lda_m'] or '-'}</td><td>{badge(r['status'])}</td>"
+                     f"<td>{escape('; '.join(r['remarks']))}</td></tr>")
+        h.append("</table>")
+    if a.approach_rows:
+        h.append("<h3>Approaches</h3><table cellspacing='0' cellpadding='3' border='1' "
+                 "style='border-color:#243040; border-collapse:collapse;'>"
+                 "<tr><th>Approach</th><th>DH/MDH ft</th><th>Vis/RVR m</th><th>Navaids</th>"
+                 "<th>Status</th><th>Remarks</th></tr>")
+        for r in a.approach_rows:
+            h.append(f"<tr><td>{escape(r['approach'])}</td><td>{r['minimum_height_ft'] or '-'}</td>"
+                     f"<td>{r['minimum_visibility_m'] or '-'}</td><td>{escape(r['navaids'] or '-')}</td>"
+                     f"<td>{badge(r['status'])}</td><td>{escape('; '.join(r['remarks']))}</td></tr>")
+        h.append("</table>")
+
+    h.append("<h3>Data sources</h3><ul>")
+    for s in a.data_sources:
+        h.append(f"<li><b>{escape(s.kind)}</b>: {escape(s.source)}"
+                 + (f" (entered/retrieved {_dt(s.timestamp)})" if s.timestamp else "")
+                 + (f" - {escape(s.note)}" if s.note else "") + "</li>")
+    h.append("</ul>")
+    if a.parse_messages:
+        h.append("<h3>Parser messages</h3>" + _ul(a.parse_messages))
+    missing = a.missing_info
+    if missing:
+        h.append("<h3>Missing information</h3>" + _ul(missing))
+    return "\n".join(h)
+
+
+def render_html(fa: FlightAssessment) -> str:
+    f = fa.flight
+    parts = [
+        "<html><head><meta charset='utf-8'><title>Assessment "
+        f"{escape(f.flight_number)}</title></head>"
+        "<body style='background-color:#0f141a; color:#d8dee6; font-family:Segoe UI, Arial; font-size:10pt;'>",
+    ]
+    for d in fa.disclaimers:
+        parts.append(f"<p style='background-color:#3a2a00; color:#ffd479; padding:6px;'><b>&#9888; {escape(d)}</b></p>")
+    parts.append(f"<h1>Flight {escape(f.flight_number or '-')} &nbsp; {escape(f.departure)} &rarr; "
+                 f"{escape(f.destination)}</h1>")
+    parts.append(
+        "<table cellpadding='3'>"
+        f"<tr><td>Date</td><td><b>{f.flight_date or '-'}</b></td><td>&nbsp;&nbsp;Aircraft</td>"
+        f"<td><b>{escape(f.aircraft_type or '-')}</b> {escape(f.registration)}</td></tr>"
+        f"<tr><td>STD</td><td>{_dt(f.std)}</td><td>&nbsp;&nbsp;STA</td><td>{_dt(f.sta)}</td></tr>"
+        f"<tr><td>{'ETD' if f.times_basis != 'STD/STA' else 'Dep (STD)'}</td><td><b>{_dt(f.etd)}</b></td>"
+        f"<td>&nbsp;&nbsp;{'ETA' if f.times_basis != 'STD/STA' else 'Arr (STA)'}</td><td><b>{_dt(f.eta)}</b> "
+        f"<span style='color:#8b98a9;'>(assessed on {escape(f.times_basis)})</span></td></tr>"
+        f"<tr><td>Alternates</td><td><b>{escape(', '.join(f.alternates) or 'none')}</b></td>"
+        f"<td>&nbsp;&nbsp;Commander</td><td><b>{escape(f.commander_name or '-')}</b> "
+        f"(category: {escape(f.commander_category or 'not entered')})</td></tr>"
+        f"<tr><td>EDTO</td><td><b>{'YES' if f.edto else 'NO'}</b>"
+        f"{(' - ' + str(f.edto_diversion_time_min) + ' min') if f.edto and f.edto_diversion_time_min else ''}</td>"
+        f"<td>&nbsp;&nbsp;Generated</td><td>{_dt(fa.generated_at)} (engine {escape(fa.engine_version)})</td></tr>"
+        "</table>")
+    parts.append(f"<h2>Overall assessment: {badge(fa.status.value)} &nbsp; "
+                 f"<span style='font-size:10pt;'>Implemented checks only: {badge(fa.implemented_checks_status.value)}</span></h2>")
+    parts.append("<p style='color:#8b98a9;'>'Overall' includes requirements still pending implementation "
+                 "(OM-A, regulatory, commander experience), which are UNKNOWN until supplied. "
+                 "'Implemented checks only' shows the result of the checks currently implemented "
+                 "(DEMO parameters) and is NOT an operational approval.</p>")
+
+    edto = [a for a in fa.airports if a.role == AirportRole.EDTO_ALTERNATE]
+    if edto:
+        parts.append(_edto_table(fa, edto))
+    main = [a for a in fa.airports if a.role != AirportRole.EDTO_ALTERNATE]
+    parts.append("<h2>Airport summary</h2><table cellspacing='0' cellpadding='4' border='1' "
+                 "style='border-color:#243040; border-collapse:collapse;'>"
+                 "<tr><th>Role</th><th>Airport</th><th>Overall</th><th>Implemented</th>"
+                 + "".join(f"<th title='{escape(c.title)}'>{escape(SHORT_TITLES.get(c.category.name, c.title))}</th>"
+                           for c in (main[0].checks if main else []))
+                 + "</tr>")
+    for a in main:
+        parts.append(f"<tr><td>{escape(a.role.value)}</td><td><a href='#{escape(a.icao)}_{escape(a.role.name)}'>"
+                     f"<b>{escape(a.icao)}</b></a></td><td>{badge(a.status.value)}</td>"
+                     f"<td>{badge(a.implemented_checks_status.value)}</td>"
+                     + "".join(f"<td>{badge(c.status.value)}</td>" for c in a.checks) + "</tr>")
+    parts.append("</table>")
+
+    parts.append("<h2>Flight-level checks</h2>" + _check_rows(fa.flight_checks))
+    for a in fa.airports:
+        parts.append("<hr>" + _airport_section(a))
+
+    parts.append("<hr><h2>Rules applied</h2><table cellspacing='0' cellpadding='3' border='1' "
+                 "style='border-color:#243040; border-collapse:collapse;'>"
+                 "<tr><th>Rule ID</th><th>Title</th><th>Source type</th><th>Reference</th><th>Rev</th>"
+                 "<th>Verification</th></tr>")
+    for r in fa.rules_applied:
+        color = "#2ecc71" if r.verification_status in ("VERIFIED", "SYSTEM") else "#f5a623"
+        parts.append(f"<tr><td>{escape(r.rule_id)}</td><td>{escape(r.title)}</td><td>{escape(r.source_type)}</td>"
+                     f"<td>{escape(r.reference)}</td><td>{escape(r.revision)}</td>"
+                     f"<td style='color:{color};'><b>{escape(r.verification_status)}</b></td></tr>")
+    parts.append("</table>")
+
+    all_missing: list[str] = []
+    for _, c in fa.all_checks():
+        for m in c.missing_info:
+            if m not in all_missing:
+                all_missing.append(m)
+    if all_missing:
+        parts.append("<h2>Information required</h2>" + _ul(all_missing))
+    parts.append("</body></html>")
+    return "\n".join(parts)

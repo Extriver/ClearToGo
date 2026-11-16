@@ -1,0 +1,46 @@
+# Project guidance: Flight Dispatch Operations & Compliance Assistant
+
+Python 3.12 · PySide6 · SQLite/SQLAlchemy · pytest. Venv: `.venv\Scripts\python.exe`.
+Run: `.venv\Scripts\python.exe -m dispatch_assistant` (or `run.bat`). Tests: `.venv\Scripts\python.exe -m pytest`.
+Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it updated at the end of every stage.
+
+## Non-negotiable safety rules
+- Never invent OM-A requirements, weather, NOTAMs or regulatory values. Unknown → PLACEHOLDER rule + UNKNOWN result.
+- Missing, stale or unparseable data → UNKNOWN, never VALID (rule SYS-001).
+- Uninterpretable NOTAMs → CONDITIONAL + manual review, never ignored (SYS-002). Always keep the raw text.
+- Status precedence: INVALID > UNKNOWN > CONDITIONAL > VALID.
+- Every operational value goes in a `Rule` (rules/library.py or DB) with source / chapter / section / revision.
+  Only mark a rule VERIFIED with full references.
+- Do not derive regulatory applicability from geography. Exception: where the OM-A itself gives explicit
+  "USA only" / "Canada only" provisions, they are keyed on the airport country (`AirportInfo.region`).
+- Demo data uses fictional `X***` airports and `DMO*` aircraft. Keep it clearly labelled.
+- Business logic stays out of `ui/`. The engine stays pure (no Qt/DB imports).
+- **No live data feeds** (operator decision). Weather/NOTAMs are pasted by the dispatcher; airport minima are entered
+  manually. Do not add network data retrieval.
+
+## Working with the OM-A (Phase 2)
+- The operator has **no OM Part B**: all data must come from the OM-A. Where the OM-A says "refer to OM part B"
+  (e.g. tailwind limit), treat the value as missing, make it a configurable rule parameter (None), and ask.
+- The Ops Specs (2.3.1, p.53-55, scanned images) are binding approvals (EDTO per registration, LVO approvals).
+- OM-A Rev 41 (`OMA_REV41.pdf`, 924 pp.) is registered and indexed in the app DB (OM-A Library). The original is in
+  the user's Downloads. A copy is in `data/oma_library/` (local only; proprietary, never commit or send externally).
+- Revisions are **per chapter** (ch.10 Rev 41 10-AUG-2026; ch.1-3, 5-7, 9 Rev 40; ch.11 Rev 39; ch.4, 8, 12-15 Rev 38).
+  Record the revision of the page the rule comes from.
+- Many tables are **embedded images** (e.g. 10.1.7.4 TAF table p.355, crosswind tables p.613-615, page-split tables).
+  Text extraction misses or scrambles them. Render the page with PyMuPDF (`page.get_pixmap`, rotate if needed) and
+  read it visually before transcribing. Never infer a missing cell.
+- OM-A rules go in `rules/oma_rev41.py` as **DRAFT** (operator verifies them in the UI). Add the PDF page in `notes`.
+  List the rules they replace in `SUPERSEDES`. Update `docs/OMA_REQUIREMENTS_REGISTER.md`.
+- Interpretation questions go in the register (Q-list). Do not decide them silently.
+
+## Conventions
+- New check = function in `engine/checks.py` + entry in `AIRPORT_CHECKS` + tests (`tests/test_oma_rules.py`).
+- Planning minima logic lives in `engine/minima.py` (options are evaluated; best one used).
+- Published approach minima (manual Jeppesen entries) live in the Approach Minima Database (`ApproachChart`/`ChartMinima`,
+  `engine/charts.py`). They are landing minima only; keep VIS and RVR separate (`core/units.py`, OMA-10.1.5.2.8-01).
+- New rule IDs: `OMA-<section>-<nn>` for OM-A rules.
+- Default rules sync into the DB at start: new rules are inserted, unedited DEMO/PLACEHOLDER rules are updated or
+  superseded, and operator-edited rules are never overwritten.
+- Schema changes: add columns to the ORM. `Database._add_missing_columns` migrates existing DBs additively.
+  JSON dict columns need `info={"json": "object"}`.
+- Headless UI test: QT_QPA_PLATFORM=offscreen (set QT_QPA_FONTDIR=C:/Windows/Fonts for screenshots).

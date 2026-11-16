@@ -1,0 +1,16 @@
+.venv/
+__pycache__/
+*.pyc
+.pytest_cache/
+/data/
+build/
+dist/
+*.spec
+
+# Proprietary / local data - never commit (OM-A copy, app database with the indexed OM-A text)
+*.db
+*.sqlite
+*.pdf
+oma_library/
+# stray empty file
+/Dispatch

@@ -1,0 +1,98 @@
+from datetime import datetime, timezone
+
+from dispatch_assistant.core.enums import Status
+from dispatch_assistant.engine.notam_analysis import analyze_notams
+from dispatch_assistant.parsers.notam import Activity, NotamCategory, parse_notams
+
+UTC = timezone.utc
+
+TEXT = """A0201/26 NOTAMN
+Q) XDZZ/QMRLC/IV/NBO/A/000/999/3200N03454E005
+A) XDMA B) 2611150000 C) 2611302359
+D) DAILY 2200-0400
+E) RWY 09/27 CLSD DUE TO MAINT
+
+B0455/26 NOTAMN
+Q) XDZZ/QICAS/I/NBO/A/000/999/3130N03500E025
+A) XDMB B) 2611160600 C) 2611181800 EST
+E) ILS RWY 12 U/S
+
+A0190/26 NOTAMN
+Q) XDZZ/QOBCE/IV/M/A/000/005/3200N03454E005
+A) XDMA B) 2611100000 C) 2611200000
+E) CRANE ERECTED 450M S OF THR RWY 27
+
+A0203/26 NOTAMC A0190/26
+Q) XDZZ/QOBXX/IV/M/A/000/005/3200N03454E005
+A) XDMA B) 2611160800
+E) CRANE REMOVED
+
+D0310/26 NOTAMN
+Q) XDZZ/QXXXX/IV/NBO/A/000/999/3050N03520E005
+A) XDMA B) 2611140000 C) PERM
+E) SEE AIP SUP 045/26 FOR PROCEDURES DURING CONSTRUCTION PHASE 2
+"""
+
+
+def test_split_and_parse():
+    ns = parse_notams(TEXT)
+    assert [n.notam_id for n in ns] == ["A0201/26", "B0455/26", "A0190/26", "A0203/26", "D0310/26"]
+    rwy = ns[0]
+    assert rwy.q_code == "QMRLC"
+    assert rwy.category == NotamCategory.RUNWAY_CLOSURE
+    assert rwy.runways == ["09", "27"]
+    assert rwy.schedule_windows == [(22 * 60, 4 * 60)]
+    assert rwy.start == datetime(2026, 11, 15, 0, 0, tzinfo=UTC)
+    ils = ns[1]
+    assert ils.category == NotamCategory.ILS_OUTAGE and ils.runways == ["12"]
+    assert ils.end_estimated
+    assert ns[3].is_cancellation and ns[3].referenced_id == "A0190/26"
+    assert ns[4].category == NotamCategory.UNKNOWN and ns[4].requires_manual_review
+    assert ns[4].permanent
+
+
+def test_schedule_activity():
+    rwy = parse_notams(TEXT)[0]
+    # 12:00-13:00 is outside the overnight 2200-0400 schedule
+    act, _ = rwy.activity(datetime(2026, 11, 16, 12, tzinfo=UTC), datetime(2026, 11, 16, 13, tzinfo=UTC))
+    assert act == Activity.INACTIVE
+    act, _ = rwy.activity(datetime(2026, 11, 16, 23, tzinfo=UTC), datetime(2026, 11, 17, 0, tzinfo=UTC))
+    assert act == Activity.ACTIVE
+    act, _ = rwy.activity(datetime(2026, 11, 17, 2, tzinfo=UTC), datetime(2026, 11, 17, 3, tzinfo=UTC))
+    assert act == Activity.ACTIVE
+
+
+def test_est_end_is_possible_after_expiry():
+    ils = parse_notams(TEXT)[1]
+    act, _ = ils.activity(datetime(2026, 11, 19, 0, tzinfo=UTC), datetime(2026, 11, 19, 1, tzinfo=UTC))
+    assert act == Activity.POSSIBLE
+
+
+def test_cancellation_and_effects():
+    ns = parse_notams(TEXT)
+    eff = analyze_notams(ns, "XDMA", datetime(2026, 11, 16, 23, tzinfo=UTC), datetime(2026, 11, 17, 0, tzinfo=UTC))
+    by_id = {i.notam.notam_id: i for i in eff.items}
+    assert by_id["A0190/26"].superseded
+    assert "09" in eff.closed_runways and "27" in eff.closed_runways
+    assert by_id["D0310/26"].status == Status.CONDITIONAL  # manual review
+    assert by_id["B0455/26"].status == Status.CONDITIONAL  # location mismatch (XDMB NOTAM in XDMA list)
+
+
+def test_unstructured_text_flagged():
+    ns = parse_notams("SOMETHING IMPORTANT HAPPENS AT THE AIRPORT")
+    assert len(ns) == 1 and ns[0].requires_manual_review
+
+
+def test_faa_domestic_format():
+    ns = parse_notams("!JFK 11/123 JFK RWY 04L/22R CLSD 2611161200-2611161800")
+    n = ns[0]
+    assert n.format == "FAA domestic"
+    assert n.category == NotamCategory.RUNWAY_CLOSURE
+    assert n.runways == ["04L", "22R"]
+    assert n.applies_to("KJFK")
+
+
+def test_rff_category_extracted():
+    ns = parse_notams("C0077/26 NOTAMN\nQ) XDZZ/QFFCH/IV/NBO/A/000/999/3115N03430E005\n"
+                      "A) XDMC B) 2611150000 C) 2611210000\nE) RFF CAT REDUCED TO CAT 6")
+    assert ns[0].category == NotamCategory.RFF and ns[0].rff_category == 6

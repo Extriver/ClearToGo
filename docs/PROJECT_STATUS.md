@@ -1,0 +1,204 @@
+# Project Status
+
+_Last updated: 2026-11-16 (Phase 2, first OM-A batch)_
+
+## Phase 1: Foundation ✅
+Desktop app, database, METAR/TAF/NOTAM parsers, assessment engine, rule management, history and dashboard.
+See git history and `docs/ARCHITECTURE.md`.
+
+## Phase 2: OM-A implementation 🟡 (in progress)
+
+### Done in this stage (v0.2.0)
+- **OM-A Rev 41 received** (`OMA_REV41.pdf`, 924 pages). It is registered in the app, copied with its SHA-256 checksum,
+  and **text-indexed**: every page carries its section and chapter revision, and pages containing images are flagged.
+  The OM-A Library page has search and a page viewer.
+- **20 DRAFT OM-A rules** (`dispatch_assistant/rules/oma_rev41.py`), each with section, PDF page, chapter revision
+  and effective date. The full register is in `docs/OMA_REQUIREMENTS_REGISTER.md`. Covered:
+  - fleet list;
+  - RFFS (aircraft category and minimum acceptable category, including the 72-hour downgrade);
+  - aerodrome categories A/B/C and authorisation;
+  - planning periods;
+  - the TAF/TREND application table;
+  - destination minima, circling policy, and the CAAI/USA/Canada alternate tables;
+  - inexperienced-captain restrictions;
+  - crosswind limits by RWYCC;
+  - alternate requirement, dispatch without an alternate, and the closed-destination rule;
+  - take-off alternate and take-off minima.
+- **9 Phase 1 DEMO/PLACEHOLDER rules superseded** automatically, with an audit-trail entry.
+- **Engine changes:**
+  - new planning-minima module (`engine/minima.py`): every OM-A option is evaluated and the best one used;
+  - TEMPO/PROB classified as transient or persistent;
+  - "may be disregarded" results become CONDITIONAL, with the dual-approval and note 1 conditions listed;
+  - flight-level result follows OM-A alternate logic (an unsuitable alternate no longer fails a flight when the
+    requirement is still met);
+  - new checks: take-off minima, and take-off alternate requirement.
+- **Data model:**
+  - approach category (CAT I/II/III, NPA, circling) and "alternate minima authorised" flag;
+  - airport OM-A category, authorised uses, isolated and US Special PIC flags;
+  - aircraft OM-A key;
+  - flight: alternate flight times, take-off alternate, CAT II/III crew qualification.
+- **Additive DB migration:** existing databases gain the new columns automatically, with no data loss.
+- Real aircraft records **A320 / A330** created from OM-A data (tailwind pending OM-B).
+- **77 automated tests**, covering the OM-A rules (RFFS table cases, TAF application, CAAI/USA/Canada alternate
+  tables, circling, inexperienced captain, crosswind, closed destination, dispatch without alternate, take-off
+  alternate), the DB migration, rule supersession, the OM-A indexer and the UI workflow.
+
+### Done in stage 2 (EDTO and wind, same day)
+- The operator holds **no OM Part B**: all data comes from the OM-A.
+- **Operations Specifications** (2.3.1, scanned images) transcribed:
+  - EDTO approval per registration (A320 4X-ABI/ABS/ABT; A330 4X-BAK/BAL), 60 min threshold, 120 min maximum;
+  - A320 low-visibility approvals (CAT II/IIIA, LVTO 175 m);
+  - **no low-visibility approval for the A330**, so it plans with CAT I only.
+- **EDTO module (OM-A 10.5):**
+  - EDTO en-route alternates are a new airport role, with the 10.5.1.7.3 validity window from the CFP's
+    earliest/latest ETA, the 10.5.1.7.2 dispatch minima and the 10.1.7.4 EDTO row of the TAF table;
+  - flight-level EDTO check: approval, diversion time, alternates, area of operation (833/820 NM);
+  - fuel, maintenance and navigation items are shown as a dispatcher checklist.
+- **Wind:**
+  - company maximum of 65 kt; narrow-runway limits; A330 minimum width 45 m;
+  - short-runway tailwind reduction; CAT II/III wind limits.
+- The **base tailwind value is not in the OM-A**. It is a configurable rule (OMA-10.3.18.3.4.4-02), empty until
+  entered.
+- 28 DRAFT OM-A rules in total; 86 tests.
+
+### Done in stage 3 (authorised airports)
+- **Per-type authorised airports lists** (OM-A 2.3.7.2): importer for ICAO/IATA PDFs that records red text and grey
+  shading, and validates entries structurally (swapped, truncated, duplicate, conflicting IATA) without changing
+  them.
+- **A320 list imported:** 245 rows, 238 airports, 22 entries to review.
+- **A330 list imported:** 5 scanned PDFs transcribed and checked against the images; 122 entries, 86 airports,
+  6 to review.
+- Colour markings carry no meaning (operator), so they are ignored in assessments.
+- New tab: Airport Database → Authorised airports.
+- The authorisation check now uses the type list: VALID / CONDITIONAL (marked or flagged) / INVALID (not listed) /
+  UNKNOWN (list not loaded).
+- Airports on a list but not yet in the airport database are returned as reference stubs (authorisation assessed;
+  runway and approach data still UNKNOWN). 90 tests.
+
+### Done in stage 4 (A320 FCOM)
+- The operator supplied the **A320 FCOM** (`Downloads\FCOM A320 - 09JUN2026.pdf`, 4530 pages).
+- New rule **FCOM-A320-LIM-01** (DRAFT): tailwind limits per registration, taken from the aircraft allocation table
+  (p.27) and LIM-AG-OPS (p.4288–4289); autoland/CAT II–III wind limits (p.4317), including 4X-ABI's 15 kt crosswind
+  with automatic rollout.
+- An unknown registration gets the most restrictive fleet value (10 kt). A320 wind checks now produce results.
+  97 tests.
+
+- **A330 FCOM** (`Downloads\A330 FCOM - 19AUG2026.pdf`): rule FCOM-A330-LIM-01, covering tailwind 10/10 kt,
+  the engine take-off crosswind envelope (32 → 21 kt with tailwind), and CAT II/III winds.
+- Operator: the type lists authorise destination and alternate use (Q14, Q16 closed).
+- Q1–Q3 closed:
+  - departure is assessed at ETD against take-off RVR only (175 m A320, 400 m A330);
+  - unedited DRAFT rules now refresh automatically from the library.
+- 107 tests.
+
+### Done in stage 5 (manual minima entry)
+- Operator decision: airport and runway minima are **entered manually by the dispatcher**. There is no bulk
+  import.
+- New **"Runways & minima…" editor**:
+  - one dialog per airport with runways and approaches/minima as editable tables;
+  - opened from Flight Assessment (selected airport) and from Airport Database;
+  - turns approval-list stubs into full records, saved for reuse.
+- A missing true heading falls back to the runway number × 10, and the wind result is marked CONDITIONAL.
+- Q4 closed (ceiling only for non-precision planning). 110 tests.
+
+### Done in stage 6 (pasted briefings)
+- Operator decision: **no live data**. New **"Paste briefing…"** in Flight Assessment: METARs, TAFs and NOTAMs
+  pasted in any order are split per flight airport (by station / NOTAM A) location).
+  - The latest METAR and TAF per airport are used; older ones are listed as not used.
+  - Unrecognised or unassigned text is listed, never dropped.
+  - An airport with no NOTAMs stays UNKNOWN unless NIL is typed.
+- EDTO alternate validity follows OM-A 10.5.1.7.3 (earliest/latest ETA from the CFP, ±1 h).
+- UCFM corrected to BSZ. 120 tests.
+
+### Done in stage 7 (fuel policy, OM-A 10.1.8)
+- Three DRAFT rules: OMA-10.1.8.2-01 (standard procedure), OMA-10.1.8.2-02 (tankering), OMA-10.1.8.3-01 (PDP /
+  isolated destination).
+- New "Fuel - OFP figures" section; the flight-level fuel check verifies the entered figures:
+  contingency 5% / 5 min, final reserve 30 min, alternate fuel, 15 min holding with no alternate, isolated
+  2 h reserve, block ≥ minimum, and tankering restrictions.
+- Isolated destination weather is assessed at ETA ± 2 h. 129 tests.
+
+### Done in stage 8 (EDTO map, WX windows, schedule times)
+- **EDTO Map** page:
+  - "IA: …" draws 60 min circles, "EA: …" draws 120 min circles on top;
+  - radii: 120 min from OM-A 10.5.2.3.4 (A320 833 / A330 820 NM); 60 min from the FCOM diversion-distance tables
+    at the OM-A reference weight and speed (A320 421 / A330 419 NM);
+  - geodesic circles on an azimuthal equidistant map, PNG export.
+- **Bundled offline data** (downloaded once 2026-11-16, public domain), in `dispatch_assistant/resources/`:
+  OurAirports coordinates and Natural Earth 1:50m coastlines.
+- **EDTO alternates:** any number, each with a WX window (from/to) checked against the TAF exactly. EEP/EXP removed.
+- **Flight times:** STD/STA added, and ETD/ETA take over when entered.
+- **Destination alternate window:** arrival ±1 h, filled automatically.
+- **Layout:** fixes for scaled displays (window fits the screen; form never clipped). 138 tests.
+
+### Done in stage 9 (company briefing format, EDTO verdict)
+- Company briefing layout is read anywhere (Paste briefing, METAR or TAF box): header `CYYR -YYR - GOOSE BAY` sets the
+  station, runway line `08/26  11052 ...` is skipped, `SA`/`SP` = METAR/SPECI, `FT`/`FC` = TAF (multi-line until `=`).
+  Without a header the airport of the box is used. Several airports in one box are moved to their airports.
+- EDTO check headline: **GO / NO-GO / CANNOT BE CONFIRMED**, based on aircraft EDTO approval, planned diversion time
+  and every EDTO alternate (EDTO dispatch minima 10.5.1.7.2 + TAF table 10.1.7.4 EDTO row) in its entered WX window.
+  The dispatcher checklist (ETP/CP, critical fuel, maintenance, comms/nav) still has to be confirmed manually.
+- EDTO alternates table (ICAO, WX from/to, approach CAT I/II/III/NPA/circling, RWY, DH/MDH, vis, EDTO ft/m auto):
+  the EDTO dispatch minima (DH+200/vis+800, MDH+400/vis+1500, circling first raised to 1000 ft/5000 m) are shown
+  as you type (`minima.edto_dispatch_minima`, same function as the engine); used when the airport DB has no minima. Runway line of the briefing gives the runways (crosswind with runway
+  number as heading). Per alternate: USABLE / NOT USABLE / CANNOT BE ASSESSED + required minima + each TAF group in
+  the window; report starts with an "EDTO en-route alternates" table.
+- EDTO alternates only run the 10.5.1.7.1-related checks; old METAR informational; missing hours/RFF/NOTAM listed as
+  "also check", not blocking (register Q18, to be confirmed).
+
+### Done in stage 10 (Approach Minima Database, VIS / RVR)
+- New page **Approach Minima**: airports (ICAO, name, country, jurisdiction, operational region, default VIS / RVR
+  units, elevation) and any number of published approaches per airport / runway (type, OM-A row, chart ref, chart
+  date, last verified, needs-verification flag, TDZE, lighting class per OM-A 10.1.5.2.8, lighting requirements,
+  remarks) with minima per aircraft category A-D (DA, DH, MDA, MDH, VIS + unit M/KM/SM incl. fractions, RVR + unit
+  M/FT, remarks). Search, country / region filters, "needs verification" filter, mark verified, delete. Tables
+  `approach_charts`, `approach_chart_minima` (additive migration). No import / OCR / live data.
+- Region = default units only (Europe M/M, United States SM/FT, Canada SM/M as specified, others M/M); never drives
+  OM-A applicability (USA/Canada provisions stay keyed on the country).
+- Engine: when an airport has published approaches they replace the legacy approach list for the assessment
+  (aircraft approach category; EDTO alternates category C per OM-A 10.5.1.7.2). Published minima are LANDING minima -
+  planning minima are still derived by the OM-A tables. Height from DH/MDH, or DA/MDA minus TDZE (circling: minus
+  aerodrome elevation); otherwise the approach is not used (reason shown).
+- VIS / RVR comparison (OMA-10.1.5.2.8-01, DRAFT): VIS minimum vs visibility; RVR minimum vs reported RVR, otherwise
+  forecast visibility x factor (operator decision 2026-11-16: table applied to TAF for planning, DAY factor, unknown
+  lighting = 1.0, no conversion for CAT II/III). Legacy entries keep the previous behaviour.
+- EDTO table: APCH lists the airport's saved approaches + "Manual <OM-A row>"; saved minima fill RWY / DH / Vis
+  (CAT C, read-only); Vis/RVR quick entry (800, 1/2SM, RVR 550, RVR 1800FT); EDTO column shows R for RVR; details box
+  with region, units, approaches, published minima, EDTO planning minima and the TAF visibility needed. Result per
+  alternate: Weather / Approach / NOTAM / Overall.
+- Approaches without runway records are CONDITIONAL (runway availability not verified) instead of being dropped.
+
+### Known limitations
+- All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.
+- **Airport data:** 238 authorised airports have no runway/approach/RFF data in the database yet.
+- **The base tailwind limit is not stated in the OM-A** (it refers to OM-B), so the wind check returns UNKNOWN for
+  the A320/A330 until the value is entered in rule OMA-10.3.18.3.4.4-02 (question Q8).
+- EDTO: ETP/CP/area geometry and critical-fuel quantities are not computed (taken from the CFP; checklist only).
+- No **authorised-airport list** or **A/B/C categories** yet, so authorisation and commander checks return UNKNOWN
+  for real airports.
+- Not yet implemented: EDTO, fuel policy, en-route alternates / 60-minute rule, failed ground equipment, LVP /
+  approach ban, USA/Canada take-off tables, the note 1(b) automatic check, and the multi-purpose RFF rule.
+- No performance calculation (FLYSMART). The runway check stays CONDITIONAL.
+- RWYCC is not an input: precipitation is assessed at RWYCC 5 and flagged.
+- Open interpretation questions Q1–Q7 are listed in the requirements register.
+
+## Information required from you (next)
+1. **Review the DRAFT OM-A rules** (Operational Rules page plus `docs/OMA_REQUIREMENTS_REGISTER.md`) and answer
+   questions Q1–Q12.
+2. **Base tailwind limit** for the A320 and A330 with its source (Q8), and any fleet-directive wind limits.
+3. Authorised airports: use (Q14); A320 corrections (Q15); A330 pair-table meaning (Q16); A330 entry corrections
+   (Q17); A/B/C categories; the USA Special PIC list.
+4. **Airport data source** for the airports you dispatch to (Jeppesen minima, runway lighting, RFFS category),
+   from an authorised source.
+5. **Priority** for the next OM-A sections (suggested order: fuel 10.1.8, failed equipment and LVP 10.4, en-route
+   alternates 10.1.5.5).
+6. Company policy on maximum METAR/TAF age (not in the OM-A).
+
+## Roadmap
+- **Phase 2 (continue):** next OM-A sections and operator verification of DRAFT rules. Airport minima are entered
+  manually.
+- ~~Phase 3 – live data~~ **Cancelled (operator decision 2026-11-16):** no live weather/NOTAM feeds. The dispatcher
+  pastes METAR/TAF/NOTAM text; "Paste briefing…" sorts a full briefing to the flight airports.
+- **Phase 4 – Suitability:** RWYCC input, performance hooks, alternate ETA from distance/route.
+- **Phase 5 – EDTO & crew.**
+- **Phase 6:** CSV/Excel import, multi-flight sessions, PDF reports, alerts, Windows executable.

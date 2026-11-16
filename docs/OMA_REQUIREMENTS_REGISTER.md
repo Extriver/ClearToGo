@@ -1,0 +1,218 @@
+# OM-A Requirements Register
+
+_Source: ISRAIR OM-A (GENERAL / BASIC), file `OMA_REV41.pdf`, 924 pages. Revisions are per chapter: ch.10 Rev 41
+(10-AUG-2026); ch.1–3, 5–7, 9 Rev 40 (01-JUL-2026); ch.11 Rev 39 (04-NOV-2025); ch.4, 8, 12–15 Rev 38 (20-SEP-2025)._
+
+_The operator holds no OM Part B: all operational data must come from the OM-A. Where the OM-A refers to OM-B, the
+value is treated as missing and listed as a question._
+
+_"p." = PDF page index (use **OM-A Library → Go to page**). Every implemented rule is **DRAFT**: transcribed and
+checked against the rendered page, but **not yet verified by the operator**. Verify each rule in **Operational Rules**
+(set it to VERIFIED, with a reason) before any operational reliance._
+
+Status legend: ✅ implemented (DRAFT rule) · 🟡 partly implemented · ⬜ not yet implemented · ➖ informational only.
+
+## 1. Fleet and aircraft
+
+| Requirement | OM-A ref | p. | Rule | Status |
+|---|---|---|---|---|
+| Approved airplanes: A-320-232 (4X-ABF/ABG/ABI/ABS/ABT/ABW/ABX/ABY), A-330-243 (4X-BAK/BAL) | 2.3.3 (Rev 40) | 57 | OMA-2.3.3-01 | ✅ registration checked against type |
+| A320 / A330 are approach category C | 10.1.5 | 313–314 | aircraft records | ➖ |
+| Crosswind limits by RWYCC, Captain, gust included (A320 38/38/29/25/20/10, A330 T/O 32/32/27/20/20/10, LDG 45/45/27/20/20/10). Table valid for runways ≥ 45 m wide and ≥ 2000 m long | 10.3.18.3.4.4 | 613–616 | OMA-10.3.18.3.4.4-01 | ✅ (table is an image, read visually) |
+| Tailwind limit: "according to the aircraft limitation (refer to the OM part B)". **No numeric value anywhere in the OM-A** (all 924 pages searched, image pages included) | 10.3.18.3.4.4 rem. 7 / 6 | 614, 616 | OMA-10.3.18.3.4.4-02 | 🟡 **base value to be entered by the operator** (see Q8) |
+| Short runway (< 2000 m): tailwind limit − 5 kt | 10.3.18.3.4.5 | 617 | OMA-10.3.18.3.4.4-02 | ✅ |
+| CAT II/III: crosswind ≤ 20 kt (15 kt US), tailwind ≤ 10 kt | 10.1.5.2.6 / .7 | 337, 340 | OMA-10.3.18.3.4.4-02 | ✅ CAT II/III options dropped when exceeded |
+| Narrow runway (30–45 m): crosswind 25 kt dry / 20 kt wet for captains with narrow-runway simulator training, otherwise 15 kt; A330 minimum width 45 m | 10.3.18.3.4.5 | 617 | OMA-10.3.18.3.4.5-01 | ✅ |
+| Wind policy: gusts count for crosswind and tailwind; VRB treated as tailwind; company maximum 65 kt including gusts | 10.3.18.1.8 | 559 | OMA-10.3.18.1.8-01 | ✅ |
+| F/O crosswind limits and F/O not PF when gusts > 10 kt | 10.3.18.3.4.4 | 613–616 | — | ⬜ not used (dispatch uses Captain limits) |
+
+### Operations Specifications (CAAI, scanned images)
+
+| Item | A320-232 | A330-243 | p. | Rule |
+|---|---|---|---|---|
+| Registrations | 4X-ABF, ABG, ABI, ABS, ABT, ABW, ABX, ABY | 4X-BAK, BAL | 53–55 | OMA-2.3.1-01 ✅ |
+| EDTO | **only 4X-ABI, ABS, ABT**: threshold 60 min, max diversion 120 min | approved: threshold 60 min, max diversion 120 min | 53–55 | ✅ |
+| LVO approach | CAT II RVR 300 / DH 100; CAT IIIA RVR 200 / DH 50 (auto-land for CAT II RVR < 350 m) | **not approved** | 53–55 | ✅ no CAT II/III credit for A330 |
+| LVO take-off | RVR 175 m | **not approved** | 53–55 | ✅ (the app never plans below 400 m) |
+| Area of operation | EUR, MID/ASIA, AFI | EUR, AFI, MID/ASIA, NAM, NAT | 53–55 | ➖ shown |
+| Circle-to-land | authorised to 1000 ft ceiling / 5000 m | same | 53–55 | ➖ (OM-A 10.1.5.2.1 is more restrictive; see Q12) |
+
+## 2. Aerodrome authorisation and categorisation
+
+| Requirement | OM-A ref | p. | Rule | Status |
+|---|---|---|---|---|
+| Operate only to/from pre-approved aerodromes, by use (destination / alternate / refuelling) | 2.3.7.1 | 88 | OMA-2.3.7-01 | ✅ **A320 list imported** (245 rows, 238 airports); A330 list pending; use not specified by the list (Q14) |
+| No operations outside Israel to aerodromes without ATC tower service | 2.3.7.3 | 89 | OMA-2.3.7-01 | ➖ shown as information |
+| New / temporary destination approval procedure (VP Ops) | 2.3.7.5 | 89–92 | — | ➖ |
+| Aerodrome categories A / B / C and commander qualification for B and C | 10.1.4.3 | 303–304 | OMA-10.1.4.3-01 | 🟡 logic done; **category per airport required** |
+| USA Special PIC airports | 10.1.4.3 | 304 | OMA-10.1.4.3-01 | 🟡 flag per airport; **list required** |
+| Aerodrome competence validity of 12 months | 10.1.4.3 | 305 | — | ⬜ crew records not in scope |
+
+### Authorised airports lists (per aircraft type)
+
+| List | Source | Rows | Airports matched | Needing review | Red text | Grey shading |
+|---|---|---|---|---|---|---|
+| A320 | `OneDrive\桌面\Authorized airports\A320.pdf` (imported 2026-11-16) | 245 | 238 | 22 | 26 | 34 grey + 1 light grey |
+| A330 | `A330 1.pdf`, `A330 2.pdf`, `a330 3.pdf`, `a330 4.pdf`, `a330 5.pdf` (scanned images, **transcribed** from the rendered images and checked row by row; imported 2026-11-16) | 122 entries | 86 | 6 | — | — |
+
+**Colour markings** (red text, grey or blue shading) **carry no meaning**, per the operator on 2026-11-16 (closes Q13).
+They are recorded for reference only.
+
+Engine behaviour for A320/A330 flights:
+- Airport on the type list → VALID.
+- On the list but the entry has a data issue → CONDITIONAL.
+- Not on the list → INVALID.
+- List for that type not loaded → UNKNOWN.
+
+**A330 list notes:**
+- `A330 1.pdf` is a four-column table (ICAO IATA | ICAO IATA), for example LKPR → EDDB and LLER → LLBG. Both
+  columns are imported as authorised; the pairing is kept as a note (Q16).
+- **Entries needing review:**
+  - **Corrected 2026-11-16 (operator):** BKK → VTBS (Bangkok Suvarnabhumi); LFPG "CGD" → CDG (Paris);
+  - HYD/VOHS, PVG/ZSPD and SZX/ZGSZ have their codes in swapped columns (imported as VOHS, ZSPD, ZGSZ);
+  - UCFM is listed with "BSZ" (the A320 list has FRU).
+- The A330 list gives full ICAO codes that look like the intended entries of the unmatched A320 rows PEK/ZBA
+  (→ ZBAA), PVG/ZSP (→ ZSPD), SZX/ZGS (→ ZGSZ) and OJAI "AM" (→ AMM). The A320 list was **not** changed; confirm
+  under Q15.
+
+**A320 list entries needing correction or confirmation** (the importer flags them; nothing is changed):
+- **No valid ICAO, cannot be matched:** PEK/ZBA, PVG/ZSP, SZX/ZGS (columns swapped and ICAO truncated?).
+- **Codes in the wrong columns:** HYD/VOHS (imported as VOHS).
+- **IATA incomplete or missing:** OJAI "AM", HHMS "MS", EPWA "WA", EYKI (no IATA).
+- **Same IATA under different ICAO codes:** FAO (LPFR and EKVG), LED (ULLI and EZNV), ROV (URRP and URRR).
+- **Duplicates:** EGBB (rows 33/240), UWKD (96/97), LDPL (173/174), ENTC (241/243).
+- **Please verify (not flagged by the software; based on general knowledge only):**
+  - EGPD is Aberdeen, not GDN (Gdańsk is EPGD);
+  - EKVG is Vágar (FAE), not Faro;
+  - EZNV is not a valid ICAO code;
+  - LRIQ is not a valid ICAO code (Florence FLR is LIRQ);
+  - EYKI is not a known code;
+  - EDDT (Berlin Tegel) is closed;
+  - URRR (old Rostov) is closed.
+
+## 3. Rescue and firefighting (RFFS)
+
+| Requirement | OM-A ref | p. | Rule | Status |
+|---|---|---|---|---|
+| Aircraft category: A320 = 6 (FAA Index B), A330 = 8 (FAA Index D) | 10.1.4.2 | 301 | OMA-10.1.4.2-01 | ✅ |
+| Departure/destination: equal or better; one below where remission note (2) applies, never below Cat 4 | 10.1.4.2.1 | 302 | OMA-10.1.4.2.1-01 | ✅ (one below → CONDITIONAL) |
+| Temporary downgrade (≤ 72 h) at departure/destination, and all take-off, destination and en-route alternates: two below, never below Cat 4 | 10.1.4.2.1 | 302–303 | OMA-10.1.4.2.1-01 | ✅ (table row split across pages, verified on image) |
+| Below aircraft category: coordination with the airport operator + risk assessment | 10.1.4.2.1 | 302 | OMA-10.1.4.2.1-01 | ✅ stated as a condition |
+| Aerodrome with several purposes: highest category applies | 10.1.4.2.1 note 1 | 303 | — | ⬜ |
+
+## 4. Planning periods and forecast application
+
+| Requirement | OM-A ref | p. | Rule | Status |
+|---|---|---|---|---|
+| Destination assessed at ETA | 10.1.5.1.2, 10.1.5.4 | 315, 342 | OMA-10.1.5.4-01 | ✅ |
+| Alternate: 1 h before earliest ETA to 1 h after latest ETA | 10.1.5.1.2, 10.1.5.4 | 315, 342 | OMA-10.1.5.4-01 | ✅ operator policy 2026-11-16: filled automatically as destination arrival (ETA, or STA when no ETA) −1 h to +1 h |
+| Schedule vs estimates: STD/STA entered; ETD/ETA, when entered, take over | operator | — | — | ✅ |
+| Take-off alternate: ETA ± 1 h | 10.1.5.1.1 | 314 | OMA-10.1.5.4-01 | ✅ |
+| TAF/TREND application table: FM and BECMG; TEMPO/PROB transient vs persistent; PROB+TEMPO; gusts; remarks 1–4 (dual approval; note 1: +30 min fuel and two runways with precision approaches at the filed alternate) | 10.1.7.4 | 355–356 | OMA-10.1.7.4-01 | ✅ (table is a rotated image, read visually) |
+| Below-minimum definition (RVR/vis or steady crosswind; USA/Canada also ceiling and gust); forecast VIS may be treated as RVR | 10.1.7 | 351 | OMA-10.1.7-01 | ✅ |
+
+## 5. Minima
+
+| Requirement | OM-A ref | p. | Rule | Status |
+|---|---|---|---|---|
+| Jeppesen aerodrome operating minima apply (higher of Jeppesen / OM tables) | 10.1.5 | 313 | — | ➖ the minima in the airport DB must be Jeppesen values |
+| Destination: ceiling ≥ MDH for NPA/circling; USA/Canada ceiling ≥ DH/MDH | 10.1.5.4 | 343 | OMA-10.1.5.4-02 | ✅ |
+| Circling: MDH ≥ 1000 ft; ceiling = MDH + 500 ft; visibility 5000 m | 10.1.5.2.1 | 323 | OMA-10.1.5.2.1-01 | ✅ |
+| CAAI destination-alternate table: CAT II/III → CAT I RVR; CAT I → NPA RVR + MDH; NPA → +1000 m / +200 ft; circling → circling | 10.1.5.4 | 343 | OMA-10.1.5.4-03 | ✅ |
+| Procedures marked "alternate minima not authorised" excluded | 10.1.5.4 | 343–344 | OMA-10.1.5.4-03 | ✅ approach flag |
+| USA alternate table (+400 ft/+1 SM; two facilities +200 ft/+½ SM; CAT II 300/1200; CAT III 200/550) | 10.1.5.4 | 344–346 | OMA-10.1.5.4-04 | ✅ |
+| Canada alternate table | 10.1.5.4 | 346 | OMA-10.1.5.4-05 | ✅ (no-IFR-approach row not implemented) |
+| Runway suitability: wind + gust within limits incl. contamination; NOTAMs | 10.1.5.4 note | 346 | wind/runway checks | ✅ |
+| Take-off minima (400 m full facilities / 500 m reduced; < 400 m needs LVP) | 10.1.5.1.3 | 316–321 | OMA-10.1.5.1.3-01 | 🟡 ISRAIR table; USA/Canada tables flagged for manual check |
+| NPA lowest minima / facility table | 10.1.5.2.3 | 325–328 | — | ⬜ |
+| CAT I / II / III landing minima details | 10.1.5.2.4–.7 | 329–340 | — | ➖ use Jeppesen minima |
+| VIS/RVR conversion table | 10.1.5.2.8 | 341 | — | ⬜ |
+| Failed or downgraded ground equipment | 10.1.5.2.9 | 341 | — | ⬜ ILS/navaid outages are handled through NOTAMs only |
+
+## 6. Commander experience
+
+| Requirement | OM-A ref | p. | Rule | Status |
+|---|---|---|---|---|
+| Inexperienced captain: less than 100 h as captain on type after the final line check | 6.1.4 (Rev 40) | 214–215 | OMA-6.1.4-01 | ➖ dispatcher selects the category |
+| Destination minima: DA/MDA = max(+100 ft, 300 ft); vis = max(+750 m, 1500 m) | 10.1.5.2.10 | 342 | OMA-10.1.5.2.10-01 | ✅ |
+| Alternate: planning minima but ≥ 300 ft / 1500 m | 10.1.5.2.10 | 342 | OMA-10.1.5.2.10-01 | ✅ (see question Q3) |
+| No CAT II/III; max crosswind 25 kt; no VIS/RVR conversion | 10.1.5.2.10 | 342 | OMA-10.1.5.2.10-01 | ✅ |
+| Canada: take-off visibility < 1200 ft needs PIC with ≥ 100 h, or a take-off alternate | 10.1.5.1.3 | 318 | — | ⬜ |
+
+## 7. Alternates and take-off alternate
+
+| Requirement | OM-A ref | p. | Rule | Status |
+|---|---|---|---|---|
+| At least one destination alternate at or above alternate minima | 10.1.5.1.2, 10.1.5.4 | 315, 344 | OMA-10.1.5.4-06 | ✅ |
+| No alternate required: ≤ 6 h AND two separate runways AND ETA ± 1 h ceiling/visibility margins; or an isolated destination with trip + 2 h fuel | 10.1.5.4 | 344 | OMA-10.1.5.4-06 | ✅ (isolated → CONDITIONAL, fuel not computed) |
+| Destination considered closed (below planning minima, or no met information) → two alternates at AAM, OCC Duty Manager authorisation | 10.1.5.4.1 | 347–348 | OMA-10.1.5.4.1-01 | ✅ |
+| Take-off alternate required when departure weather is below landing minima; within 60 min single-engine; alternate minima ETA ± 1 h | 10.1.5.1.1, 10.1.5.3 | 314, 342 | OMA-10.1.5.1.1-01 | ✅ |
+| En-route alternates and the 60-minute rule; TEMPO/PROB/gusts disregarded for en-route alternates | 10.1.5.5 | 349 | — | ⬜ (no route model yet) |
+
+## 8. EDTO (10.5, p.699–721)
+
+| Requirement | OM-A ref | p. | Rule | Status |
+|---|---|---|---|---|
+| EDTO applies beyond 60 min (OEI speed, still air) from an en-route alternate; aircraft certificated and operator approved | 10.5.1, 10.5.1.1 | 699 | OMA-10.5.1-01 | ✅ approval checked per registration (Ops Specs) |
+| Maximum diversion time granted by CAAI (temporarily 120 min) | 10.5.1.4.1 | 702 | OMA-2.3.1-01 | ✅ planned time ≤ 120 min |
+| Adequate airport: availability, authorisation, compatible navaid and authorised IAP, performance, ATS/MET, RFFS ≥ Cat 4 | 10.5.1.4.3 | 703 | OMA-10.5.1-01 | ✅ through the airport checks (availability, approach, RFF, authorisation) |
+| EDTO en-route alternates selected for every EDTO segment | 10.5.1.7 | 706 | OMA-10.5.1-01 | ✅ at least one required |
+| EDTO dispatch minima: CAT I/II/III DH + 200 ft, vis + 800 m; NPA/circling MDH + 400 ft, vis + 1500 m | 10.5.1.7.2 | 707 | OMA-10.5.1.7-01 | ✅ (table verified on page image) |
+| Period of validity: 1 h before earliest ETA to 1 h after latest ETA | 10.5.1.7.3 | 708 | OMA-10.5.1.7-01 | ✅ (see Q9) |
+| TAF application, EDTO row: transient and persistent TEMPO/PROB applicable; PROB+TEMPO deterioration may be disregarded | 10.1.7.4 | 355 | OMA-10.1.7.4-01 | ✅ |
+| Crosswind within capability; NOTAMs/SNOWTAMs reviewed | 10.5.1.7.1 | 707 | wind / NOTAM checks | ✅ |
+| Communication and navigation facilities | 10.5.1.7.4 | 708–709 | OMA-10.5.1-01 | ➖ dispatcher checklist |
+| Critical fuel scenario (CP; 15 min hold at 1500 ft; APU; 5% wind; icing 3.5/0.5% OEI, 6/1% two-engine; 5% deterioration) | 10.5.1.7.5 | 709–710 | OMA-10.5.1.7.5-01 | ➖ checklist; fuel not computed |
+| Diversion speed (A320 320 kt, A330 310 kt), reference weight, maximum diversion distance (A320 833 NM, A330 820 NM at 120 min) | 10.5.2.3 | 714–715 | OMA-10.5.2-01 | ✅ shown (area of operation) |
+| EDTO maintenance release, service check, MEL provisos, degrading to non-EDTO | 10.5.1.5–.6, 10.5.2.5 | 704–706, 721 | — | ➖ dispatcher checklist |
+| ETP / CP / EEP / EXP, route geometry | 10.5.1.2 | 701–702 | — | ⬜ taken from the CFP; not computed |
+
+## 8a. Fuel policy (10.1.8, p.357–362)
+
+The app does not compute fuel. It verifies the OFP fuel figures you enter against the OM-A.
+
+| Requirement | OM-A ref | p. | Rule | Status |
+|---|---|---|---|---|
+| Required = taxi + trip + contingency + alternate + final reserve + additional + extra; block ≥ that minimum (extra is discretionary) | 10.1.8.2 | 357 | OMA-10.1.8.2-01 | ✅ |
+| Contingency: 5% of trip, at least 5 min holding at 1500 ft | 10.1.8.2 | 358 | OMA-10.1.8.2-01 | ✅ (5 min verified when holding fuel flow is entered) |
+| Alternate fuel when an alternate is filed; two alternates → the greater amount | 10.1.8.2 | 358 | OMA-10.1.8.2-01 | ✅ (presence; greater-amount → CONDITIONAL confirmation) |
+| No alternate: 15 min holding at 1500 ft included in reserve | 10.1.8.2 | 358–359 | OMA-10.1.8.2-01 | ✅ (with holding fuel flow) |
+| Final reserve: 30 min holding at 1500 ft | 10.1.8.2 | 359 | OMA-10.1.8.2-01 | ✅ (with holding fuel flow) |
+| Additional fuel (critical engine-out / depressurisation scenario) | 10.1.8.2 | 359 | OMA-10.1.8.2-01 | ➖ from the OFP; EDTO critical fuel → CONDITIONAL confirmation |
+| Economical fuel tankering restrictions | 10.1.8.2 | 359–360 | OMA-10.1.8.2-02 | ✅ listed when tankering is ticked (CONDITIONAL) |
+| Isolated destination: 2 h reserve at normal cruise; weather ETA ± 2 h at landing minima | 10.1.8.3–.4 | 361–362 | OMA-10.1.8.3-01 | ✅ (cruise fuel flow input; ±2 h window applied) |
+| PDP re-dispatch procedure | 10.1.8.3 | 360–361 | OMA-10.1.8.3-01 | ➖ in-flight decision; not assessed |
+
+## 9. Not yet implemented, in suggested priority order
+
+1. **EDTO route geometry** (ETP / CP / area of operation): taken from the CFP; not computed.
+3. **Failed ground equipment** (10.1.5.2.9) and **LVP / approach ban** (10.4, p.688–698).
+4. **En-route alternates** (10.1.5.5).
+5. **USA/Canada take-off minima tables** (10.1.5.1.3).
+6. **Conflict zone operations** (3.7.1, p.163).
+
+## 10. Open questions for the operator
+
+| # | Question | Current app behaviour |
+|---|---|---|
+| Q1 | **Closed 2026-11-16:** the only departure weather limitation is take-off RVR 175 m (A330: 400 m, no LVTO approval). No TAF-table application and no return-landing minima at departure; RVR < 400 m → CONDITIONAL (LVP in force). The take-off alternate is the dispatcher's decision; an entered take-off alternate is still assessed. A330 400 m and no advisory confirmed. | Applied |
+| Q2 | **Closed 2026-11-16:** no departure window; the departure is assessed at ETD. | Applied (DEMO-WX-003 superseded) |
+| Q3 | **Closed 2026-11-16:** 300 ft is the cloud ceiling (lowest BKN/OVC layer; VV also treated as ceiling). | Applied (already the engine behaviour) |
+| Q4 | **Closed 2026-11-16:** a ceiling is required only when planning on a non-precision approach (NPA rows, the CAT I row, which uses NPA minima, and circling). The CAT II & III row (CAT I RVR) needs RVR only, with no ceiling. | Applied (already the engine behaviour) |
+| Q5 | **Closed 2026-11-16:** an ILS runway always has G/S-out (LOC) minima, which are the non-precision minima for the CAT I row. Entered in the minima editor's ILS row and stored as a LOC/NPA approach. | Applied |
+| Q6 | **Closed 2026-11-16:** METAR and TAF are used per their own expiry (rule OPR-WX-001). TAF: within its validity period. METAR: 2 h with TREND; 60 min without TREND (confirmed). | Applied |
+| Q7 | **Closed 2026-11-16:** note 1 is checked only where the 10.1.7.4 table says "on the condition of note 1" (persistent TEMPO/PROB at the destination). (b) is verified automatically at every destination alternate entered: ≥ 2 separate physical runways, NOTAM-available, each with an operational precision approach. If not met, the deterioration applies (INVALID; destination considered closed). (a) 30 min fuel remains a dispatcher confirmation. | Applied |
+| Q8 | Base **tailwind limit**. **A320 closed 2026-11-16:** from the A320 FCOM (09 JUN 26) LIM-AG-OPS, per registration/MSN (rule FCOM-A320-LIM-01). T/O: 10 kt for 4X-ABW and ABS, 15 kt for the others. LDG: 15 kt for 4X-ABX, ABY and ABT, 10 kt for the others. **A330 closed 2026-11-16:** from the A330 FCOM (19 AUG 26), rule FCOM-A330-LIM-01: tailwind 10 kt for take-off and landing (4X-BAK, BAL); engine take-off crosswind envelope 32 kt → 21 kt at 10 kt tailwind (LIM-ENG, AFM limitation); CAT II/III 35/10/20 kt. | Applied |
+| Q9 | **Closed 2026-11-16 (method 1, per OM-A 10.5.1.7.3):** the earliest and latest ETA at each EDTO alternate are entered manually from the CFP (HHMM UTC); period of validity = earliest ETA − 1 h to latest ETA + 1 h. The EEP/EXP times are also entered manually; they define the EDTO segment, which is checked against ETD–ETA. | Applied |
+| Q10 | **Closed 2026-11-16:** A320 EDTO maximum diversion 120 min. | Applied |
+| Q11 | **Closed 2026-11-16:** the A330 is CAT I only for now. | Applied (no CAT II/III credit for the A330) |
+| Q12 | **Closed 2026-11-16:** the OM-A circling policy governs (MDH ≥ 1000 ft; ceiling MDH + 500 ft; visibility 5000 m). | Applied |
+| Q13 | ~~Meaning of red text / shading~~ **Closed 2026-11-16:** no meaning. | Markings ignored |
+| Q14 | **Closed 2026-11-16:** the type lists authorise destination and alternate use. | Applied (rule OMA-2.3.7-01, parameter `list_authorized_uses`) |
+| Q15 | A320 list corrections. **Partly closed 2026-11-16:** PEK/ZBA → ZBAA, PVG/ZSP → ZSPD, SZX/ZGS → ZGSZ. Still open: HYD/VOHS (swapped), OJAI "AM", HHMS "MS", EPWA "WA", EYKI (no IATA), FAO under LPFR and EKVG, LED under ULLI and EZNV, ROV under URRP and URRR, duplicates (EGBB, UWKD, LDPL, ENTC), EGPD "GDN", LRIQ "FLR", EDDT. | Flagged entries → CONDITIONAL |
+| Q16 | **Closed 2026-11-16:** in `A330 1.pdf` both columns are authorised for destination and alternate; the pairing has no meaning. | Applied |
+| Q17 | A330 entries. **Partly closed 2026-11-16:** BKK → VTBS, LFPG → CDG, and VOHS / ZSPD / ZGSZ swaps corrected (operator; source values kept in the entry notes). **Closed 2026-11-16:** UCFM IATA is BSZ (A320 list corrected from FRU). | Applied - A330 list has no open entries |
+| Q18 | EDTO alternate decision (implemented 2026-11-16 as the app's reading of OM-A 10.5.1.7.1/.2, to be confirmed): (a) decisive = TAF ceiling/visibility vs EDTO dispatch minima over the WX window; (b) an old/missing METAR is informational only (the OM-A names TAF, SPECI, SIGMET); (c) operating hours, RFF, NOTAMs and authorised-list status are listed 'also check' when no data was entered, they do NOT block; anything that is NOT met blocks; (d) commander, take-off minima and state-regulatory checks are not run for EDTO alternates. | Please confirm |
+| Q19 | OM-A 10.1.5.2.8 VIS/RVR conversion for planning. **Decided 2026-11-16 (operator):** apply the table to forecast (TAF) visibility. App: DAY factor always (conservative), unknown lighting = 'no lighting' 1.0, no conversion for CAT II/III, reported RVR takes precedence. | Applied (OMA-10.1.5.2.8-01 DRAFT) |
+| Q20 | OM-A row for APV approaches (LPV, LNAV/VNAV, RNP APCH with vertical guidance): CAT I or NPA? The app suggests NPA for RNAV/RNP types; the dispatcher selects the row per approach. | Please confirm |
+| Q21 | Canada default units: specified as RVR metres / visibility SM; Canadian charts often publish RVR in feet (e.g. RVR 2600). The region is a default only - confirm the preferred default. | Please confirm |
