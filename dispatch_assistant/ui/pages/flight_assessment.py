@@ -44,6 +44,8 @@ from ...core.enums import Status, combine_status
 from ...core.models import AirportDataInput, Flight, FlightAssessment
 from ...data.demo import DEMO_SOURCE, demo_scenario
 from ...engine import assess_flight
+from ...palette import c as pal
+from ...palette import resolve
 from ...reports import render_html
 from ..theme import status_color
 from ..widgets import FormScrollArea, StatusBadge, hbox, page_header
@@ -253,7 +255,7 @@ class FlightAssessmentPage(QWidget):
         hint = QLabel("Choose a saved approach (Approach Minima Database) or 'Manual' and type DH/MDH and "
                       "Vis/RVR - the EDTO minima (OM-A 10.5.1.7.2) are calculated automatically.")
         hint.setWordWrap(True)
-        hint.setStyleSheet("color:#8b98a9;")
+        hint.setObjectName("Muted")
         eb.addWidget(hint)
         eb.addWidget(self.edto_table)
         self.edto_info = QTextBrowser()
@@ -623,7 +625,7 @@ class FlightAssessmentPage(QWidget):
             it = self.edto_table.item(row, col)
             flags = it.flags() | Qt.ItemFlag.ItemIsEditable if editable else it.flags() & ~Qt.ItemFlag.ItemIsEditable
             it.setFlags(flags)
-            it.setForeground(QColor("#e6edf5") if editable else QColor("#8fb6e8"))
+            it.setForeground(QColor(pal("text") if editable else pal("info")))
         ap = self._edto_airport(self._edto_cell(row, C_ICAO))
         vu, ru = ap.unit_defaults if ap else ("M", "M")
         win_ok = bool(self._edto_window(row)) or not (self._edto_cell(row, C_FROM) or self._edto_cell(row, C_TO))
@@ -633,7 +635,7 @@ class FlightAssessmentPage(QWidget):
         for col, ok in checks:
             it = self.edto_table.item(row, col)
             if it:
-                it.setBackground(QColor("#5a1e24") if not ok else QColor(0, 0, 0, 0))
+                it.setBackground(QColor(pal("invalid_bg")) if not ok else QColor(0, 0, 0, 0))
         m = self._edto_row_minima(row)
         if m:
             r, conv = self._edto_planning(m)
@@ -676,7 +678,7 @@ class FlightAssessmentPage(QWidget):
             lines.append(f"<b>{escape(code)}</b> {escape(ap.name)} &middot; {escape(ap.country or '-')} &middot; "
                          f"Region: {escape(ap.ops_region.title() or '-')} &middot; Units: {escape(conv or '-')}")
             charts = ", ".join(f"{escape(c.label)} ({escape(c.oma_category)})"
-                               + (" <span style='color:#f5a623'>[verify]</span>" if c.verification_due else "")
+                               + (" <span style='color:var(--cond)'>[verify]</span>" if c.verification_due else "")
                                for c in ap.charts)
             lines.append("Approaches: " + (charts or "none saved"))
         kind, sel = self._edto_selection(row)
@@ -701,7 +703,7 @@ class FlightAssessmentPage(QWidget):
                 kind_txt = "RVR" if m["vis_kind"] == "RVR" else "visibility"
                 lines.append(f"EDTO planning minima (OM-A 10.5.1.7.2): <b>ceiling &ge; {r[0]} ft, {kind_txt} &ge; "
                              f"{r[1]} m</b> ({escape(r[2])})" + (f"<br>{escape(conv)}" if conv else ""))
-        self.edto_info.setHtml("<br>".join(lines))
+        self.edto_info.setHtml(resolve("<br>".join(lines)))
 
     def _edto_cell_changed(self, item: QTableWidgetItem) -> None:
         self._update_edto_row(item.row())
@@ -1102,7 +1104,17 @@ class FlightAssessmentPage(QWidget):
             QMessageBox.warning(self, "Not saved", f"The assessment could not be saved to history: {exc}")
         self.show_assessment(fa, html)
 
+    def on_theme(self) -> None:
+        """Day / Night switched: badges and the current report in the new colours."""
+        for b in (self.overall_badge, self.impl_badge):
+            if getattr(b, "status", None):
+                b.restyle()
+        fa = getattr(self, "_shown", None)
+        if fa is not None:
+            self.show_assessment(fa, render_html(fa))
+
     def show_assessment(self, fa: FlightAssessment, html: str) -> None:
+        self._shown = fa
         self.last_assessment, self.last_html = fa, html
         f = fa.flight
         self.result_title.setText(f"{f.flight_number or '-'}  {f.departure} → {f.destination}"

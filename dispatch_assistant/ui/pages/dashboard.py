@@ -7,7 +7,6 @@ from datetime import datetime, timedelta, timezone
 from PySide6.QtWidgets import QGridLayout, QGroupBox, QLabel, QListWidget, QPushButton, QVBoxLayout, QWidget
 
 from ...core.enums import VerificationStatus
-from ..theme import status_color
 from ..widgets import Card, fill_table, hbox, make_table, page_header
 
 
@@ -28,11 +27,11 @@ class DashboardPage(QWidget):
 
         grid = QGridLayout()
         self.c_total = Card("Assessments (24 h)")
-        self.c_invalid = Card("INVALID flights", color=status_color("INVALID"))
-        self.c_cond = Card("CONDITIONAL flights", color=status_color("CONDITIONAL"))
-        self.c_unknown = Card("UNKNOWN flights", color=status_color("UNKNOWN"))
-        self.c_rules = Card("Rules pending OM-A content", color=status_color("UNKNOWN"))
-        self.c_demo = Card("Rules with DEMO parameters", color=status_color("CONDITIONAL"))
+        self.c_invalid = Card("INVALID flights", status="INVALID")
+        self.c_cond = Card("CONDITIONAL flights", status="CONDITIONAL")
+        self.c_unknown = Card("UNKNOWN flights", status="UNKNOWN")
+        self.c_rules = Card("Rules pending OM-A content", status="UNKNOWN")
+        self.c_demo = Card("Rules with DEMO parameters", status="CONDITIONAL")
         for i, c in enumerate((self.c_total, self.c_invalid, self.c_cond, self.c_unknown, self.c_rules, self.c_demo)):
             grid.addWidget(c, i // 3, i % 3)  # 2 x 3 tiles - fits scaled / small screens
         lay.addLayout(grid)
@@ -75,6 +74,11 @@ class DashboardPage(QWidget):
         aid = int(self.recent.item(row, 9).text())
         self.main.navigate("Assessment History")
         self.main.page("Assessment History").open_assessment(aid)
+
+    def on_theme(self) -> None:
+        for card in (self.c_total, self.c_invalid, self.c_cond, self.c_unknown, self.c_rules, self.c_demo):
+            card.restyle()
+        self.refresh()
 
     def refresh(self) -> None:
         repo = self.services.repo

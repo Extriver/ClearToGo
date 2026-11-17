@@ -10,13 +10,14 @@ from html import escape
 
 from ..core.enums import AirportRole, CheckCategory, Status, combine_status
 from ..core.models import AirportAssessment, CheckResult, FlightAssessment
+from ..palette import resolve
 
 STATUS_COLORS = {
-    Status.VALID.value: "#2ecc71",
-    Status.CONDITIONAL.value: "#f5a623",
-    Status.UNKNOWN.value: "#b48cff",
-    Status.INVALID.value: "#ff4d4f",
-    Status.NOT_APPLICABLE.value: "#6b7787",
+    Status.VALID.value: "var(--valid)",
+    Status.CONDITIONAL.value: "var(--cond)",
+    Status.UNKNOWN.value: "var(--unknown)",
+    Status.INVALID.value: "var(--invalid)",
+    Status.NOT_APPLICABLE.value: "var(--na)",
 }
 
 
@@ -28,8 +29,8 @@ SHORT_TITLES = {
 
 
 def badge(status: str) -> str:
-    color = STATUS_COLORS.get(status, "#6b7787")
-    return (f'<span style="background-color:{color}; color:#0b0f14; font-weight:bold; white-space:nowrap;">'
+    color = STATUS_COLORS.get(status, "var(--na)")
+    return (f'<span style="background-color:{color}; color:var(--badge_text); font-weight:bold; white-space:nowrap;">'
             f'&nbsp;{escape(status)}&nbsp;</span>')
 
 
@@ -53,7 +54,7 @@ def _edto_table(fa: FlightAssessment, edto: list[AirportAssessment]) -> str:
                     f"<td>{_ul(d['to_check']) or '-'}</td></tr>")
     return ("<h2>EDTO en-route alternates (OM-A 10.5.1.7)</h2>" + head +
             "<table width='100%' cellspacing='0' cellpadding='4' border='1' "
-            "style='border-color:#243040; border-collapse:collapse;'><tr><th>Airport</th><th>WX window</th>"
+            "style='border-color:var(--border); border-collapse:collapse;'><tr><th>Airport</th><th>WX window</th>"
             "<th>Decision</th><th>Checks</th><th>EDTO dispatch minima</th><th>TAF in the window</th><th>Also check</th></tr>"
             + "".join(rows) + "</table>")
 
@@ -69,11 +70,11 @@ def _check_rows(checks: list[CheckResult]) -> str:
         rows.append(
             f"<tr><td width='26%'><b>{escape(c.title)}</b>{tag}</td><td width='12%'>{badge(c.status.value)}</td>"
             f"<td>{_ul(c.reasons) or '-'}"
-            + (f"<div style='color:#8b98a9;'>{_ul(c.details)}</div>" if c.details else "")
-            + (f"<div style='color:#8b98a9;'>Rules: {escape(', '.join(c.rule_refs))}</div>" if c.rule_refs else "")
+            + (f"<div style='color:var(--muted);'>{_ul(c.details)}</div>" if c.details else "")
+            + (f"<div style='color:var(--muted);'>Rules: {escape(', '.join(c.rule_refs))}</div>" if c.rule_refs else "")
             + "</td></tr>")
     return ("<table width='100%' cellspacing='0' cellpadding='4' border='1' "
-            "style='border-color:#243040; border-collapse:collapse;'>" + "".join(rows) + "</table>")
+            "style='border-color:var(--border); border-collapse:collapse;'>" + "".join(rows) + "</table>")
 
 
 SUITABILITY = {Status.VALID.value: "SUITABLE", Status.CONDITIONAL.value: "SUITABLE (with conditions)",
@@ -85,19 +86,19 @@ def suitability(status: str) -> str:
     return SUITABILITY.get(status, status)
 
 
-def _minima_section(a: AirportAssessment) -> str:
+def _minima_section_raw(a: AirportAssessment) -> str:
     """Calculation record: published -> OM-A floors -> equipment penalties -> planning (purpose) -> forecast."""
     calc = a.flags.get("minima_calc") or []
     wx = a.check(CheckCategory.WEATHER)
     if not calc and not wx:
         return ""
-    colors = {"PUBLISHED": "#8fb6e8", "OM-A FLOOR": "#c9d4e3", "EQUIPMENT": "#f5a623", "LANDING": "#2ecc71",
-              "REVIEW": "#ff9f43", "NOTE": "#8b98a9"}
+    colors = {"PUBLISHED": "var(--info)", "OM-A FLOOR": "var(--text)", "EQUIPMENT": "var(--cond)", "LANDING": "var(--valid)",
+              "REVIEW": "var(--review)", "NOTE": "var(--muted)"}
     rows = []
     for c in calc:
         rows.append(f"<tr><td colspan='3'><b>{escape(c['approach'])}</b> &nbsp; {badge(c['status'])}</td></tr>")
         for st in c["steps"]:
-            rows.append(f"<tr><td width='14%' style='color:{colors.get(st['layer'], '#c9d4e3')};'>"
+            rows.append(f"<tr><td width='14%' style='color:{colors.get(st['layer'], 'var(--text)')};'>"
                         f"{escape(st['layer'])}</td><td>{escape(st['text'])}</td>"
                         f"<td width='16%'>{escape(st['ref'])}</td></tr>")
     if wx:
@@ -108,17 +109,17 @@ def _minima_section(a: AirportAssessment) -> str:
         plan_refs = [r for r in wx.rule_refs if r.startswith(("OMA-10.5", "OMA-10.1.5.4", "OMA-10.1.5.2",
                                                                  "OMA-10.1.5.3"))]
         for d in applied:
-            rows.append(f"<tr><td style='color:#2ecc71;'>PLANNING</td><td><b>{escape(purpose)}</b>: "
+            rows.append(f"<tr><td style='color:var(--valid);'>PLANNING</td><td><b>{escape(purpose)}</b>: "
                         f"{escape(d.split(': ', 1)[-1])}</td><td>{escape(', '.join(plan_refs))}</td></tr>")
         fc = [x for x in wx.reasons + wx.details if x.startswith(("TAF", "METAR (current)"))]
         for x in fc:
-            rows.append(f"<tr><td style='color:#8fb6e8;'>FORECAST</td><td>{escape(x)}</td><td></td></tr>")
+            rows.append(f"<tr><td style='color:var(--info);'>FORECAST</td><td>{escape(x)}</td><td></td></tr>")
         result = combine_status([wx.status] + [Status(c["status"]) for c in calc])
         why = wx.reasons[0] if wx.reasons and wx.status != Status.VALID else             next((r for c in calc for r in c["reasons"]), "")
         rows.append(f"<tr><td><b>RESULT</b></td><td>{badge(result.value)} <b>{escape(suitability(result.value))}"
                     f"</b>" + (f" - {escape(why)}" if why and result != Status.VALID else "") + "</td><td></td></tr>")
     return ("<h3>Minima calculation</h3><table width='100%' cellspacing='0' cellpadding='3' border='1' "
-            "style='border-color:#243040; border-collapse:collapse;'>" + "".join(rows) + "</table>")
+            "style='border-color:var(--border); border-collapse:collapse;'>" + "".join(rows) + "</table>")
 
 
 def _airport_section(a: AirportAssessment) -> str:
@@ -127,7 +128,7 @@ def _airport_section(a: AirportAssessment) -> str:
          f"<span style='font-size:small;'>{escape(suitability(a.status.value))}</span></h2>",
          f"<p>Overall: {badge(a.status.value)} &nbsp; Implemented checks: {badge(a.implemented_checks_status.value)}"
          f" &nbsp; Assessed period: <b>{_dt(a.window_start)} - {_dt(a.window_end)}</b>"
-         + (" &nbsp; <span style='color:#f5a623;'><b>DEMO DATA</b></span>" if a.is_demo_data else "") + "</p>",
+         + (" &nbsp; <span style='color:var(--cond);'><b>DEMO DATA</b></span>" if a.is_demo_data else "") + "</p>",
          _check_rows(a.checks)]
     h.append(_minima_section(a))
 
@@ -135,34 +136,34 @@ def _airport_section(a: AirportAssessment) -> str:
     if a.metar_raw:
         h.append(f"<p><b>METAR</b> <code>{escape(a.metar_raw)}</code></p>{_ul(a.metar_summary)}")
     else:
-        h.append("<p><b>METAR:</b> <span style='color:#b48cff;'>not provided</span></p>")
+        h.append("<p><b>METAR:</b> <span style='color:var(--unknown);'>not provided</span></p>")
     if a.taf_raw:
         h.append(f"<p><b>TAF</b> <code>{escape(a.taf_raw)}</code></p><pre>{escape(chr(10).join(a.taf_summary))}</pre>")
     else:
-        h.append("<p><b>TAF:</b> <span style='color:#b48cff;'>not provided</span></p>")
+        h.append("<p><b>TAF:</b> <span style='color:var(--unknown);'>not provided</span></p>")
 
     h.append("<h3>NOTAMs</h3>")
     if a.notam_items:
         rows = []
         for n in a.notam_items:
-            review = "<br><b style='color:#f5a623;'>MANUAL REVIEW</b>" if n.get("manual_review") else ""
+            review = "<br><b style='color:var(--cond);'>MANUAL REVIEW</b>" if n.get("manual_review") else ""
             rows.append(
                 f"<tr><td width='14%'><b>{escape(n.get('id') or '')}</b><br>{escape(n.get('type') or '')} "
                 f"{escape(n.get('q_code') or '')}</td>"
                 f"<td width='12%'>{badge(n.get('status', 'UNKNOWN'))}<br>{escape(n.get('activity') or '')}{review}</td>"
                 f"<td><b>{escape(n.get('category') or '')}</b> ({escape(n.get('confidence') or '')}): "
                 f"{escape(n.get('interpretation') or '')}<br>{escape(n.get('note') or '')}"
-                f"<br><span style='color:#8b98a9;'>Validity: {escape(n.get('validity') or '')}"
+                f"<br><span style='color:var(--muted);'>Validity: {escape(n.get('validity') or '')}"
                 f" - {escape(n.get('activity_reason') or '')}</span>"
-                f"<br><code style='color:#8b98a9;'>{escape(n.get('raw') or '')}</code></td></tr>")
+                f"<br><code style='color:var(--muted);'>{escape(n.get('raw') or '')}</code></td></tr>")
         h.append("<table width='100%' cellspacing='0' cellpadding='4' border='1' "
-                 "style='border-color:#243040; border-collapse:collapse;'>" + "".join(rows) + "</table>")
+                 "style='border-color:var(--border); border-collapse:collapse;'>" + "".join(rows) + "</table>")
     else:
         h.append("<p>No NOTAMs analysed.</p>")
 
     if a.runway_rows:
         h.append("<h3>Runways</h3><table cellspacing='0' cellpadding='3' border='1' "
-                 "style='border-color:#243040; border-collapse:collapse;'>"
+                 "style='border-color:var(--border); border-collapse:collapse;'>"
                  "<tr><th>RWY</th><th>Hdg (T)</th><th>Length</th><th>Width</th><th>TORA</th><th>LDA</th>"
                  "<th>Status</th><th>Remarks</th></tr>")
         for r in a.runway_rows:
@@ -173,7 +174,7 @@ def _airport_section(a: AirportAssessment) -> str:
         h.append("</table>")
     if a.approach_rows:
         h.append("<h3>Approaches</h3><table cellspacing='0' cellpadding='3' border='1' "
-                 "style='border-color:#243040; border-collapse:collapse;'>"
+                 "style='border-color:var(--border); border-collapse:collapse;'>"
                  "<tr><th>Approach</th><th>DH/MDH ft</th><th>Vis/RVR m</th><th>Navaids</th>"
                  "<th>Status</th><th>Remarks</th></tr>")
         for r in a.approach_rows:
@@ -196,15 +197,15 @@ def _airport_section(a: AirportAssessment) -> str:
     return "\n".join(h)
 
 
-def render_html(fa: FlightAssessment) -> str:
+def _render_html_raw(fa: FlightAssessment) -> str:
     f = fa.flight
     parts = [
         "<html><head><meta charset='utf-8'><title>Assessment "
         f"{escape(f.flight_number)}</title></head>"
-        "<body style='background-color:#0f141a; color:#d8dee6; font-family:Segoe UI, Arial; font-size:10pt;'>",
+        "<body style='background-color:var(--bg); color:var(--text); font-family:Segoe UI, Arial; font-size:10pt;'>",
     ]
     for d in fa.disclaimers:
-        parts.append(f"<p style='background-color:#3a2a00; color:#ffd479; padding:6px;'><b>&#9888; {escape(d)}</b></p>")
+        parts.append(f"<p style='background-color:var(--banner_bg); color:var(--banner_fg); padding:6px;'><b>{escape(d)}</b></p>")
     parts.append(f"<h1>Flight {escape(f.flight_number or '-')} &nbsp; {escape(f.departure)} &rarr; "
                  f"{escape(f.destination)}</h1>")
     parts.append(
@@ -214,7 +215,7 @@ def render_html(fa: FlightAssessment) -> str:
         f"<tr><td>STD</td><td>{_dt(f.std)}</td><td>&nbsp;&nbsp;STA</td><td>{_dt(f.sta)}</td></tr>"
         f"<tr><td>{'ETD' if f.times_basis != 'STD/STA' else 'Dep (STD)'}</td><td><b>{_dt(f.etd)}</b></td>"
         f"<td>&nbsp;&nbsp;{'ETA' if f.times_basis != 'STD/STA' else 'Arr (STA)'}</td><td><b>{_dt(f.eta)}</b> "
-        f"<span style='color:#8b98a9;'>(assessed on {escape(f.times_basis)})</span></td></tr>"
+        f"<span style='color:var(--muted);'>(assessed on {escape(f.times_basis)})</span></td></tr>"
         f"<tr><td>Alternates</td><td><b>{escape(', '.join(f.alternates) or 'none')}</b></td>"
         f"<td>&nbsp;&nbsp;Commander</td><td><b>{escape(f.commander_name or '-')}</b> "
         f"(category: {escape(f.commander_category or 'not entered')})</td></tr>"
@@ -224,7 +225,7 @@ def render_html(fa: FlightAssessment) -> str:
         "</table>")
     parts.append(f"<h2>Overall assessment: {badge(fa.status.value)} &nbsp; "
                  f"<span style='font-size:10pt;'>Implemented checks only: {badge(fa.implemented_checks_status.value)}</span></h2>")
-    parts.append("<p style='color:#8b98a9;'>'Overall' includes requirements still pending implementation "
+    parts.append("<p style='color:var(--muted);'>'Overall' includes requirements still pending implementation "
                  "(OM-A, regulatory, commander experience), which are UNKNOWN until supplied. "
                  "'Implemented checks only' shows the result of the checks currently implemented "
                  "(DEMO parameters) and is NOT an operational approval.</p>")
@@ -234,7 +235,7 @@ def render_html(fa: FlightAssessment) -> str:
         parts.append(_edto_table(fa, edto))
     main = [a for a in fa.airports if a.role != AirportRole.EDTO_ALTERNATE]
     parts.append("<h2>Airport summary</h2><table cellspacing='0' cellpadding='4' border='1' "
-                 "style='border-color:#243040; border-collapse:collapse;'>"
+                 "style='border-color:var(--border); border-collapse:collapse;'>"
                  "<tr><th>Role</th><th>Airport</th><th>Overall</th><th>Implemented</th>"
                  + "".join(f"<th title='{escape(c.title)}'>{escape(SHORT_TITLES.get(c.category.name, c.title))}</th>"
                            for c in (main[0].checks if main else []))
@@ -251,11 +252,11 @@ def render_html(fa: FlightAssessment) -> str:
         parts.append("<hr>" + _airport_section(a))
 
     parts.append("<hr><h2>Rules applied</h2><table cellspacing='0' cellpadding='3' border='1' "
-                 "style='border-color:#243040; border-collapse:collapse;'>"
+                 "style='border-color:var(--border); border-collapse:collapse;'>"
                  "<tr><th>Rule ID</th><th>Title</th><th>Source type</th><th>Reference</th><th>Rev</th>"
                  "<th>Verification</th></tr>")
     for r in fa.rules_applied:
-        color = "#2ecc71" if r.verification_status in ("VERIFIED", "SYSTEM") else "#f5a623"
+        color = "var(--valid)" if r.verification_status in ("VERIFIED", "SYSTEM") else "var(--cond)"
         parts.append(f"<tr><td>{escape(r.rule_id)}</td><td>{escape(r.title)}</td><td>{escape(r.source_type)}</td>"
                      f"<td>{escape(r.reference)}</td><td>{escape(r.revision)}</td>"
                      f"<td style='color:{color};'><b>{escape(r.verification_status)}</b></td></tr>")
@@ -270,3 +271,13 @@ def render_html(fa: FlightAssessment) -> str:
         parts.append("<h2>Information required</h2>" + _ul(all_missing))
     parts.append("</body></html>")
     return "\n".join(parts)
+
+
+def _minima_section(a: AirportAssessment) -> str:
+    """Minima calculation of one airport (HTML, colours of the current theme)."""
+    return resolve(_minima_section_raw(a))
+
+
+def render_html(fa: FlightAssessment) -> str:
+    """Full assessment report (HTML, colours of the current theme)."""
+    return resolve(_render_html_raw(fa))

@@ -3,7 +3,7 @@
 1 Flight -> 2 destination alternates -> 3 EDTO? (airports + WX windows) -> 4 paste weather / NOTAMs ->
 5 approach per airport (saved, or entered as printed on the chart and saved) -> one result line per airport:
 chart minima -> conversion -> OM-A floors / NOTAM penalties -> planning minima for the purpose -> forecast ->
-SUITABLE / NOT SUITABLE / INSUFFICIENT DATA. Only the minima flow, RFF and NOTAM closures decide the result.
+SUITABLE / NOT SUITABLE / INSUFFICIENT DATA. Only the minima flow and NOTAM closures decide the result (RFF removed for now).
 All calculations are done by the engine (engine/flow.py); this page only collects input and displays results.
 """
 
@@ -14,7 +14,6 @@ from html import escape
 from typing import Optional
 
 from PySide6.QtCore import QDate, QDateTime, Qt, QTime
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
     QComboBox,
@@ -22,6 +21,7 @@ from PySide6.QtWidgets import (
     QDialog,
     QDialogButtonBox,
     QFormLayout,
+    QFrame,
     QGroupBox,
     QHBoxLayout,
     QHeaderView,
@@ -31,7 +31,8 @@ from PySide6.QtWidgets import (
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
-    QSplitter,
+    QScrollArea,
+    QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
     QTextBrowser,
@@ -40,12 +41,14 @@ from PySide6.QtWidgets import (
 )
 
 from ...core.enums import AirportRole, Status
+from ...palette import c as pal
+from ...palette import resolve, status_bg, status_color, status_var
 from ...core.models import AirportDataInput, AirportInfo, ApproachChart, ChartMinima, Flight
+from ..route_board import ROLE_LONG, AirportCard, Leg, Shade, gauges_for, route_order, verdict
 from ..widgets import FormScrollArea, page_header
 
 UTC = timezone.utc
-STATUS_COLOR = {Status.VALID: "#2ecc71", Status.CONDITIONAL: "#f5a623", Status.INVALID: "#ff4d4f",
-                Status.UNKNOWN: "#b48cff"}
+
 APPROACH_TYPES = ["ILS", "LOC", "RNP", "RNAV", "LPV", "VOR", "VOR/DME", "NDB", "GLS", "CIRCLING"]
 
 
@@ -217,21 +220,126 @@ class ApproachEntryDialog(QDialog):
         self.accept()
 
 
+def _clear_layout(layout) -> None:
+    """Remove every item now (hidden and detached at once, deleted later)."""
+    while layout.count():
+        it = layout.takeAt(0)
+        w = it.widget()
+        if w is not None:
+            w.hide()
+            w.setParent(None)
+            w.deleteLater()
+
+
 class DispatchFlowPage(QWidget):
     def __init__(self, services, main):
         super().__init__()
         self.services = services
         self.main = main
-        self.rows = []
-        self.last = None
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(page_header("Dispatch Flow", "Enter the flight, alternates and EDTO airports, paste the weather "
-                                  "and NOTAMs, choose the approach - the app converts the chart minima, adds the OM-A "
-                                  "penalties and checks the forecast for each airport."))
-        split = QSplitter(Qt.Orientation.Horizontal)
-        lay.addWidget(split, 1)
+        self.rows, self.last, self.sel = [], None, -1
+        self.cards: list[AirportCard] = []
+        root = QVBoxLayout(self)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(10)
 
+        # ---- header: route, aircraft, times, actions, verdict
+        head = QFrame()
+        head.setObjectName("BoardHead")
+        hl = QHBoxLayout(head)
+        hl.setContentsMargins(18, 10, 18, 10)
+        hl.setSpacing(22)
+        self.route_lbl = QLabel("Dispatch Flow")
+        self.route_lbl.setObjectName("BoardRoute")
+        hl.addWidget(self.route_lbl)
+        self.kv = {}
+        for key in ("AIRCRAFT", "STD", "STA"):
+            box = QVBoxLayout()
+            box.setSpacing(0)
+            k, v = QLabel(key), QLabel("-")
+            k.setObjectName("KvLabel")
+            v.setObjectName("KvValue")
+            box.addWidget(k)
+            box.addWidget(v)
+            hl.addLayout(box)
+            self.kv[key] = v
+        self.edit_btn = QPushButton("Edit flight")
+        self.edit_btn.clicked.connect(lambda: self.open_drawer())
+        self.paste_btn = QPushButton("Paste briefing")
+        self.paste_btn.clicked.connect(lambda: self.open_drawer(self.wx))
+        hl.addWidget(self.edit_btn)
+        hl.addWidget(self.paste_btn)
+        hl.addStretch(1)
+        vb = QVBoxLayout()
+        vb.setSpacing(0)
+        self.verdict_lbl = QLabel("")
+        self.verdict_lbl.setObjectName("Verdict")
+        self.verdict_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
+        self.summary = QLabel("Press Edit flight to enter the flight.")
+        self.summary.setObjectName("Muted")
+        self.summary.setAlignment(Qt.AlignmentFlag.AlignRight)
+        vb.addWidget(self.verdict_lbl)
+        vb.addWidget(self.summary)
+        hl.addLayout(vb)
+        root.addWidget(head)
+
+        # ---- strip of airport cards (route order)
+        self.strip = QWidget()
+        self.strip_lay = QHBoxLayout(self.strip)
+        self.strip_lay.setContentsMargins(0, 0, 0, 0)
+        self.strip_lay.setSpacing(0)
+        self.strip_sa = QScrollArea()
+        self.strip_sa.setWidgetResizable(True)
+        self.strip_sa.setWidget(self.strip)
+        self.strip_sa.setFrameShape(QFrame.Shape.NoFrame)
+        self.strip_sa.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.strip_sa.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
+        root.addWidget(self.strip_sa)
+
+        # ---- detail of the selected airport
+        det = QFrame()
+        det.setObjectName("DetailPane")
+        dl = QHBoxLayout(det)
+        dl.setContentsMargins(0, 0, 0, 0)
+        dl.setSpacing(0)
+        left = QWidget()
+        ll = QVBoxLayout(left)
+        ll.setContentsMargins(18, 14, 18, 14)
+        ll.setSpacing(6)
+        self.d_title = QLabel("")
+        self.d_title.setObjectName("DetailTitle")
+        self.d_title.setTextFormat(Qt.TextFormat.RichText)
+        self.d_title.setWordWrap(True)
+        self.d_sub = QLabel("")
+        self.d_sub.setObjectName("Muted")
+        self.d_sub.setWordWrap(True)
+        self.gauge_box = QVBoxLayout()
+        self.gauge_box.setSpacing(4)
+        self.d_action = QLabel("")
+        self.d_action.setObjectName("Action")
+        self.d_action.setTextFormat(Qt.TextFormat.RichText)
+        self.d_action.setWordWrap(True)
+        self.d_action.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.d_enter = QPushButton("Enter approach...")
+        self.d_enter.clicked.connect(lambda: self._approach_for_selected("enter"))
+        self.d_edit = QPushButton("Edit approach...")
+        self.d_edit.clicked.connect(lambda: self._approach_for_selected("edit"))
+        ll.addWidget(self.d_title)
+        ll.addWidget(self.d_sub)
+        ll.addSpacing(4)
+        ll.addLayout(self.gauge_box)
+        ll.addWidget(self.d_action)
+        ll.addLayout(self._hl(self.d_enter, self.d_edit, None))
+        ll.addStretch(1)
+        self.detail = QTextBrowser()
+        self.detail.setObjectName("DetailCalc")
+        self.detail.setPlaceholderText("Select an airport to see how its minima were built.")
+        dl.addWidget(left, 5)
+        dl.addWidget(self.detail, 5)
+        root.addWidget(det, 1)
+        self.d_enter.hide()
+        self.d_edit.hide()
+
+        # ---- drawer with every input (the previous form)
         form = QWidget()
         fl = QVBoxLayout(form)
         # 1 flight
@@ -333,41 +441,41 @@ class DispatchFlowPage(QWidget):
         del_ap.clicked.connect(self._delete_approach)
         v5.addLayout(self._hl(new_ap, edit_ap, del_ap))
         fl.addWidget(g5)
+        fl.addStretch(1)
+        self.shade = Shade(self)
+        self.shade.clicked.connect(self.close_drawer)
+        self.drawer = QFrame(self)
+        self.drawer.setObjectName("Drawer")
+        dv = QVBoxLayout(self.drawer)
+        dv.setContentsMargins(0, 0, 0, 0)
+        dv.setSpacing(0)
+        dh = QHBoxLayout()
+        dh.setContentsMargins(18, 12, 14, 10)
+        dt = QLabel("Edit flight")
+        dt.setObjectName("DrawerTitle")
+        close = QPushButton("Close")
+        close.clicked.connect(self.close_drawer)
+        dh.addWidget(dt)
+        dh.addStretch(1)
+        dh.addWidget(close)
+        dv.addLayout(dh)
+        sa = FormScrollArea()
+        sa.setWidget(form)
+        dv.addWidget(sa, 1)
+        foot = QHBoxLayout()
+        foot.setContentsMargins(18, 10, 18, 12)
+        cancel = QPushButton("Cancel")
+        cancel.clicked.connect(self.close_drawer)
         run = QPushButton("Calculate")
         run.setObjectName("Primary")
         run.clicked.connect(self.run)
-        fl.addWidget(run)
-        fl.addStretch(1)
-        sa = FormScrollArea()
-        sa.setWidget(form)
-        split.addWidget(sa)
-
-        right = QWidget()
-        rl = QVBoxLayout(right)
-        rl.setContentsMargins(6, 0, 0, 0)
-        self.summary = QLabel("Enter the flight and press Calculate.")
-        self.summary.setWordWrap(True)
-        self.summary.setTextFormat(Qt.TextFormat.RichText)
-        rl.addWidget(self.summary)
-        self.res = QTableWidget(0, 7)
-        self.res.setHorizontalHeaderLabels(["Airport", "Role", "Weather", "Other", "Final minima", "Forecast (worst)",
-                                            "Window"])
-        self.res.horizontalHeaderItem(2).setToolTip("TAF against the final minima in the airport's window "
-                                                    "(departure: TAF against the take-off minimum).")
-        self.res.horizontalHeaderItem(3).setToolTip("Approach usable / minima available, NOTAM closures and "
-                                                    "equipment penalties, review flags, RFF.")
-        self.res.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.ResizeToContents)
-        self.res.horizontalHeader().setStretchLastSection(True)
-        self.res.verticalHeader().setVisible(False)
-        self.res.setSelectionBehavior(QTableWidget.SelectionBehavior.SelectRows)
-        self.res.setEditTriggers(QTableWidget.EditTrigger.NoEditTriggers)
-        self.res.itemSelectionChanged.connect(self._show_detail)
-        rl.addWidget(self.res, 1)
-        self.detail = QTextBrowser()
-        self.detail.setPlaceholderText("Select an airport to see the calculation.")
-        rl.addWidget(self.detail, 2)
-        split.addWidget(right)
-        split.setSizes([460, 700])
+        foot.addWidget(cancel)
+        foot.addStretch(1)
+        foot.addWidget(run)
+        dv.addLayout(foot)
+        self.shade.hide()
+        self.drawer.hide()
+        self._empty_state()
         self.refresh()
 
     # ------------------------------------------------------------------ helpers
@@ -375,7 +483,10 @@ class DispatchFlowPage(QWidget):
     def _hl(*ws) -> QHBoxLayout:
         h = QHBoxLayout()
         for w in ws:
-            h.addWidget(w)
+            if w is None:
+                h.addStretch(1)
+            else:
+                h.addWidget(w)
         return h
 
     def _hb(self, *ws) -> QWidget:
@@ -663,57 +774,138 @@ class DispatchFlowPage(QWidget):
         self.last = fa
         self.rows = flow_summary(fa)
         self._show_rows()
+        self.close_drawer()
+
+    # ------------------------------------------------------------------ drawer
+    def resizeEvent(self, e) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(e)
+        self._place_drawer()
+
+    def _place_drawer(self) -> None:
+        w = min(720, max(420, self.width() - 80))
+        self.shade.setGeometry(self.rect())
+        self.drawer.setGeometry(self.width() - w, 0, w, self.height())
+
+    def open_drawer(self, focus: Optional[QWidget] = None) -> None:
+        self._place_drawer()
+        self.shade.show()
+        self.drawer.show()
+        self.shade.raise_()
+        self.drawer.raise_()
+        (focus or self.dep).setFocus()
+
+    def close_drawer(self) -> None:
+        self.drawer.hide()
+        self.shade.hide()
+
+    # ------------------------------------------------------------------ board
+    def _clear_strip(self) -> None:
+        _clear_layout(self.strip_lay)
+        self.cards = []
+
+    def _empty_state(self) -> None:
+        self._clear_strip()
+        lab = QLabel("No flight calculated yet. Press <b>Edit flight</b>, enter the flight, paste the briefing "
+                     "and press Calculate.")
+        lab.setObjectName("Muted")
+        lab.setTextFormat(Qt.TextFormat.RichText)
+        lab.setContentsMargins(4, 18, 4, 18)
+        self.strip_lay.addWidget(lab)
+        self.strip_lay.addStretch(1)
+        self.strip_sa.setFixedHeight(64)
 
     def _show_rows(self) -> None:
-        self.res.setRowCount(0)
-        for r, row in enumerate(self.rows):
-            self.res.insertRow(r)
-            for c, v in enumerate((row.icao, row.role, row.wx_result, row.other_result, row.final_minima,
-                                   row.forecast, row.window)):
-                it = QTableWidgetItem(v)
-                if c == 2:
-                    it.setForeground(QColor(STATUS_COLOR.get(row.wx_status, "#c9d4e3")))
-                elif c == 3:
-                    it.setForeground(QColor(STATUS_COLOR.get(row.other_status, "#c9d4e3")))
-                elif c == 0:
-                    it.setToolTip(f"Overall: {row.result}")
-                self.res.setItem(r, c, it)
-        edto = [x for x in self.rows if x.role == "EDTO"]
-        bad = [x for x in self.rows if x.status == Status.INVALID]
-        unk = [x for x in self.rows if x.status == Status.UNKNOWN]
-        parts = [f"<b>{len(self.rows) - len(bad) - len(unk)}</b> suitable, <b style='color:#ff4d4f'>{len(bad)}</b> "
-                 f"not suitable, <b style='color:#b48cff'>{len(unk)}</b> insufficient data."]
-        if edto:
-            if any(x.status == Status.INVALID for x in edto):
-                parts.append("<b style='color:#ff4d4f'>EDTO: NO-GO</b> (an EDTO airport is not suitable in its window)")
-            elif any(x.status == Status.UNKNOWN for x in edto):
-                parts.append("<b style='color:#b48cff'>EDTO: cannot be confirmed</b>")
-            else:
-                parts.append("<b style='color:#2ecc71'>EDTO: GO</b> (all EDTO airports suitable in their windows)")
-        self.summary.setText(" &nbsp; ".join(parts))
+        self.rows = route_order(self.rows)
+        self._clear_strip()
+        fl = self.last.flight if self.last else None
+        if fl:
+            self.route_lbl.setText(f"{fl.departure} \u2192 {fl.destination}")
+            self.kv["AIRCRAFT"].setText(f"{fl.registration or '-'} {fl.aircraft_type}".strip())
+            self.kv["STD"].setText(f"{fl.etd:%d %H%MZ}" if fl.etd else "-")
+            self.kv["STA"].setText(f"{fl.eta:%d %H%MZ}" if fl.eta else "-")
+        head, st, counts = verdict(self.rows)
+        self.verdict_lbl.setText(head)
+        self.verdict_lbl.setStyleSheet(f"color:{status_color(st)};")
+        self.summary.setText(counts)
+        for i, row in enumerate(self.rows):
+            if i:
+                self.strip_lay.addWidget(Leg())
+            card = AirportCard(i, row)
+            card.clicked.connect(self.select_airport)
+            self.strip_lay.addWidget(card)
+            self.cards.append(card)
+        self.strip_sa.setFixedHeight(max((c.sizeHint().height() for c in self.cards), default=60) + 14)
         if self.rows:
-            self.res.selectRow(0)
+            # open on the most serious problem: not suitable, then insufficient data, else the first airport
+            worst = next((i for st in (Status.INVALID, Status.UNKNOWN)
+                          for i, r in enumerate(self.rows) if r.status == st), 0)
+            self.select_airport(worst)
 
-    def _show_detail(self) -> None:
+    def select_airport(self, i: int) -> None:
         from ...reports.html_report import _minima_section
-        r = self.res.currentRow()
-        if not (0 <= r < len(self.rows)):
+        if not (0 <= i < len(self.rows)):
             return
-        row = self.rows[r]
-        col = STATUS_COLOR.get(row.status, "#c9d4e3")
-        h = [f"<h3>{escape(row.icao)} &nbsp; {escape(row.role)} &nbsp; <span style='color:{col}'>{escape(row.result)}"
-             f"</span></h3>", f"<p>Window: <b>{escape(row.window)}</b> &nbsp; Approach: <b>{escape(row.approach)}</b>"
-             + (f"<br>Chart: {escape(row.published)}" if row.published else "")
-             + f"<br>Final minima: <b>{escape(row.final_minima or '-')}</b> &nbsp; Forecast worst: "
-             f"<b>{escape(row.forecast or '-')}</b></p>"]
-        for title, st, res, why, cond in (
-                ("Weather", row.wx_status, row.wx_result, row.wx_why, row.wx_conditions),
-                ("Other", row.other_status, row.other_result, row.other_why, row.other_conditions)):
-            c2 = STATUS_COLOR.get(st, "#c9d4e3")
-            h.append(f"<p><b>{title}:</b> <span style='color:{c2}'><b>{escape(res)}</b></span></p>")
-            items = [escape(x) for x in why] + [f"<i>check:</i> {escape(x)}" for x in cond]
-            if items:
-                h.append("<ul>" + "".join(f"<li>{x}</li>" for x in items) + "</ul>")
-        if row.assessment is not None and row.role != "DEP":
-            h.append(_minima_section(row.assessment))
-        self.detail.setHtml("".join(h))
+        self.sel = i
+        for k, card in enumerate(self.cards):
+            card.set_selected(k == i)
+        row = self.rows[i]
+        col = status_color(row.status)
+        self.d_title.setText(f"{escape(row.icao)} &middot; {escape(ROLE_LONG.get(row.role, row.role))} &middot; "
+                             f"<span style='color:{col}'>{escape(row.result.lower())}</span>")
+        sub = [f"Window {row.window}"]
+        if row.role != "DEP":
+            sub.insert(0, f"Approach {row.approach}")
+        if row.final_minima:
+            sub.append(f"minima {row.final_minima}")
+        self.d_sub.setText("  \u00b7  ".join(sub))
+        _clear_layout(self.gauge_box)
+        for g in gauges_for(row):
+            self.gauge_box.addWidget(g)
+        items = [escape(x) for x in row.why] + [f"<span style='color:{pal('muted')}'>check:</span> {escape(x)}"
+                                                for x in row.conditions]
+        if items:
+            key = {Status.INVALID: "invalid", Status.UNKNOWN: "unknown", Status.CONDITIONAL: "cond"}.get(row.status)
+            edge = pal(key) if key else pal("border")
+            self.d_action.setStyleSheet(f"background:{status_bg(row.status) if key else pal('panel2')};"
+                                        f"border-left:3px solid {edge}; padding:8px 10px;")
+            self.d_action.setText("<br>".join(items))
+            self.d_action.show()
+        else:
+            self.d_action.hide()
+        arrival = row.role != "DEP"
+        self.d_enter.setVisible(arrival)
+        self.d_edit.setVisible(arrival)
+        if row.assessment is not None and arrival:
+            self.detail.setHtml(_minima_section(row.assessment))
+        else:
+            self.detail.setHtml(resolve(f"<h3>Departure</h3><p>Take-off minimum: <b>{escape(row.final_minima)}</b>"
+                                        f"<br>Forecast worst: <b>{escape(row.forecast or '-')}</b></p>"))
+
+    def _approach_for_selected(self, action: str) -> None:
+        """Enter / edit the approach of the airport selected on the board (then recalculate)."""
+        if not (0 <= self.sel < len(self.rows)):
+            return
+        icao = self.rows[self.sel].icao
+        for r in range(self.ap_table.rowCount()):
+            if self.ap_table.item(r, 0).text() == icao:
+                self.ap_table.selectRow(r)
+                break
+        before = repr([(c.id, c.runway, c.minima) for c in (self.services.repo.get_airport(icao) or AirportInfo(icao, icao)).charts])
+        (self._enter_approach if action == "enter" else self._edit_approach)()
+        after = repr([(c.id, c.runway, c.minima) for c in (self.services.repo.get_airport(icao) or AirportInfo(icao, icao)).charts])
+        if after != before:
+            sel_icao = icao
+            self.run()
+            idx = next((k for k, r in enumerate(self.rows) if r.icao == sel_icao), None)
+            if idx is not None:
+                self.select_airport(idx)
+
+    def on_theme(self) -> None:
+        """Day / Night switched: redraw the board."""
+        for card in self.cards:
+            card.restyle()
+        if self.rows:
+            head, st, _ = verdict(self.rows)
+            self.verdict_lbl.setStyleSheet(f"color:{status_color(st)};")
+            self.select_airport(self.sel)
+        self.strip.update()

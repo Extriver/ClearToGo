@@ -6,6 +6,7 @@ from html import escape
 
 from PySide6.QtWidgets import QTextBrowser, QVBoxLayout, QWidget
 
+from ...palette import resolve
 from ..widgets import page_header
 
 
@@ -36,7 +37,7 @@ class EdtoPage(QWidget):
             return f"{rid} - {r.verification_status.value}" if r else f"{rid} - missing"
 
         h = ["<h3>Approvals (Operations Specifications, OM-A 2.3.1)</h3>",
-             "<table cellpadding='4' border='1' style='border-collapse:collapse;border-color:#243040;'>"
+             "<table cellpadding='4' border='1' style='border-collapse:collapse;border-color:var(--border);'>"
              "<tr><th>Type</th><th>EDTO-approved registrations</th><th>Threshold</th><th>Max diversion</th>"
              "<th>Max distance</th><th>OEI speed</th><th>Reference weight</th><th>LVO approach</th></tr>"]
         dist = p("OMA-10.5.2-01", "max_diversion_distance_nm", {}) or {}
@@ -49,14 +50,14 @@ class EdtoPage(QWidget):
                      f"<td>{spec.get('edto_threshold_min', '-')} min</td><td>{mx or '-'} min</td>"
                      f"<td>{(dist.get(fam) or {}).get(str(mx), '-')} NM</td><td>{spd.get(fam, '-')} kt</td>"
                      f"<td>{wt.get(fam, '-')} kg</td><td>{'yes' if spec.get('lvo_approach') else 'NO'}</td></tr>")
-        h.append("</table><p style='color:#8b98a9;'>" + status("OMA-2.3.1-01") + "; " + status("OMA-10.5.2-01") +
+        h.append("</table><p style='color:var(--muted);'>" + status("OMA-2.3.1-01") + "; " + status("OMA-10.5.2-01") +
                  ". OM-A 10.5.2.1 also lists an A320 180-minute entry; the Ops Specs and 10.5.1.4.1 give 120 min, "
                  "which the app applies (operator 2026-11-17: EDTO 120 min only for now, no 180).</p>")
 
         prec = p("OMA-10.5.1.7-01", "precision", {}) or {}
         npa = p("OMA-10.5.1.7-01", "npa_circling", {}) or {}
         h.append("<h3>EDTO dispatch weather minima (OM-A 10.5.1.7.2)</h3>"
-                 "<table cellpadding='4' border='1' style='border-collapse:collapse;border-color:#243040;'>"
+                 "<table cellpadding='4' border='1' style='border-collapse:collapse;border-color:var(--border);'>"
                  "<tr><th>Approach</th><th>Ceiling</th><th>Visibility</th></tr>"
                  f"<tr><td>CAT I or CAT II &amp; III</td><td>DH/DA + {prec.get('ceiling_add_ft')} ft</td>"
                  f"<td>authorised + {prec.get('vis_add_m')} m</td></tr>"
@@ -66,7 +67,7 @@ class EdtoPage(QWidget):
                  "each EDTO alternate; earliest / latest ETA are entered from the CFP. TAF application: "
                  "OM-A 10.1.7.4 EDTO row (transient and persistent TEMPO/PROB applicable; mean and gust winds). "
                  "Adequate airport: RFFS category 4 or above (10.5.1.4.3); the RFFS table (10.1.4.2.1) for en-route "
-                 "alternates is also applied.</p><p style='color:#8b98a9;'>" + status("OMA-10.5.1.7-01") + "</p>")
+                 "alternates is also applied.</p><p style='color:var(--muted);'>" + status("OMA-10.5.1.7-01") + "</p>")
 
         f = rules.get("OMA-10.5.1.7.5-01")
         if f:
@@ -75,4 +76,7 @@ class EdtoPage(QWidget):
         h.append("<h3>Not computed by the application</h3><ul><li>Route geometry, ETPs, CP, EEP/EXP and area of "
                  "operation plotting (from the CFP)</li><li>Critical fuel scenario quantities</li><li>EDTO maintenance "
                  "release, service check and MEL EDTO provisos</li></ul>")
-        self.view.setHtml("".join(h))
+        self.view.setHtml(resolve("".join(h)))
+
+    def on_theme(self) -> None:
+        self.refresh()

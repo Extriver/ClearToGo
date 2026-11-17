@@ -26,6 +26,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
+from ..palette import c as pal
 from .theme import status_color
 
 
@@ -81,28 +82,36 @@ class StatusBadge(QLabel):
         self.set_status(status)
 
     def set_status(self, status: str) -> None:
+        self.status = status
         self.setText(status)
-        self.setStyleSheet(f"background-color:{status_color(status)}; color:#0b0f14; font-weight:700;"
-                           "border-radius:4px; padding:3px 10px;")
+        self.setStyleSheet(f"background-color:{status_color(status)}; color:{pal('badge_text')}; font-weight:700;"
+                           "border-radius:2px; padding:3px 10px;")
+
+    def restyle(self) -> None:
+        self.set_status(self.status)
 
 
 class Card(QFrame):
-    def __init__(self, label: str, value: str = "-", color: Optional[str] = None):
+    def __init__(self, label: str, value: str = "-", status: Optional[str] = None):
         super().__init__()
         self.setObjectName("Card")
+        self.status = status
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 10, 14, 10)
         self.value = QLabel(value)
         self.value.setObjectName("CardValue")
-        if color:
-            self.value.setStyleSheet(f"color:{color};")
         self.label = QLabel(label)
+        self.restyle()
         self.label.setObjectName("CardLabel")
         lay.addWidget(self.value)
         lay.addWidget(self.label)
 
     def set_value(self, v: str) -> None:
         self.value.setText(v)
+
+    def restyle(self) -> None:
+        """Value colour of the current theme (status cards)."""
+        self.value.setStyleSheet(f"color:{status_color(self.status)};" if self.status else "")
 
 
 def page_header(title: str, subtitle: str = "") -> QWidget:

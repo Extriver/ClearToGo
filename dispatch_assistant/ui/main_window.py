@@ -4,7 +4,7 @@ from __future__ import annotations
 
 from datetime import datetime, timezone
 
-from PySide6.QtCore import QTimer
+from PySide6.QtCore import Qt, QTimer
 from PySide6.QtGui import QGuiApplication
 from PySide6.QtWidgets import (
     QFrame,
@@ -67,7 +67,7 @@ class MainWindow(QMainWindow):
         sidebar.setFixedWidth(220)
         sl = QVBoxLayout(sidebar)
         sl.setContentsMargins(0, 0, 0, 8)
-        t = QLabel("✈ " + APP_SHORT_NAME)
+        t = QLabel(APP_SHORT_NAME)
         t.setObjectName("AppTitle")
         sub = QLabel(f"Operations & Compliance · v{__version__}\nPhase 2 · OM-A Rev 41 (DRAFT rules)")
         sub.setObjectName("AppSub")
@@ -88,7 +88,7 @@ class MainWindow(QMainWindow):
         rl.setContentsMargins(0, 0, 0, 0)
         rl.setSpacing(0)
         top = QHBoxLayout()
-        banner = QLabel("⚠ " + DISCLAIMER)
+        banner = QLabel(DISCLAIMER)
         banner.setObjectName("Banner")
         banner.setWordWrap(True)
         top.addWidget(banner, 1)
@@ -97,7 +97,8 @@ class MainWindow(QMainWindow):
         top.addWidget(self.clock)
         topw = QWidget()
         topw.setLayout(top)
-        topw.setStyleSheet("background-color:#3a2a00;")
+        topw.setObjectName("TopBar")
+        topw.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         rl.addWidget(topw)
 
         self.stack = QStackedWidget()
@@ -161,6 +162,15 @@ class MainWindow(QMainWindow):
             if n == name:
                 return self.pages[i]
         return None
+
+    def apply_theme(self, mode: str) -> None:
+        """Switch Day / Night: restyle everything and redraw the pages that paint their own colours."""
+        from PySide6.QtWidgets import QApplication
+        from .theme import apply_theme
+        apply_theme(QApplication.instance(), mode)
+        for page in self.pages:
+            if hasattr(page, "on_theme"):
+                page.on_theme()
 
     def status(self, msg: str) -> None:
         self.statusBar().showMessage(msg, 8000)

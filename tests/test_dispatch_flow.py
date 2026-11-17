@@ -93,7 +93,13 @@ def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
     # weather and the rest are reported separately: the TAF is the problem, not the airport
     assert kbos.wx_status == Status.INVALID and kbos.wx_result == "WX BELOW MINIMA"
     assert kbos.other_status in (Status.VALID, Status.CONDITIONAL) and kbos.other_result.startswith("OK")
-    assert p.res.item(2, 2).text() == "WX BELOW MINIMA"  # KBOS row, Weather column
+    # route board: cards in route order (DEP, en-route by window, DEST, ALTN); KBOS card says NOT SUITABLE
+    assert [c.row.icao for c in p.cards] == ["LLBG", "BIKF", "CYYR", "KJFK", "KBOS"]
+    kb = next(c for c in p.cards if c.row.icao == "KBOS")
+    assert kb.chip.text() == "NOT SUITABLE"
+    # the board opens on the first airport with an issue: KBOS, with gauges and the reason
+    assert p.rows[p.sel].icao == "KBOS" and p.gauge_box.count() == 2
+    assert "below" in p.d_action.text().lower()
     # CYYR (Canadian EDTO airport, operator 2026-11-17: stacked): chart DH 200 / RVR 2600 FT (792 m) -> EDTO
     # 400 ft / 1592 m -> Canada one precision: greater of 600-2 (600 ft / 3219 m) and 400+300 ft / 1592+1609 m
     # = 700 ft / 3219 m VIS; TAF P6SM BKN030 -> OK
@@ -107,9 +113,9 @@ def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
         for noise in ("Commander", "Regulatory", "authorised airports list", "not in the airport database",
                       "Operating hours"):
             assert noise not in text, (r.icao, text)
-    assert "EDTO: GO" in p.summary.text()
-    p.res.selectRow(2)
-    assert "Minima calculation" in p.detail.toHtml()
+    assert p.verdict_lbl.text() == "EDTO: GO" and "1 not suitable" in p.summary.text()
+    p.select_airport(next(i for i, r in enumerate(p.rows) if r.icao == "CYYR"))
+    assert "Minima calculation" in p.detail.toHtml() and p.cards[p.sel].selected
     win.close()
 
 
@@ -211,6 +217,42 @@ def test_edit_and_delete_approach_in_flow(qapp, tmp_path, monkeypatch):
     p.ap_table.selectRow(0)
     p._delete_approach()
     assert repo.get_airport("CYYR").charts == []
+    win.close()
+
+
+def test_runway_not_suitable_for_wind_is_explained(qapp, tmp_path, monkeypatch):
+    """CYYR 2026-11-17: only ILS 08, TAF 25015G27KT -> 27 kt tailwind on 08: the row must say so, not 'missing'."""
+    from PySide6.QtCore import QDate, QDateTime, QTime
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    services = Services(tmp_path / "flow5.db")
+    services.repo.save_airport_header(AirportInfo("CYYR", "CYYR"))
+    services.repo.save_chart(_chart("CYYR", "08", "ILS", "CAT I", 410, rvr_value="2600", rvr_unit="FT"))
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    std, sta = now + timedelta(hours=2), now + timedelta(hours=13)
+    p.dep.setText("LLBG")
+    p.dest.setText("KJFK")
+    p.std.setDateTime(QDateTime(QDate(std.year, std.month, std.day), QTime(std.hour, 0)))
+    p.sta.setDateTime(QDateTime(QDate(sta.year, sta.month, sta.day), QTime(sta.hour, 0)))
+    p.reg.setText("4X-BAK"); p._reg_entered()
+    e = std + timedelta(hours=7)
+    p.edto_in.setText("CYYR"); p.edto_from.setText(f"{e:%H%M}"); p.edto_to.setText(f"{e + timedelta(hours=2):%H%M}")
+    p._add_edto()
+    p._refresh_airports()
+    v0, v1 = now - timedelta(hours=1), now + timedelta(hours=27)
+    p.wx.setPlainText("CYYR -YYR - GOOSE BAY\n08/26  11052 15/33  9584\n"
+                      f"FT {v0:%d%H%M}Z  {v0:%d%H}/{v1:%d%H} 25015G27KT P6SM BKN030=\n")
+    p.run()
+    row = next(r for r in p.rows if r.icao == "CYYR")
+    text = " ".join(row.why)
+    assert "Runway(s) 08 not suitable (wind)" in text and "TW 27 kt - EXCEEDED" in text, row.why
+    assert "approach missing" not in text
     win.close()
 
 

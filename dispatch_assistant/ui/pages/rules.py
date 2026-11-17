@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox, QLabel, QMessageBox, QPushButton, QSplitter, QTextBrowser, QVBoxLayout, QWidget
 
 from ...core.enums import RuleSourceType, Severity, VerificationStatus
+from ...palette import resolve
 from ..widgets import FieldSpec, FormDialog, fill_table, hbox, make_table, page_header
 
 EDIT_FIELDS = [
@@ -112,13 +113,13 @@ class RulesPage(QWidget):
                      ("Severity", r.severity.value), ("Verification", r.verification_status.value),
                      ("Implemented by", r.logic_ref), ("Required information", r.required_information),
                      ("Notes", r.notes)):
-            h.append(f"<tr><td style='color:#8b98a9;'>{k}</td><td>{escape(str(v or '-'))}</td></tr>")
+            h.append(f"<tr><td style='color:var(--muted);'>{k}</td><td>{escape(str(v or '-'))}</td></tr>")
         h.append("</table><p><b>Parameters</b></p><pre>" + escape(json.dumps(r.parameters, indent=2)) + "</pre>")
         h.append("<p><b>Change history</b></p><ul>")
         for x in hist:
             h.append(f"<li>{x.changed_at:%d %b %Y %H:%MZ} - {escape(x.change_type)}: {escape(x.reason)}</li>")
         h.append("</ul>")
-        self.detail.setHtml("".join(h))
+        self.detail.setHtml(resolve("".join(h)))
 
     def _edit(self) -> None:
         r = self._current()

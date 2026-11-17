@@ -12,7 +12,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from .. import APP_NAME
 from .main_window import MainWindow
 from .services import Services
-from .theme import STYLESHEET
+from .theme import apply_theme, saved_mode
 
 
 def _excepthook(exc_type, exc, tb):  # pragma: no cover - UI safety net
@@ -31,7 +31,7 @@ def run(argv: list[str] | None = None) -> int:
     app.setApplicationName(APP_NAME)
     app.setOrganizationName("DispatchAssistant")
     app.setStyle("Fusion")
-    app.setStyleSheet(STYLESHEET)
+    apply_theme(app, saved_mode(), save=False)
     sys.excepthook = _excepthook
     services = Services()
     win = MainWindow(services)

@@ -28,12 +28,15 @@ from PySide6.QtWidgets import (
 
 from ...data.geodata import airport_position, coastlines
 from ...edto_map.geo import AzimuthalEquidistant, CIRCLE_TYPES, centre_of, circle, parse_spec
+from ...palette import c as pal
 from ..widgets import hbox, page_header
 
-STYLE = {
-    "IA": {"pen": QColor("#f5a623"), "fill": QColor(245, 166, 35, 28), "dash": True},
-    "EA": {"pen": QColor("#3aa0ff"), "fill": QColor(58, 160, 255, 32), "dash": False},
-}
+def _style(kind: str) -> dict:
+    """Circle style in the current theme: IA (60 min) dashed, EA (120 min) solid; light translucent fill."""
+    pen = QColor(pal("map_ia" if kind == "IA" else "map_ea"))
+    fill = QColor(pen)
+    fill.setAlpha(28 if kind == "IA" else 32)
+    return {"pen": pen, "fill": fill, "dash": kind == "IA"}
 
 
 class MapCanvas(QWidget):
@@ -112,25 +115,25 @@ class MapCanvas(QWidget):
     def paintEvent(self, _e) -> None:  # noqa: N802 - Qt API
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        p.fillRect(self.rect(), QColor("#0b1622"))
+        p.fillRect(self.rect(), QColor(pal("map_bg")))
         if not self.proj:
-            p.setPen(QColor("#8b98a9"))
+            p.setPen(QColor(pal("muted")))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
                        "Enter IA: / EA: lines with ICAO codes and press Draw")
             return
         # graticule
-        p.setPen(QPen(QColor("#1d2b3a"), 1))
+        p.setPen(QPen(QColor(pal("map_grid")), 1))
         for lat in range(-80, 81, 10):
             p.drawPath(self._path([(lat, lon) for lon in range(-180, 181, 2)]))
         for lon in range(-180, 180, 10):
             p.drawPath(self._path([(lat, lon) for lat in range(-80, 81, 2)]))
         # coastlines
-        p.setPen(QPen(QColor("#5c7a99"), 1))
+        p.setPen(QPen(QColor(pal("map_coast")), 1))
         for line in coastlines():
             p.drawPath(self._path([(lat, lon) for lon, lat in line]))
         # circles: IA first, EA on top
         for kind in ("IA", "EA"):
-            st = STYLE[kind]
+            st = _style(kind)
             pen = QPen(st["pen"], 2)
             if st["dash"]:
                 pen.setStyle(Qt.PenStyle.DashLine)
@@ -140,7 +143,7 @@ class MapCanvas(QWidget):
                 p.setBrush(QBrush(st["fill"]))
                 p.drawPath(path)
         # airports
-        p.setBrush(QBrush(QColor("#ffffff")))
+        p.setBrush(QBrush(QColor(pal("map_marker"))))
         f = QFont(self.font())
         f.setBold(True)
         p.setFont(f)
@@ -148,16 +151,16 @@ class MapCanvas(QWidget):
             q = self._geo(a["lat"], a["lon"])
             if q is None:
                 continue
-            p.setPen(QPen(QColor("#0b1622"), 1))
+            p.setPen(QPen(QColor(pal("map_bg")), 1))
             p.drawEllipse(q, 4, 4)
-            p.setPen(QColor("#ffffff"))
+            p.setPen(QColor(pal("map_label")))
             p.drawText(q + QPointF(7, -6), a["icao"])
         # scale bar (500 NM)
         s = self._scale()
         bar = 500 * s
         if 30 < bar < self.width() - 40:
             y = self.height() - 22
-            p.setPen(QPen(QColor("#d8dee6"), 2))
+            p.setPen(QPen(QColor(pal("map_route")), 2))
             p.drawLine(QPointF(16, y), QPointF(16 + bar, y))
             p.drawText(QPointF(16, y - 6), "500 NM")
         p.end()
@@ -189,6 +192,9 @@ class MapCanvas(QWidget):
 
 
 class EdtoMapPage(QWidget):
+    def on_theme(self) -> None:
+        self.canvas.update()
+
     def __init__(self, services, main):
         super().__init__()
         self.services = services

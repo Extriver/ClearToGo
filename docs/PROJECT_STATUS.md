@@ -231,7 +231,25 @@ See git history and `docs/ARCHITECTURE.md`.
 - **Dispatch Flow step 5: Edit / Delete approach.** The dialog opens filled with the saved chart; the same chart is
   updated (other aircraft categories, TDZE, remarks kept). Changed minima / runway / OM-A row clear 'last verified'.
   An approach to a runway that is not in the runway data now says so (was: 'missing data').
+- **RFF removed from the Dispatch Flow for now** (operator 2026-11-17); the Flight Assessment page still checks it.
 - USA / Canada tables note when only an RVR was entered (the table adds to the visibility minimum). 226 tests.
+
+### Done in stage 14 (design: Day / Night themes - operator 2026-11-17)
+- New look across the app: neutral surfaces, one restrained accent, quiet section titles, Bahnschrift titles,
+  Consolas for times / weather text, muted status colours, no emoji. Two themes: **Day** (light, ink-blue accent)
+  and **Night** (graphite, amber accent), switched in Settings -> Appearance, applied live, saved per Windows user.
+- All colours come from `dispatch_assistant/palette.py` (Qt code: `c()`; HTML: `var(--name)` tokens resolved by
+  `resolve()`); `ui/theme.py` builds the stylesheet. No colour literals elsewhere in the UI or reports.
+- Saved assessment reports keep the colours of the theme active when they were saved.
+
+### Done in stage 15 (Dispatch Flow as a route board - operator 2026-11-17)
+- The Dispatch Flow is now a **route board**: header (route, aircraft, STD/STA, verdict such as "EDTO: GO"), a strip
+  of airport cards in route order (departure, en-route by window, destination, alternates) with required vs forecast
+  and a status chip, and the selected airport below: reason / action box, ceiling and visibility gauges (forecast vs
+  required), Enter / Edit approach (recalculates), and the minima calculation.
+- All inputs moved into an **Edit flight** drawer (same fields and behaviour as before); "Paste briefing" opens it at
+  the briefing box. The board opens on the most serious airport (not suitable, then insufficient data).
+- Widgets in `ui/route_board.py`; colours from the palette (Day / Night).
 
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.

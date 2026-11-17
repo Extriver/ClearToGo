@@ -5,7 +5,8 @@ Per airport (operator decision 2026-11-17):
   * destination / destination alternate / take-off alternate / EDTO alternate:
       weather vs the final planning minima (published -> conversion -> OM-A floors -> NOTAM equipment penalties ->
       planning increments for the purpose) in the airport's time window, approach usable (NOTAM ILS / navaid / runway
-      closures), airport closed, RFF category.
+      closures), airport closed. RFF is not part of the flow for now (operator 2026-11-17); the detailed Flight
+      Assessment page still checks it.
 Other airport checks (airport data, hours not recorded, commander, regulatory, authorisation list, runway list) do
 not change the flow result.
 """
@@ -43,7 +44,7 @@ class FlowRow:
     wx_result: str = ""
     wx_why: list[str] = field(default_factory=list)
     wx_conditions: list[str] = field(default_factory=list)
-    # other: approach usable / minima available, NOTAM closures and equipment penalties, review flags, RFF
+    # other: approach usable / minima available, NOTAM closures and equipment penalties, review flags (RFF removed for now)
     other_status: Status = Status.VALID
     other_result: str = ""
     other_why: list[str] = field(default_factory=list)
@@ -95,7 +96,7 @@ def flow_row(a: AirportAssessment) -> FlowRow:
             elif to.status == Status.CONDITIONAL:
                 row.wx_conditions.extend(to.reasons[:2])
     else:
-        wx, apc, rff = a.check(CheckCategory.WEATHER), a.check(CheckCategory.APPROACH), a.check(CheckCategory.RFF)
+        wx, apc = a.check(CheckCategory.WEATHER), a.check(CheckCategory.APPROACH)
         pm = a.flags.get("planning_min") or {}
         used = pm.get("approaches") or []
         row.approach = ", ".join(used) or "-"
@@ -119,9 +120,16 @@ def flow_row(a: AirportAssessment) -> FlowRow:
         if wx:
             wx_st.append(wx.status)
             if wx.status in (Status.INVALID, Status.UNKNOWN):
-                if not pm:  # no minima to compare with - the reason is the approach (see Other)
-                    row.wx_why.append("Not compared - no planning minima (approach missing, see Other).")
-                    row.wx_why.extend(r for r in wx.reasons if r.startswith(("Forecast not usable", "No TAF")))
+                if not pm:  # no minima to compare with: say why (approach dropped, runway not suitable for wind...)
+                    causes = [r for r in wx.reasons if not r.startswith(("No planning minima", "Canadian EDTO",
+                                                                         "US EDTO", "60-min en-route"))
+                              and " table selected" not in r]
+                    row.wx_why.append("Not compared - no planning minima" + (":" if causes else
+                                                                             " (approach missing, see Other)."))
+                    row.wx_why.extend(causes)
+                    wc = a.check(CheckCategory.WIND)
+                    if wc and any("not suitable (wind)" in r for r in causes):
+                        row.wx_why.extend(d for d in wc.details if "EXCEEDED" in d)
                 else:
                     row.wx_why.extend(r for r in wx.reasons if "Significant weather" not in r)
                 if not row.wx_why:
@@ -135,8 +143,10 @@ def flow_row(a: AirportAssessment) -> FlowRow:
             elif not a.flags.get("minima_calc") or not pm:
                 dropped = [f"{x['approach']}: " + "; ".join(x["remarks"]) for x in a.approach_rows
                            if x["status"] not in (Status.VALID.value, Status.CONDITIONAL.value) and x["remarks"]]
+                wind = [r for r in (wx.reasons if wx else []) if "not suitable (wind)" in r]
                 other(Status.UNKNOWN, "No usable approach for the planning minima" + (" - " + " | ".join(dropped)
-                      if dropped else " - choose or enter the approach for this airport.")
+                      if dropped else " - " + wind[0] + " Enter an approach to a runway suitable for the wind." if wind
+                      else " - choose or enter the approach for this airport.")
                       + (" Choose another approach in step 5 or correct the entry." if dropped else ""))
         for c in calc:  # review flags of the landing-minima layer (penalties, OM-A cases not defined)
             if c["status"] == Status.UNKNOWN.value:
@@ -144,11 +154,7 @@ def flow_row(a: AirportAssessment) -> FlowRow:
                     other(Status.UNKNOWN, x)
             for x in (c["reasons"] if c["status"] != Status.UNKNOWN.value else []):
                 other(Status.CONDITIONAL, x, why=False)
-        if rff:
-            if rff.status == Status.INVALID:
-                block(rff, "RFF")
-            elif rff.status == Status.UNKNOWN:
-                other(Status.CONDITIONAL, "RFF category not recorded - check.", why=False)
+        # RFF: removed from the flow for now (operator 2026-11-17) - still checked on the Flight Assessment page
     row.wx_status = combine_status(wx_st) if wx_st else Status.UNKNOWN
     row.other_status = combine_status(ot_st) if ot_st else Status.VALID
     row.wx_result = WX_RESULT.get(row.wx_status, row.wx_status.value)
