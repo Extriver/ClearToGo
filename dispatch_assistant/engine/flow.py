@@ -84,6 +84,12 @@ def flow_row(a: AirportAssessment) -> FlowRow:
     notam = a.check(CheckCategory.NOTAM)
     if notam and notam.status == Status.UNKNOWN and not a.notam_items:
         other(Status.CONDITIONAL, "NOTAMs not provided (closures / equipment outages not checked).", why=False)
+    # NOTAMs in force that need a manual review: never ignored (SYS-002) - full list shown under the TAF
+    from .notam_view import is_flagged
+    review = [i for i in a.notam_items if is_flagged(i)]
+    if review:
+        other(Status.CONDITIONAL, f"{len(review)} NOTAM(s) in force need manual review - see the list under the "
+                                  "TAF.", why=False)
 
     if a.role == AirportRole.DEPARTURE:
         to = a.check(CheckCategory.TAKEOFF_MINIMA)

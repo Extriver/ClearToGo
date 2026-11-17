@@ -122,6 +122,70 @@ def _minima_section_raw(a: AirportAssessment) -> str:
             "style='border-color:var(--border); border-collapse:collapse;'>" + "".join(rows) + "</table>")
 
 
+def taf_section(a: AirportAssessment) -> str:
+    """The TAF under the calculation, groups in the airport's window highlighted (by time)."""
+    from ..engine.taf_view import taf_window_view
+    v = taf_window_view(a.taf_raw, a.window_start, a.window_end)
+    if v is None:
+        return ("<h3>TAF</h3><p style='color:var(--muted);'>No TAF provided for this airport.</p>")
+    if not v["groups"]:
+        return f"<h3>TAF</h3><p><code>{escape(v['header'])}</code></p>"
+    rows = [f"<tr><td colspan='3' style='font-family:Consolas,monospace;'><b>{escape(v['header'])}</b></td></tr>"]
+    for g in v["groups"]:
+        if g["relevant"]:
+            style = "background-color:var(--sel); color:var(--text); font-weight:bold;"
+            mark = "<span style='color:var(--accent);'>&#9658; in window</span>"
+        else:
+            style = "color:var(--muted);"
+            mark = ""
+        rows.append(f"<tr style='{style}'><td width='14%' style='{style}'>{escape(g['kind'])}</td>"
+                    f"<td style='font-family:Consolas,monospace; {style}'>{escape(g['raw'])}</td>"
+                    f"<td width='26%' style='{style}'>{escape(g['period'])} {mark}</td></tr>")
+    extra = " ".join(x for x in (v.get("temperature", ""), v.get("remarks", "")) if x)
+    if extra:
+        rows.append(f"<tr><td></td><td colspan='2' style='color:var(--muted); font-family:Consolas,monospace;'>"
+                    f"{escape(extra)}</td></tr>")
+    return (f"<h3>TAF <span style='font-size:small; color:var(--muted);'>highlighted = groups in force during "
+            f"{escape(v['window'])}</span></h3><table width='100%' cellspacing='0' cellpadding='3' border='0'>"
+            + "".join(rows) + "</table>")
+
+
+def _notam_rows(entries: list, edge: str, show_why: bool) -> str:
+    rows = []
+    for it in entries:
+        tag = " (possibly in force)" if it["possible"] else ""
+        why = (f"<br><span style='color:var(--review);'>why flagged: {escape(it.get('why', ''))}</span>"
+               if show_why and it.get("why") else "")
+        rows.append(f"<tr><td width='24%' style='color:{edge}; font-weight:bold;'>{escape(it['label'])}</td>"
+                    f"<td><b>{escape(it['id'])}</b> <span style='color:var(--muted);'>{escape(it['validity'])}"
+                    f"{escape(tag)}</span><br><span style='font-family:Consolas,monospace;'>"
+                    f"{escape(it['text'])}</span>{why}</td></tr>")
+    return "<table width='100%' cellspacing='0' cellpadding='4' border='0'>" + "".join(rows) + "</table>"
+
+
+def notam_section(a: AirportAssessment) -> str:
+    """NOTAMs under the TAF: first those needing a manual review (full text, why), then the other NOTAMs relevant
+    for dispatch in the airport's window (closures, runways, approaches, equipment, RFF, fuel)."""
+    from ..engine.notam_view import relevant_notams
+    v = relevant_notams(a)
+    if v is None:
+        return "<h3>NOTAMs</h3><p style='color:var(--muted);'>No NOTAMs provided for this airport.</p>"
+    parts = []
+    if v["review"]:
+        parts.append(f"<h3 style='color:var(--review);'>NOTAMs to review ({len(v['review'])}) "
+                     "<span style='font-size:small; color:var(--muted);'>in force during the window, no automatic "
+                     "check - read and decide</span></h3>" + _notam_rows(v["review"], "var(--review)", True))
+    parts.append("<h3>NOTAMs <span style='font-size:small; color:var(--muted);'>relevant for dispatch, in force "
+                 "during the window</span></h3>")
+    parts.append(_notam_rows(v["items"], "var(--accent)", False) if v["items"] else
+                 "<p style='color:var(--muted);'>No other dispatch-relevant NOTAM in force during the window.</p>")
+    if v["hidden"]:
+        parts.append(f"<p style='color:var(--muted); font-size:small;'>{v['hidden']} other NOTAM(s) not shown "
+                     "(taxiway / apron / lights not used for minima / airspace / general / not relevant for the "
+                     "operator)</p>")
+    return "".join(parts)
+
+
 def _airport_section(a: AirportAssessment) -> str:
     h = [f"<a name='{escape(a.icao)}_{escape(a.role.name)}'></a>",
          f"<h2>{escape(a.role.value)}: {escape(a.icao)} - {escape(a.airport_name)} &nbsp; "
@@ -131,6 +195,8 @@ def _airport_section(a: AirportAssessment) -> str:
          + (" &nbsp; <span style='color:var(--cond);'><b>DEMO DATA</b></span>" if a.is_demo_data else "") + "</p>",
          _check_rows(a.checks)]
     h.append(_minima_section(a))
+    h.append(resolve(taf_section(a)))
+    h.append(resolve(notam_section(a)))
 
     h.append("<h3>Weather</h3>")
     if a.metar_raw:

@@ -104,7 +104,8 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
     if start and end:
         ctx.notam_effects = analyze_notams(
             notams, icao, start, end,
-            informational_categories=rules.param("DEMO-NOTAM-001", "informational_categories", []))
+            informational_categories=rules.param("DEMO-NOTAM-001", "informational_categories", []),
+            operator_relevance=_opr_notam(rules))
     _apply_landing_minima(ctx, cat)
 
     checks: list[CheckResult] = []
@@ -175,6 +176,11 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
         is_demo_data=bool((airport and airport.is_demo) or (data and data.is_demo)),
         flags=dict(ctx.flags),
     )
+
+
+def _opr_notam(rules: RuleSet) -> Optional[dict]:
+    r = rules.get("OPR-NOTAM-002")
+    return dict(r.parameters) if r and r.is_active else None
 
 
 def _apply_landing_minima(ctx: AirportContext, cat: str) -> None:

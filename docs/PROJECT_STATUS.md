@@ -256,8 +256,24 @@ See git history and `docs/ARCHITECTURE.md`.
   selections + latest result). "New flight" starts a new one; earlier flights stay saved.
 - Step 4 split into a TAF box and a NOTAM box (each for all airports; NIL = checked, none); NOTAMs can be imported
   from a .txt file (UTF-8 / Windows-1252), appended to the box. Both boxes are saved with the flight.
+- The TAF is shown under the minima calculation (flow detail and report): each group with its period, the groups in force
+  during the airport's window highlighted (`engine/taf_view.py`, same timeline as the assessment).
 - Dashboard "Flights (Dispatch Flow)": Open / double-click reopens a flight in Dispatch Flow (inputs restored,
   recalculated); recalculating updates the same flight; Delete removes it. Flight no. field added.
+
+### Done in stage 12c (NOTAMs for dispatch)
+- Company 'Official Pilot Briefing' NOTAM files: aerodrome NOTAMs read per aerodrome section (validity, D) schedule);
+  company / FIR / en-route items skipped (`parsers/briefing.convert_pilot_briefing`). 'CLSD FOR TKOF ONLY' is a
+  restriction (review), not a landing closure. Uninterpreted NOTAMs in force are listed for manual review (SYS-002).
+- Centre panel: TAF (groups in the window highlighted) and, under it, the NOTAMs relevant for dispatch in the window -
+  aerodrome closure / hours, runway closure / restriction / declared distances, ILS / navaid / GNSS / procedures /
+  minima, minima equipment, RFF, fuel; taxiway / apron / airspace / general hidden; uninterpreted listed by ID
+  (`engine/notam_view.py`). Same blocks in the report.
+- OPR-NOTAM-002 (operator 2026-11-17): fleet uses JET A-1 only - fuel NOTAMs about 100LL / AVGAS / MOGAS / UL91 only are
+  not relevant; publication amendments about services / contacts and phone / fax / e-mail / handling changes are
+  not relevant (anything mentioning runways, distances, approaches, navaids, minima, RFF, hours, fuel, PPR stays).
+  Also not relevant (operator 2026-11-17): taxiway / apron / stand / ramp NOTAMs and lights that are not landing-minima
+  equipment (status, guard, lead-on/off lights, windcone); ALS / HIRL / REIL / RCL / TDZL / markers / RVR and PAPI / VASI stay.
 
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.

@@ -107,3 +107,68 @@ def test_bare_taf_without_keyword_is_a_taf():
     assert r.per_airport["KBOS"]["metar"].startswith("KBOS 162054Z")  # bare METAR (no validity period) stays METAR
     t = parse_taf(r.per_airport["KJFK"]["taf"], ref)
     assert t.station == "KJFK" and not t.messages
+
+
+PILOT_BRIEFING = """Official Pilot Briefing  Trans ID: 000000
+  TST001 17NOV26 4XTST 330243 KJFK 1930 LLBG 0610+
+
+GENERAL INFORMATION
+
+  COMPANY ITEM  ISR 00001/26 (01 NOV 26)
+*01 NOV 2026 00:00-01 JUN 2037 00:00*
+COMPANY TEXT - NOT A NOTAM
+
+AERODROME INFORMATION
+
+KJFK / JFK
+
+
+
+     KJFKA9159/26 (17 NOV 26)
+
+
+*17 NOV 2026 12:08-17 NOV 2026 21:00*
+RWY 13L/31R CLSD
+
+
+
+
+LLBG / TLV
+
+     *LLADA0904/26 (16 NOV 26)
+*16 NOV 2026 20:00-18 NOV 2026 09:00*
+D)16 2000-2359, 17 0001-0300 0500-0900 2000-2359, 18 0001-0300
+0500-0900
+E)RWY 12 CLSD FOR TKOF ONLY, EXC RWY INT DUE CRANE.
+     LLADA0895/26 (12 NOV 26)
+*18 NOV 2026 04:00-18 NOV 2026 12:00*
+RWY 08/26 CLSD EXC RWY INT, DUE WIP.
+
+ENROUTE INFORMATION
+
+     KZNYA1234/26 (17 NOV 26)
+*17 NOV 2026 00:00-18 NOV 2026 00:00*
+AIRSPACE ITEM - NOT AN AERODROME NOTAM
+"""
+
+
+def test_pilot_briefing_notams_assigned_by_aerodrome_section():
+    from dispatch_assistant.parsers.briefing import convert_pilot_briefing, is_pilot_briefing
+    from dispatch_assistant.parsers.notam import NotamCategory, parse_notams
+    assert is_pilot_briefing(PILOT_BRIEFING)
+    conv, n = convert_pilot_briefing(PILOT_BRIEFING)
+    assert n == 3 and "COMPANY TEXT" not in conv and "AIRSPACE ITEM" not in conv
+    r = split_briefing(PILOT_BRIEFING, ["KJFK", "LLBG"], datetime(2026, 11, 17, 14, 0, tzinfo=timezone.utc))
+    assert any("3 aerodrome NOTAM" in x for x in r.notes)
+    jfk = parse_notams(r.per_airport["KJFK"]["notam"])
+    assert [x.notam_id for x in jfk] == ["A9159/26"] and jfk[0].category == NotamCategory.RUNWAY_CLOSURE
+    tlv = {x.notam_id: x for x in parse_notams(r.per_airport["LLBG"]["notam"])}
+    # issued by LLAD but listed under LLBG -> belongs to LLBG; schedule (D) kept
+    a = tlv["A0904/26"]
+    assert a.locations == ["LLBG"] and a.start == datetime(2026, 11, 16, 20, 0, tzinfo=timezone.utc)
+    assert a.end == datetime(2026, 11, 18, 9, 0, tzinfo=timezone.utc) and a.schedule.startswith("16 2000-2359")
+    # closed for take-off only: not a landing closure -> restriction for review
+    assert a.category == NotamCategory.RUNWAY_OTHER and a.requires_manual_review
+    assert tlv["A0895/26"].category == NotamCategory.RUNWAY_CLOSURE and tlv["A0895/26"].runways == ["08", "26"]
+    # text that is not a pilot briefing is not touched
+    assert convert_pilot_briefing("TAF KJFK 162030Z 1620/1724 30008KT P6SM FEW240=")[1] == 0

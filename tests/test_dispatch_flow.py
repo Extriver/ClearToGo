@@ -499,3 +499,164 @@ def test_import_notams_from_txt(qapp, tmp_path, monkeypatch):
     fl, _ = p.build_flight()
     assert "RWY 13L/31R CLSD" in p.build_inputs(fl)["KJFK"].notam_raw
     win.close()
+
+
+def test_destination_appears_in_approach_table_while_typing(qapp, tmp_path):
+    from PySide6.QtTest import QTest
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    win = MainWindow(Services(tmp_path / "dest.db"))
+    win.show()
+    p = win.page("Dispatch Flow")
+    p.open_drawer(p.dep)
+    QTest.keyClicks(p.dest, "KJFK")  # focus stays in the field (no editingFinished)
+    assert [p.ap_table.item(r, 0).text() for r in range(p.ap_table.rowCount())] == ["KJFK"]
+    assert p.ap_table.item(0, 1).text() == "DEST"
+    p.dest.clear()
+    assert p.ap_table.rowCount() == 0
+    p.dest.setText("LCLK")  # e.g. set programmatically
+    assert p.ap_table.item(0, 0).text() == "LCLK"
+    win.close()
+
+
+def test_taf_under_calculation_marks_window_groups():
+    from datetime import datetime, timezone
+    from dispatch_assistant.engine.taf_view import taf_window_view
+    taf = ("TAF LPLA 171101Z 1712/1812 28010KT 9999 FEW015 SCT025 TEMPO 1712/1716 6000 -RA SCT015 BKN020 "
+           "BECMG 1804/1806 31015KT TEMPO 1804/1812 32018G30KT PROB40 TEMPO 1805/1811 7000 -RA SCT014 BKN022=")
+    ws = datetime(2026, 11, 17, 23, 18, tzinfo=timezone.utc)
+    we = datetime(2026, 11, 18, 4, 29, tzinfo=timezone.utc)
+    v = taf_window_view(taf, ws, we)
+    rel = {g["raw"]: g["relevant"] for g in v["groups"]}
+    assert rel == {"28010KT 9999 FEW015 SCT025": True, "TEMPO 1712/1716 6000 -RA SCT015 BKN020": False,
+                   "BECMG 1804/1806 31015KT": True, "TEMPO 1804/1812 32018G30KT": True,
+                   "PROB40 TEMPO 1805/1811 7000 -RA SCT014 BKN022": False}
+    assert v["header"] == "TAF LPLA 171101Z 1712/1812" and v["window"] == "17/2318Z-18/0429Z"
+    assert v["groups"][0]["period"] == "17/1200Z-18/1200Z"
+    # FM groups end at the next FM
+    v2 = taf_window_view("TAF KJFK 162030Z 1620/1724 30008KT P6SM FEW240 FM170600 27005KT P6SM SKC "
+                         "FM171500 18010KT P6SM BKN030=", datetime(2026, 11, 17, 7, tzinfo=timezone.utc),
+                         datetime(2026, 11, 17, 9, tzinfo=timezone.utc))
+    assert [(g["kind"], g["period"], g["relevant"]) for g in v2["groups"]] == [
+        ("BASE", "16/2000Z-17/0600Z", False), ("FM", "17/0600Z-17/1500Z", True), ("FM", "17/1500Z-18/0000Z", False)]
+    assert taf_window_view("", ws, we) is None
+
+
+def test_taf_shown_in_flow_detail(qapp, tmp_path, monkeypatch):
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    services = Services(tmp_path / "tafv.db")
+    services.repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
+    services.repo.save_chart(_chart("KBOS", "04R", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG")
+    p.dest.setText("KBOS")
+    p.wx.setPlainText("TAF KBOS 161100Z 1612/1718 04012KT P6SM BKN030 TEMPO 1614/1618 3SM BR=")
+    p.run()
+    i = next(n for n, r in enumerate(p.rows) if r.icao == "KBOS")
+    p.select_airport(i)
+    html = p.taf_view.toPlainText()  # centre panel, under the ceiling / visibility gauges
+    assert "TAF KBOS 161100Z 1612/1718" in html and "highlighted = groups in force" in html
+    assert "TAF KBOS" not in p.detail.toPlainText()
+    assert "TEMPO 1614/1618 3SM BR" in html
+    win.close()
+
+
+def test_import_pilot_briefing_file(qapp, tmp_path):
+    from test_briefing import PILOT_BRIEFING
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    f = tmp_path / "briefing.txt"
+    f.write_text(PILOT_BRIEFING, encoding="utf-8")
+    win = MainWindow(Services(tmp_path / "pb.db"))
+    p = win.page("Dispatch Flow")
+    assert p.import_notam_file(str(f)) == 3
+    p.dep.setText("KJFK")
+    p.dest.setText("LLBG")
+    fl, _ = p.build_flight()
+    inputs = p.build_inputs(fl)
+    assert "RWY 13L/31R CLSD" in inputs["KJFK"].notam_raw and "A) LLBG" in inputs["LLBG"].notam_raw
+    win.close()
+
+
+def test_uninterpreted_notams_listed_for_review(qapp, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    win = MainWindow(Services(tmp_path / "rev.db"))
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG")
+    p.dest.setText("LCLK")
+    now = datetime.now(timezone.utc)
+    p.notam_box.setPlainText(f"A0777/26 NOTAMN\nA) LCLK B) {now - timedelta(days=1):%y%m%d%H%M} "
+                             f"C) {now + timedelta(days=3):%y%m%d%H%M}\nE) SOMETHING UNUSUAL ABOUT THE APRON SIGNS")
+    p.run()
+    lclk = next(r for r in p.rows if r.icao == "LCLK")
+    assert any("1 NOTAM(s) in force need manual review - see the list under the TAF" in c
+               for c in lclk.other_conditions)
+    p.select_airport(p.rows.index(lclk))
+    text = p.taf_view.toPlainText()  # full list with the text, not just the number
+    assert "NOTAMs to review (1)" in text and "A0777/26" in text and "SOMETHING UNUSUAL ABOUT THE APRON SIGNS" in text
+    win.close()
+
+
+def test_relevant_notams_under_taf(qapp, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    from dispatch_assistant.engine.notam_view import relevant_notams
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    win = MainWindow(Services(tmp_path / "rn.db"))
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG")
+    p.dest.setText("LCLK")
+    now = datetime.now(timezone.utc)
+    b, c = f"{now - timedelta(days=1):%y%m%d%H%M}", f"{now + timedelta(days=3):%y%m%d%H%M}"
+    old_b, old_c = f"{now - timedelta(days=3):%y%m%d%H%M}", f"{now - timedelta(days=2):%y%m%d%H%M}"
+    p.notam_box.setPlainText("\n\n".join([
+        f"A0001/26 NOTAMN\nA) LCLK B) {b} C) {c}\nE) RWY 04/22 CLSD",
+        f"A0002/26 NOTAMN\nA) LCLK B) {b} C) {c}\nE) TWY B CLSD",                       # taxiway - not shown
+        f"A0003/26 NOTAMN\nA) LCLK B) {b} C) {c}\nE) RWY 22 TORA 2500M LDA 2300M",      # declared distances
+        f"A0004/26 NOTAMN\nA) LCLK B) {old_b} C) {old_c}\nE) AD CLSD",                      # expired - not shown
+        f"A0005/26 NOTAMN\nA) LCLK B) {b} C) {c}\nE) SOMETHING UNUSUAL ABOUT SIGNS",    # not interpreted
+        f"A0006/26 NOTAMN\nA) LCLK B) {b} C) {c}\nE) IAP LARNACA ILS RWY 22 AMDT 3 MINIMA CHANGED",
+    ]))
+    p.run()
+    lclk = next(r for r in p.rows if r.icao == "LCLK")
+    v = relevant_notams(lclk.assessment)
+    labels = {it["id"]: it["label"] for it in v["items"]}
+    assert labels == {"A0001/26": "RUNWAY CLOSED"}  # handled automatically (runway check)
+    # no automatic check -> listed for review with full text and reason (each NOTAM once)
+    review = {it["id"]: it["label"] for it in v["review"]}
+    assert review == {"A0003/26": "RUNWAY LENGTH / DECLARED DIST", "A0006/26": "APPROACH PROCEDURE",
+                      "A0005/26": "NOT INTERPRETED"}
+    assert list(review)[0] == "A0003/26" and all(it.get("why") for it in v["review"])
+    assert v["hidden"] == 1
+    p.select_airport(p.rows.index(lclk))
+    text = p.taf_view.toPlainText()
+    assert "NOTAMs relevant for dispatch" in text and "RWY 04/22 CLSD" in text and "TWY B CLSD" not in text
+    assert "NOTAMs to review (3)" in text and "SOMETHING UNUSUAL ABOUT SIGNS" in text and "why flagged" in text
+    win.close()
+
+
+def test_taf_fm_stays_highlighted_after_becmg():
+    from datetime import datetime, timezone
+    from dispatch_assistant.engine.taf_view import taf_window_view
+    taf = ("TAF CYYT 171140Z 1712/1812 30010KT P6SM BKN015 BKN120 TEMPO 1712/1717 SCT015 BKN120 "
+           "BECMG 1712/1714 26012G22KT FM171700 26015G25KT P6SM FEW015 SCT160 BECMG 1719/1721 26020G30KT "
+           "FM180800 27020G30KT P6SM FEW020=")
+    v = taf_window_view(taf, datetime(2026, 11, 17, 21, 32, tzinfo=timezone.utc),
+                        datetime(2026, 11, 18, 2, 5, tzinfo=timezone.utc))
+    rel = {g["raw"]: g["relevant"] for g in v["groups"]}
+    assert rel["FM171700 26015G25KT P6SM FEW015 SCT160"] is True  # its visibility / cloud still apply
+    assert rel["BECMG 1719/1721 26020G30KT"] is True
+    assert rel["30010KT P6SM BKN015 BKN120"] is False and rel["BECMG 1712/1714 26012G22KT"] is False
+    assert rel["FM180800 27020G30KT P6SM FEW020"] is False

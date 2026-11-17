@@ -463,6 +463,12 @@ def _classify(n: Notam) -> None:
         n.requires_manual_review = True
         n.review_reasons.append("Operational significance could not be determined automatically")
 
+    # 'RWY 12 CLSD FOR TKOF ONLY' does not close the runway for landing -> restriction for review
+    if n.category == NotamCategory.RUNWAY_CLOSURE and re.search(
+            r"\bCLSD\s+(FOR\s+)?(TKOF|TAKE-?OFF|DEP|DEPARTURES?)\b", text):
+        n.category = NotamCategory.RUNWAY_OTHER
+        n.requires_manual_review = True
+        n.review_reasons.append("Runway closed for take-off / departures only - landing not affected; review")
     if n.category in (NotamCategory.NAVAID_OUTAGE,):
         n.navaids = sorted(set(NAVAID_IDENT_RE.findall(text)))
         if not n.navaids:

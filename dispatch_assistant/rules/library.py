@@ -74,6 +74,22 @@ def _phase1_rules() -> list[Rule]:
              verification_status=V.DRAFT, severity=Sev.RESTRICTIVE,
              required_information="Confirm the validity of a METAR without TREND (routine interval 60 min, or 30 min "
                                   "at half-hourly stations)."),
+        Rule("OPR-NOTAM-002", "NOTAMs not relevant for the operator (fuel type, publications / contacts)",
+             "Operator decision 2026-11-17: (1) the fleet uses JET A-1 only - fuel NOTAMs that concern only other fuel "
+             "types (100LL, AVGAS, MOGAS, UL91) are not relevant; fuel NOTAMs about JET A-1 or fuel in general remain "
+             "relevant. (2) Publication amendments about services / contacts and telephone, fax, e-mail or handling "
+             "contact changes are not relevant. An amendment that mentions runways, distances, approaches, navaids, "
+             "minima, RFF, hours or closures always remains relevant. (3) Taxiway / apron / stand / ramp NOTAMs and "
+             "(4) lights that are not landing-minima equipment (runway status lights, guard lights, lead-on / off "
+             "lights, windcone, apron / stand lights) are not relevant. ALS / HIRL / REIL / RCL / TDZL / markers / "
+             "RVR (OM-A minima penalties) and PAPI / VASI remain relevant.",
+             Src.DISPATCHER, "NOTAM", source_document="Operator decision (dispatcher, 2026-11-17)",
+             logic_ref="notam_analysis.operator_not_relevant",
+             parameters={"fleet_fuel": "JET A-1", "other_fuel_tokens": ["100LL", "AVGAS", "MOGAS", "UL91", "91UL"],
+                         "jet_fuel_tokens": ["JET A-1", "JET A1", "JETA1", "JET-A1", "JET A", "JET FUEL", "JET"],
+                         "publication_contact_not_relevant": True, "taxiway_apron_not_relevant": True,
+                         "non_minima_lights_not_relevant": True},
+             verification_status=V.DRAFT, severity=Sev.ADVISORY),
         Rule("SYS-003", "Raw data retention",
              "Original METAR, TAF and NOTAM text and identifiers are retained with every assessment.",
              Src.SYSTEM, "General", source_document="Application safety principles",

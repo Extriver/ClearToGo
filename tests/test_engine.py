@@ -63,7 +63,8 @@ def test_departure_checks():
     assert rwy.status == Status.CONDITIONAL  # closure scheduled outside window; performance must be verified
     assert "09" in rwy.reasons[0] and "27" in rwy.reasons[0]
     assert any("FLYSMART" in x for x in rwy.reasons)
-    assert check(fa, "XDMA", CheckCategory.NOTAM).status == Status.CONDITIONAL  # taxiway closure review
+    # taxiway closure: not relevant for the operator (OPR-NOTAM-002, 2026-11-17) - no review flag
+    assert check(fa, "XDMA", CheckCategory.NOTAM).status == Status.VALID
     assert check(fa, "XDMA", CheckCategory.TAKEOFF_MINIMA).status == Status.VALID
     assert check(fa, "XDMA", CheckCategory.APPROACH).status == Status.NOT_APPLICABLE
 

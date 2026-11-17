@@ -31,6 +31,7 @@ class NotamItem:
     note: str
     handled_by: str = ""
     superseded: bool = False
+    not_relevant: str = ""  # operator: not relevant (OPR-NOTAM-002) - reason
 
     def as_row(self) -> dict:
         n = self.notam
@@ -50,6 +51,7 @@ class NotamItem:
             "manual_review": n.requires_manual_review,
             "review_reasons": list(n.review_reasons),
             "raw": n.raw,
+            "not_relevant": self.not_relevant,
         }
 
 
@@ -100,6 +102,38 @@ EQUIPMENT_PATTERNS = {
 }
 
 
+_OPERATIONAL = re.compile(r"\b(RWY|RUNWAY|TWY CLSD|TORA|TODA|ASDA|LDA|ILS|LOC|LLZ|GP|GS|VOR|DME|NDB|APCH|APPROACH|"
+                          r"IAP|RNAV|RNP|MINIMA|MNM|RFF|FIRE|CAT\s*\d|HR|HOURS|HOURS OF SER|CLSD|CLOSED|PCN|PCR|"
+                          r"OBST|CRANE|AD CLSD|SID|STAR|FUEL|JET|PPR|SLOT|CUSTOMS|IMMIGRATION|DE-?ICING|ATC|TWR|"
+                          r"NOT AVBL|U/S|UNSERVICEABLE)\b")
+_CONTACT = re.compile(r"\b(TEL|PHONE|TELEPHONE|FAX|E-?MAIL|EMAIL|WEBSITE|HANDLING AGENT|CONTACT)\b")
+_AMEND_PUB = re.compile(r"^\s*AMEND\s+(PUBLICATIONS?|PUB|AIP)\b")
+_MOVEMENT = re.compile(r"^\s*(TWY|TWYS|TAXIWAYS?|TAXILANE|TXL|APRON|APN|STAND|STANDS|RAMP|PARKING|PRKG|HELIPAD)\b")
+_PAPI = re.compile(r"\b(PAPI|APAPI|VASI|VASIS)\b")
+
+
+def operator_not_relevant(n: Notam, cfg: Optional[dict]) -> str:
+    """Reason why a NOTAM is not relevant for this operator (OPR-NOTAM-002), or '' (relevant / not decided)."""
+    if not cfg:
+        return ""
+    text = " ".join((n.text or n.raw).upper().split())
+    others = [t for t in cfg.get("other_fuel_tokens", []) if re.search(rf"\b{re.escape(t)}\b", text)]
+    jets = [t for t in cfg.get("jet_fuel_tokens", []) if re.search(rf"\b{re.escape(t)}\b", text)]
+    if others and not jets:
+        return f"fuel NOTAM about {', '.join(others)} only - fleet uses {cfg.get('fleet_fuel', 'JET A-1')}"
+    if cfg.get("taxiway_apron_not_relevant") and (n.category == NotamCategory.TAXIWAY or _MOVEMENT.match(text)):
+        return "taxiway / apron / stand"
+    if (cfg.get("non_minima_lights_not_relevant") and n.category == NotamCategory.LIGHTING
+            and not equipment_outages(n) and not _PAPI.search(text)):
+        return "lights not used for landing minima"
+    if cfg.get("publication_contact_not_relevant") and not _OPERATIONAL.search(text):
+        if _AMEND_PUB.search(text):
+            return "publication amendment (services / contacts)"
+        if _CONTACT.search(text):
+            return "contact details (telephone / fax / e-mail / handling)"
+    return ""
+
+
 def equipment_outages(n: Notam) -> set[str]:
     """Landing-minima equipment reported unserviceable by a NOTAM (Q-code subject or plain-language text)."""
     text = (n.text or n.raw).upper()
@@ -116,7 +150,8 @@ def equipment_outages(n: Notam) -> set[str]:
 
 
 def analyze_notams(notams: list[Notam], icao: str, start: datetime, end: datetime,
-                   informational_categories: Optional[list[str]] = None) -> NotamEffects:
+                   informational_categories: Optional[list[str]] = None,
+                   operator_relevance: Optional[dict] = None) -> NotamEffects:
     info_cats = set(informational_categories or [])
     eff = NotamEffects()
     superseding = {n.referenced_id: n for n in notams if (n.is_cancellation or n.is_replacement) and n.referenced_id}
@@ -145,6 +180,13 @@ def analyze_notams(notams: list[Notam], icao: str, start: datetime, end: datetim
 
         possible = act == Activity.POSSIBLE
         cat = n.category
+        why_not = operator_not_relevant(n, operator_relevance)
+        if why_not:  # operator decision OPR-NOTAM-002: no effect, not listed for review
+            item = NotamItem(n, act, reason, Status.VALID, f"Not relevant for the operator: {why_not} "
+                             "(OPR-NOTAM-002).")
+            item.not_relevant = why_not
+            eff.items.append(item)
+            continue
         if cat == NotamCategory.AERODROME_CLOSURE:
             (eff.aerodrome_possibly_closed if possible else eff.aerodrome_closed).append(n)
         elif cat == NotamCategory.AERODROME_HOURS:

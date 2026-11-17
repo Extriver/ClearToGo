@@ -96,3 +96,50 @@ def test_rff_category_extracted():
     ns = parse_notams("C0077/26 NOTAMN\nQ) XDZZ/QFFCH/IV/NBO/A/000/999/3115N03430E005\n"
                       "A) XDMC B) 2611150000 C) 2611210000\nE) RFF CAT REDUCED TO CAT 6")
     assert ns[0].category == NotamCategory.RFF and ns[0].rff_category == 6
+
+
+def test_operator_not_relevant_fuel_and_contacts():
+    from dispatch_assistant.engine.notam_analysis import operator_not_relevant
+    from dispatch_assistant.parsers.notam import parse_notam
+    from dispatch_assistant.rules import RuleSet, default_rules
+    cfg = RuleSet(default_rules()).get("OPR-NOTAM-002").parameters
+
+    def why(e):
+        return operator_not_relevant(parse_notam(f"A0001/26 NOTAMN\nA) CYYT B) 2611010000 C) PERM\nE) {e}"), cfg)
+
+    assert "fleet uses JET A-1" in why("FUEL 100LL NOT AVBL AT SHELL")
+    assert "AVGAS" in why("AVGAS NOT AVBL")
+    assert why("JET A1 NOT AVBL") == ""                       # our fuel - relevant
+    assert why("FUEL NOT AVBL") == ""                         # fuel in general - relevant
+    assert why("JET A1 AND 100LL NOT AVBL") == ""             # mentions our fuel - relevant
+    assert why("JET A1 NOT AVBL, CTC TEL 709 555 0000") == ""  # contact inside an operational NOTAM - relevant
+    assert "publication amendment" in why("AMEND PUBLICATIONS: SERVICES: DELETE: HANDLING SVCS 122.9 709-758-3200")
+    assert "contact details" in why("HANDLING AGENT NEW TEL 709-555-0000 FAX 709-555-0001")
+    assert why("AMEND PUBLICATIONS: RWY 16 LDA 2500M") == ""  # operational content - relevant
+    assert why("PPR REQUIRED, TEL 709 555 0000") == ""
+    assert operator_not_relevant(parse_notam("A0001/26 NOTAMN\nA) X B) 2611010000 C) PERM\nE) AVGAS NOT AVBL"),
+                                 None) == ""                  # rule inactive -> nothing hidden
+
+
+def test_operator_not_relevant_taxiways_and_non_minima_lights():
+    from dispatch_assistant.engine.notam_analysis import operator_not_relevant
+    from dispatch_assistant.parsers.notam import parse_notam
+    from dispatch_assistant.rules import RuleSet, default_rules
+    cfg = RuleSet(default_rules()).get("OPR-NOTAM-002").parameters
+
+    def why(e, q="QXXXX"):
+        return operator_not_relevant(parse_notam(f"A0001/26 NOTAMN\nQ) KZNY/{q}/IV/NBO/A/000/999/\nA) KJFK "
+                                                 f"B) 2611010000 C) PERM\nE) {e}"), cfg)
+
+    assert why("TWY Q4 CLSD") == "taxiway / apron / stand"
+    assert why("TWY A7 BTN TWY A AND TWY B WIP IRREGULAR SFC") == "taxiway / apron / stand"
+    assert why("APRON TERMINAL 5 RAMP WIP CONST ADJ NW SIDE BARRICADED") == "taxiway / apron / stand"
+    assert why("TWY MB IN PAVEMENT RWY GUARD LGT AT RWY 13R/31L U/S") == "taxiway / apron / stand"
+    assert why("AD AP RWY STATUS LGT SYSTEM U/S", "QLXAS") == "lights not used for landing minima"
+    assert why("RWY 31R LEAD ON LGT AT TWY Y SOUTH SIDE U/S", "QLXAS") == "lights not used for landing minima"
+    # minima equipment and PAPI stay relevant
+    assert why("ALS RWY 22L U/S", "QLAAS") == ""
+    assert why("RWY 04R HIRL U/S", "QLHAS") == ""
+    assert why("RWY 04R PAPI U/S", "QLPAS") == ""
+    # runway closures are never filtered
+    assert why("RWY 13L/31R CLSD") == ""

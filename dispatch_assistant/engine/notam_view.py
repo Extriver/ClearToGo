@@ -1,0 +1,95 @@
+"""NOTAMs relevant for dispatch at one airport (operator request 2026-11-17), for display under the TAF.
+
+Shown: NOTAMs in force (or possibly in force) during the airport's window about the aerodrome (closure, hours),
+runways (closure, restriction, declared distances / length), approaches and navaids (ILS / LOC / GP, VOR / DME /
+NDB, GNSS, procedures, minima), landing-minima equipment (ALS, HIRL, REIL, RCL, TDZL, OM / MM, RVR), RFF and fuel.
+Not shown: taxiways / aprons, airspace, communication, obstacles and other general items. NOTAMs that could not be
+interpreted are never hidden (SYS-002): they are summarised by ID for manual review.
+"""
+
+from __future__ import annotations
+
+from typing import Optional
+
+from ..core.models import AirportAssessment
+from ..parsers.notam import NotamCategory, parse_notam
+from .notam_analysis import equipment_outages
+
+# order = importance on the list
+RELEVANT = [
+    (NotamCategory.AERODROME_CLOSURE, "AIRPORT CLOSED"),
+    (NotamCategory.AERODROME_HOURS, "AIRPORT HOURS"),
+    (NotamCategory.RUNWAY_CLOSURE, "RUNWAY CLOSED"),
+    (NotamCategory.DECLARED_DISTANCES, "RUNWAY LENGTH / DECLARED DIST"),
+    (NotamCategory.RUNWAY_OTHER, "RUNWAY RESTRICTION"),
+    (NotamCategory.ILS_OUTAGE, "ILS / LOC / GP"),
+    (NotamCategory.APPROACH_AID, "MARKER / RVR"),
+    (NotamCategory.LIGHTING, "LIGHTS (minima)"),
+    (NotamCategory.NAVAID_OUTAGE, "NAVAID"),
+    (NotamCategory.GNSS, "GNSS / RNP"),
+    (NotamCategory.APPROACH_PROCEDURE, "APPROACH PROCEDURE"),
+    (NotamCategory.MINIMA_CHANGE, "MINIMA"),
+    (NotamCategory.RFF, "RFF"),
+    (NotamCategory.FUEL, "FUEL"),
+]
+DEPARTURE_PROC = "SID / STAR / ODP"  # FAA procedure NOTAMs (not a NotamCategory)
+RELEVANT.append((DEPARTURE_PROC, "SID / STAR / ODP"))
+_RANK = {c: i for i, (c, _) in enumerate(RELEVANT)}
+_LABEL = dict(RELEVANT)
+
+
+def is_flagged(row: dict) -> bool:
+    """NOTAM in force that needs a manual review (no automatic check decided its effect) - SYS-002."""
+    return (row.get("status") == "CONDITIONAL" and row.get("activity") != "NOT ACTIVE"
+            and not row.get("handled_by") and not row.get("not_relevant"))
+
+
+def _label(n) -> tuple[object, str]:
+    cat = n.category
+    head = (n.text or "").lstrip().upper()
+    if head.startswith("IAP "):  # FAA procedure NOTAMs: the first word says what they are about
+        cat = NotamCategory.APPROACH_PROCEDURE
+    elif head.startswith(("SID ", "STAR ", "ODP ")):
+        cat = DEPARTURE_PROC
+    if cat in _LABEL:
+        return cat, _LABEL[cat]
+    return cat, "NOT INTERPRETED" if cat == NotamCategory.UNKNOWN else str(getattr(cat, "value", cat)).upper()
+
+
+def relevant_notams(a: AirportAssessment, limit_text: int = 400) -> Optional[dict]:
+    """{"review": [...], "items": [...], "hidden": n} or None (no NOTAMs).
+
+    review = NOTAMs in force that need a manual review (full text + why); items = other NOTAMs relevant for dispatch
+    (closures, runways, approaches, equipment, RFF, fuel). Each NOTAM appears once."""
+    if not a.notam_items:
+        return None
+    items, review, hidden = [], [], 0
+    for row in a.notam_items:
+        if row.get("activity") == "NOT ACTIVE":
+            continue  # not in force during the window, cancelled or replaced
+        if row.get("not_relevant"):  # operator decision OPR-NOTAM-002
+            hidden += 1
+            continue
+        n = parse_notam(row.get("raw", ""))
+        cat, label = _label(n)
+        text = " ".join((n.text or n.raw).split())
+        entry = {"id": row.get("id", "?"), "label": label, "rank": _RANK.get(cat, 99),
+                 "validity": row.get("validity", ""), "possible": row.get("activity") == "POSSIBLY ACTIVE",
+                 "review": bool(row.get("manual_review")),
+                 "text": text if len(text) <= limit_text else text[:limit_text] + " ..."}
+        if is_flagged(row):
+            reasons = list(row.get("review_reasons") or [])
+            entry["why"] = "; ".join(reasons) if reasons else "no automatic check for this type - review its impact"
+            review.append(entry)
+            continue
+        if cat == NotamCategory.LIGHTING and not equipment_outages(n):
+            hidden += 1  # lead-on / guard / apron lights etc. - not a minima item
+            continue
+        if cat not in _RANK:
+            hidden += 1
+            continue
+        items.append(entry)
+    items.sort(key=lambda x: (x["rank"], x["id"]))
+    review.sort(key=lambda x: (x["rank"], x["id"]))
+    return {"review": review, "items": items, "hidden": hidden,
+            "review_ids": [r["id"] for r in review]}

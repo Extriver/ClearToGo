@@ -117,6 +117,10 @@ def _station(raw: str) -> str:
 
 def split_briefing(text: str, airports: list[str], reference: Optional[datetime] = None) -> BriefingResult:
     reference = reference or datetime.now(timezone.utc)
+    pb_notes = []
+    if is_pilot_briefing(text):  # company pilot briefing: aerodrome NOTAMs -> ICAO-style, assigned by section
+        text, n = convert_pilot_briefing(text)
+        pb_notes.append(f"Pilot briefing: {n} aerodrome NOTAM(s) read (company / FIR / en-route items not used).")
     codes = [a.upper() for a in airports if a]
     res = BriefingResult(per_airport={c: {"metar": "", "taf": "", "notam": "", "runways": ""} for c in codes})
     metars: dict[str, list[tuple[Optional[datetime], str]]] = {}
@@ -160,6 +164,7 @@ def split_briefing(text: str, airports: list[str], reference: Optional[datetime]
                          f"{len(items) - 1} older not used.")
         return best[1]
 
+    res.notes[:0] = pb_notes
     for c in codes:
         if c in metars:
             res.per_airport[c]["metar"] = latest(metars[c], "METAR", c)
@@ -188,3 +193,84 @@ def extract_runways(text: str, default_station: Optional[str] = None) -> tuple[s
         else:
             keep.append(line)
     return "\n".join(keep).strip(), rwys
+
+
+# --------------------------------------------------------------------------- company "Official Pilot Briefing"
+# NOTAMs listed per aerodrome section:
+#     AERODROME INFORMATION
+#     LLBG / TLV                                  <- aerodrome section (the NOTAMs below belong to LLBG)
+#          *LLADA0904/26 (16 NOV 26)              <- issuing office / FIR + NOTAM number + issue date
+#     *16 NOV 2026 20:00-18 NOV 2026 09:00*        <- validity
+#     D)16 2000-2359, 17 0001-0300 ...            <- schedule (optional)
+#     E)RWY 12 CLSD FOR TKOF ONLY ...             <- text ('E)' optional)
+#     ENROUTE INFORMATION                          <- end of the aerodrome part
+# Company information, FIR and en-route items are not aerodrome NOTAMs and are not converted.
+
+_PB_START = re.compile(r"^\s*AERODROME INFORMATION\s*$", re.M)
+_PB_END = re.compile(r"^\s*(ENROUTE INFORMATION|EN-ROUTE INFORMATION|FIR INFORMATION)\s*$")
+_PB_AD = re.compile(r"^\s*([A-Z]{4}) / [A-Z0-9]{3,4}\s*$")
+_PB_HDR = re.compile(r"^\s*\*?([A-Z]{4})([A-Z]\d{4}/\d{2})\s*\((\d{2} [A-Z]{3} \d{2})\)\s*$")
+_PB_VAL = re.compile(r"^\s*\*(\d{2} [A-Z]{3} \d{4} \d{2}:\d{2})\s*-\s*(\d{2} [A-Z]{3} \d{4} \d{2}:\d{2}|PERM)"
+                     r"\s*(EST)?\s*\*\s*$")
+
+
+def is_pilot_briefing(text: str) -> bool:
+    return bool(_PB_START.search(text or "")) and any(_PB_HDR.match(l) for l in (text or "").splitlines())
+
+
+def _pb_time(s: str) -> str:
+    if s == "PERM":
+        return "PERM"
+    return datetime.strptime(s.title(), "%d %b %Y %H:%M").strftime("%y%m%d%H%M")
+
+
+def convert_pilot_briefing(text: str) -> tuple[str, int]:
+    """Aerodrome NOTAMs of a company pilot briefing -> ICAO-style NOTAM text (A) = the aerodrome section).
+    Returns (converted text, number of NOTAMs). Text that is not in that layout is returned unchanged."""
+    if not is_pilot_briefing(text):
+        return text, 0
+    lines = text.replace("\r\n", "\n").replace("\r", "\n").split("\n")
+    i = next(n for n, l in enumerate(lines) if _PB_START.match(l))
+    out, ad, cur = [], None, None
+
+    def flush():
+        if cur and cur["ad"]:
+            body = [b.rstrip() for b in cur["body"]]
+            while body and not body[-1].strip():
+                body.pop()
+            while body and not body[0].strip():
+                body.pop(0)
+            e_at = next((k for k, b in enumerate(body) if b.lstrip().startswith("E)")), None)
+            d_txt = ""
+            if e_at is not None:
+                d_txt = " ".join(b.strip() for b in body[:e_at]).strip()
+                d_txt = d_txt[2:].strip() if d_txt.startswith("D)") else d_txt
+                body = [body[e_at].lstrip()[2:]] + body[e_at + 1:]
+            txt = "\n".join(b for b in body).strip()
+            head = f"{cur['id']} NOTAMN\nA) {cur['ad']}"
+            if cur.get("b"):
+                head += f" B) {cur['b']} C) {cur['c']}{' EST' if cur.get('est') else ''}"
+            out.append(head + (f"\nD) {d_txt}" if d_txt else "") + f"\nE) {txt or '(no text)'}")
+
+    for line in lines[i + 1:]:
+        if _PB_END.match(line):
+            break
+        m = _PB_AD.match(line)
+        if m:
+            flush()
+            ad, cur = m.group(1), None
+            continue
+        h = _PB_HDR.match(line)
+        if h:
+            flush()
+            cur = {"ad": ad, "id": h.group(2), "body": []}
+            continue
+        if cur is None:
+            continue
+        v = _PB_VAL.match(line)
+        if v and "b" not in cur:
+            cur["b"], cur["c"], cur["est"] = _pb_time(v.group(1)), _pb_time(v.group(2)), bool(v.group(3))
+            continue
+        cur["body"].append(line)
+    flush()
+    return "\n\n".join(out), len(out)

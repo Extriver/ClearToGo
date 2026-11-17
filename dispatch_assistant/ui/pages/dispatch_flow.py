@@ -336,7 +336,11 @@ class DispatchFlowPage(QWidget):
         ll.addLayout(self.gauge_box)
         ll.addWidget(self.d_action)
         ll.addLayout(self._hl(self.d_enter, self.d_edit, None))
-        ll.addStretch(1)
+        # TAF of the selected airport, groups in force during its window highlighted (operator 2026-11-17)
+        self.taf_view = QTextBrowser()
+        self.taf_view.setObjectName("DetailCalc")
+        self.taf_view.setPlaceholderText("Select an airport to see its TAF and the NOTAMs relevant for dispatch.")
+        ll.addWidget(self.taf_view, 1)
         self.detail = QTextBrowser()
         self.detail.setObjectName("DetailCalc")
         self.detail.setPlaceholderText("Select an airport to see how its minima were built.")
@@ -358,6 +362,8 @@ class DispatchFlowPage(QWidget):
             w.setMaxLength(4)
             w.setPlaceholderText("ICAO")
             w.editingFinished.connect(self._refresh_airports)
+        # destination row in step 5 as soon as 4 letters are typed (or removed) - not only when the field is left
+        self.dest.textChanged.connect(lambda t: self._refresh_airports() if len(t.strip()) in (0, 4) else None)
         self.aircraft = QComboBox()
         self.reg = QLineEdit()
         self.reg.setPlaceholderText("4X-...")
@@ -563,8 +569,11 @@ class DispatchFlowPage(QWidget):
         text = self.read_text_file(path).strip()
         if not text:
             return 0
+        from ...parsers.briefing import convert_pilot_briefing, is_pilot_briefing
         cur = self.notam_box.toPlainText().strip()
         self.notam_box.setPlainText(f"{cur}\n\n{text}" if cur and cur.upper() != "NIL" else text)
+        if is_pilot_briefing(text):  # company pilot briefing: aerodrome NOTAMs read per airport section
+            return convert_pilot_briefing(text)[1]
         return sum(1 for k, _ in _blocks(text) if k == "NOTAM")
 
     def _import_notams(self) -> None:
@@ -924,6 +933,7 @@ class DispatchFlowPage(QWidget):
         self.drawer.setGeometry(self.width() - w, 0, w, self.height())
 
     def open_drawer(self, focus: Optional[QWidget] = None) -> None:
+        self._refresh_airports()
         self._place_drawer()
         self.shade.show()
         self.drawer.show()
@@ -972,6 +982,7 @@ class DispatchFlowPage(QWidget):
         self.d_enter.setVisible(False)
         self.d_edit.setVisible(False)
         self.detail.clear()
+        self.taf_view.clear()
         self._empty_state()
         if open_drawer:
             self.open_drawer(self.dep)
@@ -1020,7 +1031,7 @@ class DispatchFlowPage(QWidget):
             self.select_airport(worst)
 
     def select_airport(self, i: int) -> None:
-        from ...reports.html_report import _minima_section
+        from ...reports.html_report import _minima_section, notam_section, taf_section
         if not (0 <= i < len(self.rows)):
             return
         self.sel = i
@@ -1053,6 +1064,8 @@ class DispatchFlowPage(QWidget):
         arrival = row.role != "DEP"
         self.d_enter.setVisible(arrival)
         self.d_edit.setVisible(arrival)
+        self.taf_view.setHtml(resolve(taf_section(row.assessment) + notam_section(row.assessment))
+                              if row.assessment is not None else "")
         if row.assessment is not None and arrival:
             self.detail.setHtml(_minima_section(row.assessment))
         else:
