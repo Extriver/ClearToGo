@@ -72,10 +72,11 @@ def _from_qdt(q: QDateTime) -> datetime:
 class ApproachEntryDialog(QDialog):
     """Enter one approach as printed on the chart (category C line). Saved to the Approach Minima Database."""
 
-    def __init__(self, icao: str, vis_unit: str, parent=None):
+    def __init__(self, icao: str, vis_unit: str, parent=None, rvr_unit: str = "M"):
         super().__init__(parent)
         self.setWindowTitle(f"Enter approach - {icao}")
         self.vis_unit = vis_unit or "M"
+        self.rvr_unit = rvr_unit or "M"
         f = QFormLayout(self)
         self.rwy = QLineEdit()
         self.rwy.setMaxLength(3)
@@ -88,9 +89,15 @@ class ApproachEntryDialog(QDialog):
             lambda t: self.oma.setCurrentText("CAT I" if t in ("ILS", "GLS") else "CIRCLING" if t == "CIRCLING"
                                               else "NPA"))
         self.height = QLineEdit()
-        self.height.setPlaceholderText("DH (precision) or MDH, ft - e.g. 200")
+        self.height.setPlaceholderText("DH / MDH ft, e.g. 200 - or as printed: DA(H) 213'(200')")
         self.vis = QLineEdit()
-        self.vis.setPlaceholderText(f"as printed: RVR 2600FT, RVR 550, 1/2SM, 800 (plain number = {self.vis_unit})")
+        rvr_hint = "RVR 18 = 1800 FT" if self.rvr_unit == "FT" else "RVR 550 = 550 M"
+        self.vis.setPlaceholderText(f"as printed: RVR 18 or 1/2, 1/2SM, RVR 550M, 800M (plain number = "
+                                    f"{self.vis_unit}; {rvr_hint})")
+        self.preview = QLabel()
+        self.preview.setWordWrap(True)
+        self.height.textChanged.connect(self._preview)
+        self.vis.textChanged.connect(self._preview)
         self.lights = QComboBox()
         for code, text in (("", "not known (Basic assumed)"), ("FULL", "Full - ALS 720 m+"),
                            ("INTERMEDIATE", "Intermediate - ALS 420-719 m"), ("BASIC", "Basic - ALS < 420 m"),
@@ -102,7 +109,8 @@ class ApproachEntryDialog(QDialog):
         self.date = QLineEdit()
         self.date.setPlaceholderText("chart date (optional)")
         for label, w in (("Runway", self.rwy), ("Approach", self.type), ("OM-A row", self.oma),
-                         ("DH / MDH ft", self.height), ("Visibility / RVR", self.vis), ("Approach lights", self.lights),
+                         ("DH / MDH ft", self.height), ("Visibility / RVR", self.vis), ("", self.preview),
+                         ("Approach lights", self.lights),
                          ("", self.hi), ("Chart", self.ref), ("Chart date", self.date)):
             f.addRow(label, w)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -112,20 +120,43 @@ class ApproachEntryDialog(QDialog):
         self.chart: Optional[ApproachChart] = None
         self.icao = icao
 
+    def _minimum(self) -> Optional[dict[str, tuple[str, str]]]:
+        from ...core.units import split_minimum
+        return split_minimum(self.vis.text(), self.vis_unit, self.rvr_unit)
+
+    def _preview(self) -> None:
+        """Show how the entry is read (units converted), so a wrong unit is seen before saving."""
+        from ...core.units import make_visibility, parse_height
+        out = []
+        if self.height.text().strip():
+            h = parse_height(self.height.text())
+            out.append("height ?" if h is None else f"height {h[0]} ft"
+                       + (f" (altitude {h[1]} ft kept for the record)" if h[1] is not None else ""))
+        if self.vis.text().strip():
+            mins = self._minimum()
+            if mins is None:
+                out.append("visibility / RVR not understood")
+            else:
+                for kind, (val, unit) in mins.items():
+                    v = make_visibility(kind, val, unit)
+                    out.append(v.label if v else "?")
+        self.preview.setText(("Read as: " + "; ".join(out)) if out else "")
+
     def build(self) -> ApproachChart:
-        from ...core.units import split_entry
-        h = self.height.text().strip()
-        if not h.isdigit():
-            raise ValueError("Enter the DH / MDH in feet (whole number).")
-        v = split_entry(self.vis.text(), self.vis_unit)
-        if v is None:
-            raise ValueError("Visibility / RVR not understood - e.g. RVR 2600FT, RVR 550, 1/2SM or 800.")
-        kind, val, unit = v
+        from ...core.units import parse_height
+        h = parse_height(self.height.text())
+        if h is None:
+            raise ValueError("Enter the DH / MDH in feet, e.g. 200 (or as printed: 213'(200')).")
+        mins = self._minimum()
+        if not mins:
+            raise ValueError("Visibility / RVR not understood - e.g. RVR 18 or 1/2, 1/2SM, RVR 550M or 800M. "
+                             "A plain number above 10 is not read as statute miles: type its unit.")
         cat = self.oma.currentText()
         prec = cat in ("CAT I", "CAT II", "CAT III")
-        m = ChartMinima("C", dh_ft=int(h) if prec else None, mdh_ft=None if prec else int(h),
-                        vis_value=val if kind == "VIS" else "", vis_unit=unit if kind == "VIS" else "",
-                        rvr_value=val if kind == "RVR" else "", rvr_unit=unit if kind == "RVR" else "")
+        vis, rvr = mins.get("VIS", ("", "")), mins.get("RVR", ("", ""))
+        m = ChartMinima("C", dh_ft=h[0] if prec else None, mdh_ft=None if prec else h[0],
+                        da_ft=h[1] if prec else None, mda_ft=None if prec else h[1],
+                        vis_value=vis[0], vis_unit=vis[1], rvr_value=rvr[0], rvr_unit=rvr[1])
         rwy = self.rwy.text().strip().upper()
         if not rwy and cat != "CIRCLING":
             raise ValueError("Enter the runway.")
@@ -199,17 +230,15 @@ class DispatchFlowPage(QWidget):
         self.alt_list.setMaximumHeight(70)
         v2.addWidget(self.alt_list)
         fl.addWidget(g2)
-        # 3 EDTO
-        g3 = QGroupBox("3  EDTO")
-        v3 = QVBoxLayout(g3)
-        self.edto = QCheckBox("EDTO flight")
-        v3.addWidget(self.edto)
-        self.edto_box = QWidget()
-        e3 = QVBoxLayout(self.edto_box)
-        e3.setContentsMargins(0, 0, 0, 0)
+        # 3 en-route airports (operator 2026-11-17: EDTO = 120/180 min circles; 60 min circles are NOT EDTO)
+        g3 = QGroupBox("3  En-route airports (EDTO = 120/180 min; 60 min = not EDTO)")
+        e3 = QVBoxLayout(g3)
         self.edto_in = QLineEdit()
         self.edto_in.setMaxLength(4)
         self.edto_in.setPlaceholderText("ICAO")
+        self.edto_kind = QComboBox()
+        self.edto_kind.addItem("EDTO (120/180)", "EDTO")
+        self.edto_kind.addItem("60 min (not EDTO)", "60 MIN")
         self.edto_from, self.edto_to = QLineEdit(), QLineEdit()
         for w in (self.edto_from, self.edto_to):
             w.setPlaceholderText("HHMM")
@@ -218,19 +247,15 @@ class DispatchFlowPage(QWidget):
         add_e, rem_e = QPushButton("Add"), QPushButton("Remove")
         add_e.clicked.connect(self._add_edto)
         rem_e.clicked.connect(self._rem_edto)
-        e3.addLayout(self._hl(self.edto_in, QLabel("WX window"), self.edto_from, QLabel("-"), self.edto_to, add_e,
-                              rem_e))
-        self.edto_table = QTableWidget(0, 3)
-        self.edto_table.setHorizontalHeaderLabels(["EDTO airport", "From (Z)", "To (Z)"])
+        e3.addLayout(self._hl(self.edto_in, self.edto_kind, QLabel("WX"), self.edto_from, QLabel("-"), self.edto_to,
+                              add_e, rem_e))
+        self.edto_table = QTableWidget(0, 4)
+        self.edto_table.setHorizontalHeaderLabels(["Airport", "Type", "From (Z)", "To (Z)"])
         self.edto_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.edto_table.verticalHeader().setVisible(False)
         self.edto_table.setMaximumHeight(110)
         self.edto_table.itemChanged.connect(lambda _i: self._refresh_airports())
         e3.addWidget(self.edto_table)
-        v3.addWidget(self.edto_box)
-        self.edto_box.setVisible(False)
-        self.edto.toggled.connect(self.edto_box.setVisible)
-        self.edto.toggled.connect(lambda _b: self._refresh_airports())
         fl.addWidget(g3)
         # 4 weather
         g4 = QGroupBox("4  TAF and NOTAMs (paste everything, all airports)")
@@ -338,12 +363,13 @@ class DispatchFlowPage(QWidget):
     def _alternates(self) -> list[str]:
         return [self.alt_list.item(i).text() for i in range(self.alt_list.count())]
 
-    def _edto_rows(self) -> list[tuple[str, str, str]]:
+    def _edto_rows(self) -> list[tuple[str, str, str, str]]:
+        """Step 3 rows: (icao, type 'EDTO' or '60 MIN', WX from, WX to)."""
         out = []
         for r in range(self.edto_table.rowCount()):
             cells = [self.edto_table.item(r, c).text().strip().upper() if self.edto_table.item(r, c) else ""
-                     for c in range(3)]
-            out.append((cells[0], cells[1], cells[2]))
+                     for c in range(4)]
+            out.append((cells[0], "60 MIN" if cells[1].startswith("60") else "EDTO", cells[2], cells[3]))
         return out
 
     def _add_alt(self) -> None:
@@ -365,8 +391,12 @@ class DispatchFlowPage(QWidget):
         r = self.edto_table.rowCount()
         self.edto_table.blockSignals(True)
         self.edto_table.insertRow(r)
-        for col, val in enumerate((c, self.edto_from.text().strip(), self.edto_to.text().strip())):
-            self.edto_table.setItem(r, col, QTableWidgetItem(val))
+        kind = self.edto_kind.currentData() or "EDTO"
+        for col, val in enumerate((c, kind, self.edto_from.text().strip(), self.edto_to.text().strip())):
+            it = QTableWidgetItem(val)
+            if col == 1:
+                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            self.edto_table.setItem(r, col, it)
         self.edto_table.blockSignals(False)
         for w in (self.edto_in, self.edto_from, self.edto_to):
             w.clear()
@@ -384,8 +414,7 @@ class DispatchFlowPage(QWidget):
         if len(d) == 4:
             out.append((d, "DEST"))
         out += [(a, "ALTN") for a in self._alternates()]
-        if self.edto.isChecked():
-            out += [(e[0], "EDTO") for e in self._edto_rows() if len(e[0]) == 4]
+        out += [(e[0], e[1]) for e in self._edto_rows() if len(e[0]) == 4]
         return out
 
     def _refresh_airports(self, select: Optional[tuple[str, int]] = None) -> None:
@@ -407,6 +436,7 @@ class DispatchFlowPage(QWidget):
                 combo.addItem("All saved approaches (best)", "all")
                 for ch in charts:
                     combo.addItem(self._chart_text(ch, "C" if role == "EDTO" else self._cat()), f"chart:{ch.id}")
+                    # EDTO: category C minima (OM-A 10.5.1.7.2); 60-min airports: the aircraft category
             else:
                 combo.addItem("No approach saved - use 'Enter approach...'", "none")
             want = select[1] if select and select[0] == icao else keep.get(icao + role)
@@ -444,7 +474,8 @@ class DispatchFlowPage(QWidget):
             repo.save_airport_header(AirportInfo(icao, ref[1] if ref else icao,
                                                  country="" if iso in US_TERRITORIES else iso))
             a = repo.get_airport(icao)
-        dlg = ApproachEntryDialog(icao, a.vis_unit_default if a else "M", self)
+        vu, ru = a.unit_defaults if a else ("M", "M")
+        dlg = ApproachEntryDialog(icao, vu, self, rvr_unit=ru)
         if not dlg.exec() or dlg.chart is None:
             return
         try:
@@ -462,18 +493,18 @@ class DispatchFlowPage(QWidget):
         etd, eta = _from_qdt(self.std.dateTime()), _from_qdt(self.sta.dateTime())
         if eta <= etd:
             problems.append("STA / ETA must be after STD / ETD.")
-        windows, edto_alts = {}, []
-        if self.edto.isChecked():
-            for icao, f, t in self._edto_rows():
-                if len(icao) != 4:
-                    continue
-                edto_alts.append(icao)
-                s = _hhmm_after(f, etd)
-                e = _hhmm_after(t, s) if s else None
-                if s and e and e > s:
-                    windows[icao] = [int((s - etd).total_seconds() // 60), int((e - etd).total_seconds() // 60)]
-                else:
-                    problems.append(f"{icao}: WX window missing or invalid (HHMM-HHMM).")
+        windows, edto_alts, enr_windows, enr_alts = {}, [], {}, []
+        for icao, kind, f, t in self._edto_rows():
+            if len(icao) != 4:
+                continue
+            alts, wins = (edto_alts, windows) if kind == "EDTO" else (enr_alts, enr_windows)
+            alts.append(icao)
+            s = _hhmm_after(f, etd)
+            e = _hhmm_after(t, s) if s else None
+            if s and e and e > s:
+                wins[icao] = [int((s - etd).total_seconds() // 60), int((e - etd).total_seconds() // 60)]
+            else:
+                problems.append(f"{icao}: WX window missing or invalid (HHMM-HHMM).")
         planned = {}
         repo = self.services.repo
         for r in range(self.ap_table.rowCount()):
@@ -491,7 +522,8 @@ class DispatchFlowPage(QWidget):
                     registration=self.reg.text().strip().upper(), aircraft_type=self.aircraft.currentData() or "",
                     etd=etd, eta=eta, std=etd, sta=eta, times_basis="STD/STA",
                     commander_category="INEXPERIENCED" if self.inexp.isChecked() else "EXPERIENCED",
-                    edto=self.edto.isChecked(), edto_alternates=edto_alts, edto_alternate_windows=windows,
+                    edto=bool(edto_alts), edto_alternates=edto_alts, edto_alternate_windows=windows,
+                    enroute_alternates=enr_alts, enroute_alternate_windows=enr_windows,
                     planned_approaches=planned, forecast_only=True)
         if len(fl.departure) != 4 or len(fl.destination) != 4:
             problems.insert(0, "Enter departure and destination (ICAO).")
@@ -499,7 +531,8 @@ class DispatchFlowPage(QWidget):
 
     def build_inputs(self, fl: Flight) -> dict[str, AirportDataInput]:
         from ...parsers.briefing import split_briefing
-        codes = list(dict.fromkeys([fl.departure, fl.destination] + fl.alternates + fl.edto_alternates))
+        codes = list(dict.fromkeys([fl.departure, fl.destination] + fl.alternates + fl.edto_alternates
+                                   + fl.enroute_alternates))
         now = datetime.now(UTC)
         res = split_briefing(self.wx.toPlainText(), codes, now)
         out = {}

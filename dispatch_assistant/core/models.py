@@ -247,6 +247,17 @@ class AirportInfo:
             return "CANADA"
         return ""
 
+    @property
+    def unit_defaults(self) -> tuple[str, str]:
+        """(visibility unit, RVR unit) for minima typed without a unit: the airport record's own setting, else its
+        input region, else its country (USA / Canada: SM and feet, as printed on their charts), else metres."""
+        from .units import region_defaults
+        if self.ops_region:
+            vis, rvr = region_defaults(self.ops_region)
+        else:
+            vis, rvr = region_defaults({"USA": "UNITED STATES", "CANADA": "CANADA"}.get(self.region, ""))
+        return (self.vis_unit_default or vis), (self.rvr_unit_default or rvr)
+
 
 @dataclass
 class AircraftType:
@@ -306,6 +317,10 @@ class Flight:
     # planned approach at each EDTO alternate, entered by the dispatcher (used when the airport database has no
     # minima): {"approach": "CAT I" | "NPA" | "CIRCLING", "runway": "26", "min_ft": DH/MDH, "vis_m": visibility}
     edto_alternate_minima: dict[str, dict] = field(default_factory=dict)
+    # 60-minute en-route airports - NOT EDTO (operator 2026-11-17: EDTO = 120/180 min circles only); WX window in
+    # minutes after ETD, entered by the dispatcher. Planning minima: the airport country's alternate table
+    enroute_alternates: list[str] = field(default_factory=list)
+    enroute_alternate_windows: dict[str, list[int]] = field(default_factory=dict)
     # approach chosen per airport in the Dispatch Flow (same snapshot format; any role except departure)
     planned_approaches: dict[str, dict] = field(default_factory=dict)
     # Dispatch Flow (operator 2026-11-17): planning on the TAF only - METARs are not used or required

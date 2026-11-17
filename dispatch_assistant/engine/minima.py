@@ -145,6 +145,20 @@ def _planning_options(ctx: AirportContext) -> MinimaResult:
     if role in (AirportRole.DESTINATION, AirportRole.DEPARTURE):
         return _landing_options(ctx)
     if role == AirportRole.EDTO_ALTERNATE:
+        if ctx.airport is not None and ctx.airport.region == "USA":
+            # operator 2026-11-17: EDTO penalties at every EDTO airport; a US airport also gets the USA table
+            # (OM-A 10.1.5.4, p.345) on top of them (stacked)
+            res = _usa_alternate(ctx, edto=True)
+            res.problems.insert(0, f"US EDTO airport (country '{ctx.airport.country}'): EDTO minima (10.5.1.7.2) "
+                                   "first, then the USA table (10.1.5.4, p.345) on top - operator 2026-11-17.")
+            return res
+        if ctx.airport is not None and ctx.airport.region == "CANADA":
+            # operator 2026-11-17: the Canada table applies whenever a Canadian airport is used; as an EDTO airport
+            # the 10.5.1.7.2 EDTO minima are applied first and the Canada table on top of them (stacked)
+            res = _canada_alternate(ctx, edto=True)
+            res.problems.insert(0, f"Canadian EDTO airport (country '{ctx.airport.country}'): EDTO minima "
+                                   "(10.5.1.7.2) first, then the Canada table (10.1.5.4) on top - operator 2026-11-17.")
+            return res
         return _edto_options(ctx)
     if ctx.airport is not None and not ctx.airport.country.strip():
         # the OM-A gives separate USA / Canada alternate tables, keyed on the airport country (SYS-001)
@@ -153,11 +167,23 @@ def _planning_options(ctx: AirportContext) -> MinimaResult:
                             "OM-A 10.1.5.4) cannot be selected. Enter the country in the airport record"
                             + (f" ({ctx.airport.country_source})." if ctx.airport.country_source else "."))
         return res
+    if role == AirportRole.ENROUTE_ALTERNATE and ctx.airport is not None and ctx.airport.region == "":
+        # operator 2026-11-17 (Q30): a 60-min en-route airport outside the USA / Canada is planned on its PUBLISHED
+        # minima (landing minima: chart -> OM-A floors -> NOTAM penalties), with no alternate-table additions
+        res = _landing_options(ctx)
+        res.table = "Published minima - 60-min en-route airport (not EDTO)"
+        src = f", {ctx.airport.country_source}" if ctx.airport.country_source else ", airport record"
+        res.problems.insert(0, f"60-min en-route airport outside the USA / Canada (country '{ctx.airport.country}'"
+                               f"{src}): published minima, no alternate-table additions - operator 2026-11-17 (Q30).")
+        return res
     res = _alternate_table(ctx)
     if ctx.airport is not None:
         table = {"USA": "USA", "CANADA": "Canada"}.get(ctx.airport.region, "CAAI")
         src = f", {ctx.airport.country_source}" if ctx.airport.country_source else ", airport record"
         res.problems.insert(0, f"{table} table selected: airport country '{ctx.airport.country}'{src}.")
+        if role == AirportRole.ENROUTE_ALTERNATE:
+            res.problems.insert(1, "60-min en-route airport (not EDTO): "
+                                f"{table} table only (operator 2026-11-17).")
     return res
 
 
@@ -227,6 +253,16 @@ def apply_vis_kind(ctx: AirportContext, res: MinimaResult) -> None:
 
 
 # --------------------------------------------------------------------------- helpers
+
+
+def circling_policy(h: int, v: int, rules) -> tuple[int, int, str]:
+    """OM-A 10.1.5.2.1 Israir circling policy: MDH = higher of chart and 1000 ft; required ceiling = MDH + 500 ft,
+    visibility 5000 m. Operator 2026-11-17: the +500 ft applies to EVERY circling approach; any table additions
+    (EDTO / USA / Canada) are added ON TOP of this ceiling and visibility."""
+    mdh = max(h, rules.param(R_CIRC, "min_mdh_ft", 1000))
+    add = rules.param(R_CIRC, "ceiling_add_ft", 500)
+    vis = max(v, rules.param(R_CIRC, "visibility_m", 5000))
+    return mdh + add, vis, f"circling MDH {mdh} ft (chart {h}, min 1000) + {add} ft = {mdh + add} ft, visibility {vis} m"
 
 
 def _circling(ctx: AirportContext, h: int, v: int, res: MinimaResult) -> tuple[int, int]:
@@ -358,8 +394,9 @@ def edto_dispatch_minima(category: str, h: int, v: int, rules) -> Optional[tuple
     """OM-A 10.5.1.7.2 EDTO dispatch weather minima for one approach: (ceiling ft, visibility m, description).
 
     CAT I / CAT II / CAT III: DH/DA + 200 ft, authorised visibility + 800 m.
-    Non-precision / circling: MDH/MDA + 400 ft, authorised visibility + 1500 m; circling first raised to the
-    ISRAIR circling minima (OM-A 10.1.5.2.1: MDH >= 1000 ft, visibility >= 5000 m)."""
+    Non-precision / circling: MDH/MDA + 400 ft, authorised visibility + 1500 m. Circling: the ISRAIR circling policy
+    first (OM-A 10.1.5.2.1: MDH >= 1000 ft, ceiling MDH + 500 ft, visibility >= 5000 m), then + 400 ft / + 1500 m
+    on top (operator 2026-11-17)."""
     prec = rules.param(R_EDTO, "precision") or {}
     npa = rules.param(R_EDTO, "npa_circling") or {}
     if category in ("CAT I", "CAT II", "CAT III"):
@@ -369,11 +406,9 @@ def edto_dispatch_minima(category: str, h: int, v: int, rules) -> Optional[tuple
         ca, va = npa.get("ceiling_add_ft", 400), npa.get("vis_add_m", 1500)
         return h + ca, v + va, f"MDH {h}+{ca} ft, visibility {v}+{va} m"
     if category == "CIRCLING":
-        h2 = max(h, rules.param(R_CIRC, "min_mdh_ft", 1000))
-        v2 = max(v, rules.param(R_CIRC, "visibility_m", 5000))
+        c, v2, txt = circling_policy(h, v, rules)
         ca, va = npa.get("ceiling_add_ft", 400), npa.get("vis_add_m", 1500)
-        raised = f" (raised from {h} ft / {v} m to ISRAIR circling minima)" if (h2, v2) != (h, v) else ""
-        return h2 + ca, v2 + va, f"circling MDH {h2}+{ca} ft, visibility {v2}+{va} m{raised}"
+        return c + ca, v2 + va, f"{txt}; then {c}+{ca} ft, visibility {v2}+{va} m"
     return None
 
 
@@ -401,69 +436,162 @@ def _edto_options(ctx: AirportContext) -> MinimaResult:
 # --------------------------------------------------------------------------- USA alternate table
 
 
-def _usa_alternate(ctx: AirportContext) -> MinimaResult:
-    res = MinimaResult("ALTERNATE", "OM-A 10.1.5.4 USA alternate weather minima", rule_refs=[R_USA, R_DEST])
+def _usa_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
+    """OM-A 10.1.5.4 USA table (p.345). ``edto``: US EDTO airport (operator 2026-11-17) - the 10.5.1.7.2 EDTO minima
+    of each approach are computed first and the USA table is applied ON TOP of them (stacked). The CAT II / CAT III
+    rows are fixed values, not increments: with EDTO the higher of the EDTO result and the fixed value is used."""
+    if edto:
+        res = MinimaResult("ALTERNATE", "OM-A 10.5.1.7.2 EDTO minima + OM-A 10.1.5.4 USA table (stacked)",
+                           rule_refs=[R_EDTO, R_USA])
+    else:
+        res = MinimaResult("ALTERNATE", "OM-A 10.1.5.4 USA alternate weather minima", rule_refs=[R_USA, R_DEST])
     cat23 = _cat23_allowed(ctx, res)
     p = lambda k: ctx.rules.param(R_USA, k) or {}  # noqa: E731
     one, two, c2, c3 = p("one_facility"), p("two_facilities"), p("cat2"), p("cat3")
     cands = [ap for ap in _candidates(ctx, res) if ap.alternate_minima_authorized]
     base = [ap for ap in cands if ap.category in ("CAT I", "NPA", "CIRCLING")]
     for ap in base:
-        assert ap.minimum_height_ft is not None and ap.minimum_visibility_m is not None
+        _rvr_as_visibility_note(ap, res)
+
+    def start(ap: Approach) -> Optional[tuple[int, int, str]]:
+        """(height, visibility, text) the USA increments are added to: published, or the EDTO minima."""
+        h, v = ap.minimum_height_ft or 0, ap.minimum_visibility_m or 0
+        if not edto:
+            if ap.category == "CIRCLING":
+                if R_CIRC not in res.rule_refs:
+                    res.rule_refs.append(R_CIRC)
+                c, v2, txt = circling_policy(h, v, ctx.rules)
+                return c, v2, f"{txt}; then USA "
+            return h, v, ""
+        m = edto_dispatch_minima(ap.category, h, v, ctx.rules)
+        if m is None:
+            return None
+        if ap.category == "CIRCLING" and R_CIRC not in res.rule_refs:
+            res.rule_refs.append(R_CIRC)
+        return m[0], m[1], f"EDTO {m[2]} = {m[0]} ft / {m[1]} m; then USA "
+
+    ca1, va1 = one.get("ceiling_add_ft", 400), one.get("vis_add_m", 1600)
+    for ap in base:
+        st = start(ap)
+        if st is None:
+            continue
+        h, v, first = st
         res.options.append(_inexperienced_alt(ctx, MinimaOption(
-            ap.minimum_height_ft + one.get("ceiling_add_ft", 400), ap.minimum_visibility_m + one.get("vis_add_m", 1600),
-            f"{ap.label}: one facility +{one.get('ceiling_add_ft', 400)} ft / +{one.get('vis_add_m', 1600)} m",
-            [ap.label], vis_kind="VIS"), res))
+            h + ca1, v + va1, f"{ap.label}: {first}one facility {h}+{ca1} ft / {v}+{va1} m = {h + ca1} ft / "
+            f"{v + va1} m", [ap.label], vis_kind="VIS"), res))
+    ca2, va2 = two.get("ceiling_add_ft", 200), two.get("vis_add_m", 800)
     straight = [ap for ap in base if ap.category in ("CAT I", "NPA")]
     for a, b in combinations(straight, 2):
         if _runway_number(a.runway) == _runway_number(b.runway):
             continue  # must be different runway numbers
-        h = max(a.minimum_height_ft or 0, b.minimum_height_ft or 0)
-        v = max(a.minimum_visibility_m or 0, b.minimum_visibility_m or 0)
+        sa, sb = start(a), start(b)
+        if sa is None or sb is None:
+            continue
+        h, v = max(sa[0], sb[0]), max(sa[1], sb[1])
+        first = "EDTO minima of each approach; then USA " if edto else ""
         res.options.append(_inexperienced_alt(ctx, MinimaOption(
-            h + two.get("ceiling_add_ft", 200), v + two.get("vis_add_m", 800),
-            f"{a.label} + {b.label}: two facilities, +{two.get('ceiling_add_ft', 200)} ft / "
-            f"+{two.get('vis_add_m', 800)} m to the higher minima", [a.label, b.label], vis_kind="VIS"), res))
+            h + ca2, v + va2, f"{a.label} + {b.label}: {first}two facilities, higher {h} ft / {v} m +{ca2} ft / "
+            f"+{va2} m = {h + ca2} ft / {v + va2} m", [a.label, b.label], vis_kind="VIS"), res))
     if cat23:
         for cat, row, dflt in (("CAT II", c2, (300, 1200, 1200)), ("CAT III", c3, (200, 800, 550))):
-            if any(ap.category == cat for ap in cands):
-                c, v, rv = row.get("ceiling_ft", dflt[0]), row.get("vis_m", dflt[1]), row.get("rvr_m", dflt[2])
-                res.options.append(MinimaOption(c, v, f"usable {cat} ILS: {c} ft / visibility {v} m or reported RVR "
-                                                f"{rv} m", vis_kind="VIS", rvr_alt_m=rv))
+            c, v, rv = row.get("ceiling_ft", dflt[0]), row.get("vis_m", dflt[1]), row.get("rvr_m", dflt[2])
+            if not edto:
+                if any(ap.category == cat for ap in cands):
+                    res.options.append(MinimaOption(c, v, f"usable {cat} ILS: {c} ft / visibility {v} m or reported "
+                                                    f"RVR {rv} m", vis_kind="VIS", rvr_alt_m=rv))
+                continue
+            for ap in (x for x in cands if x.category == cat):
+                if not _cat23_wind_ok(ctx, ap, res):
+                    continue
+                st = start(ap)
+                if st is None:
+                    continue
+                h, ev, _ = st
+                cc, vv, rr = max(h, c), max(ev, v), max(ev, rv)
+                res.options.append(MinimaOption(cc, vv, f"{ap.label}: EDTO {h} ft / {ev} m; then USA {cat} row "
+                                                f"{c} ft / {v} m (RVR {rv} m): higher = {cc} ft / visibility {vv} m or "
+                                                f"reported RVR {rr} m", [ap.label], vis_kind="VIS", rvr_alt_m=rr))
+    elif edto and any(ap.category in ("CAT II", "CAT III") for ap in cands):
+        res.problems.append("CAT II/III not used (LVO approval / crew qualification).")
     return res
 
 
 # --------------------------------------------------------------------------- Canada alternate table
 
 
-def _canada_alternate(ctx: AirportContext) -> MinimaResult:
-    res = MinimaResult("ALTERNATE", "OM-A 10.1.5.4 Canada alternate planning minima", rule_refs=[R_CAN, R_DEST])
+def _rvr_as_visibility_note(ap: Approach, res: MinimaResult) -> None:
+    if ap.vis_kind == "RVR":
+        res.problems.append(f"{ap.label}: only an RVR ({ap.vis_text}) is entered - this table adds to the VISIBILITY "
+                            "minimum, so the RVR value is used as visibility. Enter the chart visibility too "
+                            "(e.g. 'RVR 18 or 1/2').")
+
+
+def _canada_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
+    """OM-A 10.1.5.4 Canada table. ``edto``: Canadian EDTO airport (operator 2026-11-17) - the 10.5.1.7.2 EDTO
+    minima of each approach are computed first and the Canada table is applied ON TOP of them (stacked)."""
+    if edto:
+        res = MinimaResult("ALTERNATE", "OM-A 10.5.1.7.2 EDTO minima + OM-A 10.1.5.4 Canada table (stacked)",
+                           rule_refs=[R_EDTO, R_CAN])
+    else:
+        res = MinimaResult("ALTERNATE", "OM-A 10.1.5.4 Canada alternate planning minima", rule_refs=[R_CAN, R_DEST])
     cands = [ap for ap in _candidates(ctx, res) if ap.alternate_minima_authorized]
+    if edto:
+        cat23 = _cat23_allowed(ctx, res)
+        usable = []
+        for ap in cands:
+            if ap.category in ("CAT II", "CAT III"):
+                if not cat23:
+                    res.problems.append(f"{ap.label}: {ap.category} not used (LVO approval / crew qualification).")
+                    continue
+                if not _cat23_wind_ok(ctx, ap, res):
+                    continue
+            usable.append(ap)
+        cands = usable
     rwy_phys = {rw.designator: rw.physical_id for rw in (ctx.airport.runways if ctx.airport else [])}
     prec = [ap for ap in cands if ap.category in ("CAT I", "CAT II", "CAT III")]
     npa = [ap for ap in cands if ap.category in ("NPA", "CIRCLING")]
     p = lambda k: ctx.rules.param(R_CAN, k) or {}  # noqa: E731
+    for ap in cands:
+        _rvr_as_visibility_note(ap, res)
 
-    def opt(row: dict, ap: Approach, label: str) -> MinimaOption:
+    def opt(row: dict, ap: Approach, label: str) -> Optional[MinimaOption]:
         # each approach is evaluated with its OWN HAT and visibility (never the HAT of one approach combined with
         # the visibility of another); the best option wins, i.e. the lowest usable approach is used
         h, v = ap.minimum_height_ft or 0, ap.minimum_visibility_m or 0
+        first = ""
+        if edto:
+            m = edto_dispatch_minima(ap.category, h, v, ctx.rules)
+            if m is None:
+                return None
+            if ap.category == "CIRCLING" and R_CIRC not in res.rule_refs:
+                res.rule_refs.append(R_CIRC)
+            h, v = m[0], m[1]
+            first = f"EDTO {m[2]} = {h} ft / {v} m; then Canada "
+        elif ap.category == "CIRCLING":
+            if R_CIRC not in res.rule_refs:
+                res.rule_refs.append(R_CIRC)
+            h, v, txt = circling_policy(h, v, ctx.rules)
+            first = f"{txt}; then Canada "
         c = max(row["base_ceiling_ft"], h + row["add_ft"])
         vis = max(row["base_vis_m"], v + row["add_m"])
-        return MinimaOption(c, vis, f"{label}, {ap.label}: {c} ft / {vis} m (greater of standard and HAT/visibility "
-                            "+ increment; ground visibility)", [ap.label], vis_kind="VIS")
+        return MinimaOption(c, vis, f"{ap.label}: {first}{label}: greater of {row['base_ceiling_ft']} ft / "
+                            f"{row['base_vis_m']} m and {h}+{row['add_ft']} ft / {v}+{row['add_m']} m = {c} ft / {vis} m "
+                            "(ground visibility)", [ap.label], vis_kind="VIS")
+
+    def add(row: dict, ap: Approach, label: str) -> None:
+        o = opt(row, ap, label)
+        if o is not None:
+            res.options.append(_inexperienced_alt(ctx, o, res))
 
     separate = {rwy_phys.get(ap.runway, ap.runway) for ap in prec}
     for ap in prec:
         if len(separate) >= 2 and p("two_precision"):
-            res.options.append(_inexperienced_alt(ctx, opt(p("two_precision"), ap, "two+ precision, separate runways"),
-                                                  res))
+            add(p("two_precision"), ap, "two+ precision, separate runways")
         if p("one_precision"):
-            res.options.append(_inexperienced_alt(ctx, opt(p("one_precision"), ap, "one usable precision approach"),
-                                                  res))
+            add(p("one_precision"), ap, "one usable precision approach")
     if not prec and p("npa_only"):
         for ap in npa:
-            res.options.append(_inexperienced_alt(ctx, opt(p("npa_only"), ap, "non-precision only"), res))
+            add(p("npa_only"), ap, "non-precision only")
     return res
 
 

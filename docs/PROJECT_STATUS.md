@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-11-16 (Phase 2, first OM-A batch)_
+_Last updated: 2026-11-17 (Phase 2, stage 13: USA / Canada minima)_
 
 ## Phase 1: Foundation ✅
 Desktop app, database, METAR/TAF/NOTAM parsers, assessment engine, rule management, history and dashboard.
@@ -210,6 +210,25 @@ See git history and `docs/ARCHITECTURE.md`.
   (`engine/flow.py`). The detailed Flight Assessment page is kept for full checks.
 - Engine: chosen approach per airport for any role (`Flight.planned_approaches`, `charts.chart_snapshot`);
   weather check exports the final planning minima and worst forecast.
+
+### Done in stage 13 (USA / Canada minima as printed, Canadian en-route airports - operator 2026-11-17)
+- **Units as printed on US / Canadian charts:** an airport's unit defaults now come from its record, else its country
+  (USA / Canada: visibility SM, RVR feet; Q21 closed - Canada changed from RVR metres to feet). Airports created in the
+  Dispatch Flow get them automatically. "Enter approach" accepts the chart text: `RVR 18` = 1800 ft (hundreds of
+  feet), `RVR 18 or 1/2` (both stored; the USA / Canada tables use the visibility), `DA(H) 213'(200')` (height used,
+  altitude kept). A "Read as" line shows the conversion before saving. A plain number above 10 at an SM airport is
+  refused (RVR feet or metres?) instead of being guessed. Before this, `RVR 18` was read as 18 m.
+- **Canadian EDTO airport:** EDTO minima 10.5.1.7.2 first, then the Canada table on top (stacked). Example ILS DH 200 /
+  RVR 2600 FT: EDTO 400 ft / 1592 m -> Canada 700 ft / 3219 m. Shown as "EDTO + Canada table".
+- **US EDTO airport:** EDTO minima first, then the USA table (p.345) on top. Example ILS DH 200 / VIS 1/2 SM: EDTO
+  400 ft / 1605 m -> USA one facility 800 ft / 3205 m. CAT II/III rows (fixed values): higher of EDTO result and row.
+  Shown as "EDTO + USA table".
+- **60-min en-route airports (not EDTO):** step 3 is now "En-route airports" with a type per airport: EDTO (120/180)
+  or 60 min. 60-min airports have their own WX window and role (60 MIN), are not part of the EDTO GO / NO-GO, and use
+  Canada -> Canada table, USA -> USA table; elsewhere the published minima, no additions (Q30 closed).
+- **Circling (Q31):** the Israir +500 ft (10.1.5.2.1) now applies to every circling approach, with EDTO / USA /
+  Canada additions on top. MDH 700: EDTO 1900 ft / 6500 m (was 1400 ft), USA 1900 ft / 6600 m, Canada 1800 ft / 6609 m.
+- USA / Canada tables note when only an RVR was entered (the table adds to the visibility minimum). 224 tests.
 
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.

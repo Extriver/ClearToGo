@@ -65,6 +65,20 @@ def assessment_window(flight: Flight, role: AirportRole, rules: RuleSet, icao: s
                      "flight) - enter the WX window.")
         return flight.etd, end, notes, True
 
+    if role == AirportRole.ENROUTE_ALTERNATE:
+        # 60-min en-route airport (not EDTO): WX window entered by the dispatcher, used exactly as entered
+        if flight.etd is None:
+            return None, None, ["ETD missing - en-route airport period unknown"], False
+        win = flight.enroute_alternate_windows.get(icao.upper())
+        if win and len(win) == 2 and win[0] is not None and win[1] is not None and win[1] > win[0]:
+            start, end = flight.etd + timedelta(minutes=win[0]), flight.etd + timedelta(minutes=win[1])
+            notes.append(f"60-min en-route airport WX window as entered: {start:%d %H:%MZ} - {end:%d %H:%MZ}.")
+            return start, end, notes, False
+        end = (flight.eta or flight.etd) + timedelta(minutes=60)
+        notes.append("WX window not entered for this 60-min en-route airport: assumed from departure to arrival "
+                     "+ 1 h (whole flight) - enter the WX window.")
+        return flight.etd, end, notes, True
+
     if flight.eta is None:
         return None, None, ["ETA not provided - arrival assessment period unknown"], False
 

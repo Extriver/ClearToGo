@@ -57,7 +57,7 @@ def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
     p.reg.setText("4X-BAK"); p._reg_entered()
     p.alt_in.setText("KBOS")
     p._add_alt()
-    p.edto.setChecked(True)
+    p.edto_kind.setCurrentIndex(0)  # EDTO (120/180)
     e1, e2 = std + timedelta(hours=5), std + timedelta(hours=7)
     for code, a, b in (("BIKF", e1, e1 + timedelta(hours=2)), ("CYYR", e2, e2 + timedelta(hours=2))):
         p.edto_in.setText(code)
@@ -94,10 +94,12 @@ def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
     assert kbos.wx_status == Status.INVALID and kbos.wx_result == "WX BELOW MINIMA"
     assert kbos.other_status in (Status.VALID, Status.CONDITIONAL) and kbos.other_result.startswith("OK")
     assert p.res.item(2, 2).text() == "WX BELOW MINIMA"  # KBOS row, Weather column
-    # CYYR: Canada format chart RVR 2600 FT (792 m) -> EDTO +200 ft / +800 m -> RVR 1592 m; TAF P6SM BKN020 -> OK
+    # CYYR (Canadian EDTO airport, operator 2026-11-17: stacked): chart DH 200 / RVR 2600 FT (792 m) -> EDTO
+    # 400 ft / 1592 m -> Canada one precision: greater of 600-2 (600 ft / 3219 m) and 400+300 ft / 1592+1609 m
+    # = 700 ft / 3219 m VIS; TAF P6SM BKN030 -> OK
     cyyr = rows[("CYYR", "EDTO")]
     assert cyyr.status in (Status.VALID, Status.CONDITIONAL), cyyr.why
-    assert "400 ft" in cyyr.final_minima and "RVR" in cyyr.final_minima
+    assert cyyr.final_minima.startswith("700 ft / VIS 3219 m") and "EDTO + Canada" in cyyr.final_minima
     assert rows[("BIKF", "EDTO")].status in (Status.VALID, Status.CONDITIONAL), rows[("BIKF", "EDTO")].why
     # irrelevant checks do not appear as reasons (airport data, commander, regulatory, authorisation list)
     for r in p.rows:
@@ -138,6 +140,36 @@ def test_enter_approach_in_flow_is_saved(qapp, tmp_path, monkeypatch):
     m = a.charts[0].minima_for("C")
     assert (m.dh_ft, m.rvr_value, m.rvr_unit) == (200, "2600", "FT")
     assert p.ap_table.cellWidget(0, 2).currentText().startswith("ILS RWY 08")
+    win.close()
+
+
+def test_enter_approach_as_printed_us_canada(qapp, tmp_path, monkeypatch):
+    """Canadian airport: 'DA 213 (200)' -> DH 200 (DA kept); 'RVR 26 or 1/2' -> RVR 2600 FT + VIS 1/2 SM."""
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+
+    services = Services(tmp_path / "flow3.db")
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    p.dest.setText("CYYR")
+    p._refresh_airports()
+    p.ap_table.selectRow(0)
+    seen = {}
+
+    def fake_exec(dlg):
+        dlg.rwy.setText("08")
+        dlg.type.setCurrentText("ILS")
+        dlg.height.setText("DA 213 (200)")
+        dlg.vis.setText("RVR 26 or 1/2")
+        seen["preview"] = dlg.preview.text()
+        dlg._ok()
+        return True
+    monkeypatch.setattr(df.ApproachEntryDialog, "exec", fake_exec)
+    p._enter_approach()
+    m = services.repo.get_airport("CYYR").charts[0].minima_for("C")
+    assert (m.dh_ft, m.da_ft, m.rvr_value, m.rvr_unit, m.vis_value, m.vis_unit) == (200, 213, "2600", "FT", "1/2", "SM")
+    assert "RVR 2600 FT (792 m)" in seen["preview"] and "1/2 SM (805 m)" in seen["preview"]
     win.close()
 
 

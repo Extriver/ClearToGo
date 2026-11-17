@@ -1,0 +1,161 @@
+"""USA / Canada minima entry (units as printed on the charts) and Canadian en-route airports.
+
+Operator decisions 2026-11-17: Canadian charts print RVR in feet like the USA (Q21); a Canadian airport used as an
+EDTO airport gets the EDTO minima (10.5.1.7.2) first and the Canada table (10.1.5.4) on top of them (stacked); a
+60-min en-route airport is NOT EDTO and gets the Canada table only. Approach minima are FICTIONAL test values.
+"""
+
+from datetime import timedelta
+
+import pytest
+
+from dispatch_assistant.core.enums import AirportRole, CheckCategory, Status
+from dispatch_assistant.core.models import AirportInfo, Approach
+from dispatch_assistant.core.units import parse_entry, parse_height, split_entry, split_minimum
+
+from test_oma_rules import ETD, ap, base, chk, run, taf
+
+
+# ------------------------------------------------------------------ units as printed (USA / Canada)
+
+@pytest.mark.parametrize("text,kind,metres,original", [
+    ("RVR 18", "RVR", 549, "RVR 1800 FT"),      # hundreds of feet, as printed on US / Canadian charts
+    ("RVR 1800", "RVR", 549, "RVR 1800 FT"),    # no unit -> feet at a US / Canadian airport
+    ("R24", "RVR", 732, "RVR 2400 FT"),
+    ("RVR 550M", "RVR", 550, "RVR 550 M"),      # an explicit unit always wins
+    ("1/2", "VIS", 805, "1/2 SM"),
+    ("3", "VIS", 4828, "3 SM"),
+])
+def test_us_canada_entry_units(text, kind, metres, original):
+    v = parse_entry(text, "SM", "FT")
+    assert (v.kind, v.metres, v.original) == (kind, metres, original)
+
+
+def test_ambiguous_plain_number_refused_in_statute_miles():
+    # '2400' / '800' at a US airport: RVR feet or metres? Not guessed - the unit must be typed
+    assert parse_entry("2400", "SM", "FT") is None and parse_entry("800", "SM", "FT") is None
+    assert parse_entry("800M", "SM", "FT").metres == 800
+
+
+def test_european_defaults_unchanged():
+    assert parse_entry("RVR 550").original == "RVR 550 M" and parse_entry("RVR 50").metres == 50  # CAT IIIB metres
+    assert parse_entry("800").original == "800 M"
+    assert split_entry("RVR 18", "SM", "FT") == ("RVR", "1800", "FT")  # stored in feet
+
+
+def test_rvr_or_visibility_as_printed():
+    assert split_minimum("RVR 18 or 1/2", "SM", "FT") == {"RVR": ("1800", "FT"), "VIS": ("1/2", "SM")}
+    assert split_minimum("RVR 18 or RVR 24", "SM", "FT") is None  # two RVRs: not a chart minimum
+
+
+@pytest.mark.parametrize("text,expected", [
+    ("200", (200, None)), ("213'(200')", (200, 213)), ("DA 213 (200)", (200, 213)), ("MDA 480 (467)", (467, 480)),
+    ("x", None)])
+def test_height_as_printed(text, expected):
+    assert parse_height(text) == expected
+
+
+def test_airport_unit_defaults_from_country():
+    assert AirportInfo("KJFK", "", country="US").unit_defaults == ("SM", "FT")
+    assert AirportInfo("CYYR", "", country="CA").unit_defaults == ("SM", "FT")
+    assert AirportInfo("LLBG", "", country="IL").unit_defaults == ("M", "M")
+    assert AirportInfo("CYYR", "", country="CA", rvr_unit_default="M").unit_defaults == ("SM", "M")  # record wins
+
+
+# ------------------------------------------------------------------ Canadian en-route airports
+
+ILS = [Approach("27", "ILS", "ILS 27", 200, 800, [], True, "CAT I", vis_kind="VIS")]
+
+
+def _enroute(icao, country, edto, body, apps=None, **fk):
+    apps = [Approach(**a.__dict__) for a in (apps or ILS)]
+    airports, data = base(**{icao: ap(icao, country=country, apps=apps, uses=("ALTERNATE",))})
+    data[icao] = (data[icao][0], taf(icao, body), "NIL")
+    if edto:
+        fa = run(airports, data, registration_override="4X-ABI", edto=True, edto_diversion_time_min=110,
+                 edto_alternates=[icao], edto_eep=ETD + timedelta(minutes=60), edto_exp=ETD + timedelta(minutes=120),
+                 edto_alternate_windows={icao: [60, 120]}, **fk)
+        return chk(fa, icao, CheckCategory.WEATHER, AirportRole.EDTO_ALTERNATE)
+    fa = run(airports, data, enroute_alternates=[icao], enroute_alternate_windows={icao: [60, 120]})
+    assert not any(c.category == CheckCategory.EDTO for c in fa.flight_checks if c.status == Status.INVALID)
+    return chk(fa, icao, CheckCategory.WEATHER, AirportRole.ENROUTE_ALTERNATE)
+
+
+def test_canadian_edto_airport_stacks_edto_then_canada():
+    # EDTO: 200+200 = 400 ft, 800+800 = 1600 m; Canada one precision on top: greater of 600 ft / 3219 m and
+    # 400+300 = 700 ft / 1600+1609 = 3209 m -> 700 ft / 3219 m
+    assert _enroute("EDC1", "Canada", True, "27008KT 3300 BKN007").status == Status.VALID
+    assert _enroute("EDC1", "Canada", True, "27008KT 3300 BKN006").status == Status.INVALID
+    assert _enroute("EDC1", "Canada", True, "27008KT 3100 BKN007").status == Status.INVALID
+
+
+def test_non_canadian_edto_airport_unchanged():
+    # EDTO table only: 400 ft / 1600 m
+    assert _enroute("EDX1", "Testland", True, "27008KT 1600 BKN004").status == Status.VALID
+    assert _enroute("EDX1", "Testland", True, "27008KT 1500 BKN004").status == Status.INVALID
+
+
+def test_canadian_60_min_airport_canada_table_only():
+    # not EDTO: Canada one precision only: greater of 600 ft / 3219 m and 500 ft / 2409 m -> 600 ft / 3219 m
+    w = _enroute("ENC1", "Canada", False, "27008KT 3300 BKN006")
+    assert w.status == Status.VALID, w.reasons
+    assert any("60-min en-route airport" in x for x in w.reasons + w.details)
+    assert _enroute("ENC1", "Canada", False, "27008KT 3300 BKN005").status == Status.INVALID
+
+
+# ------------------------------------------------------------------ US en-route airports (operator 2026-11-17)
+
+def test_us_edto_airport_stacks_edto_then_usa_table():
+    # EDTO: 400 ft / 1600 m; USA one facility on top: +400 ft / +1 SM (1600 m) -> 800 ft / 3200 m
+    w = _enroute("EDU1", "USA", True, "27008KT 3200 BKN008")
+    assert w.status == Status.VALID, w.reasons
+    assert _enroute("EDU1", "USA", True, "27008KT 3200 BKN007").status == Status.INVALID
+    assert _enroute("EDU1", "USA", True, "27008KT 3100 BKN008").status == Status.INVALID
+
+
+def test_us_edto_cat2_fixed_row_higher_of_edto_and_usa():
+    # A320 4X-ABI, crew CAT II/III qualified. CAT II DH 100 / RVR 300 m: EDTO 300 ft / 1100 m; USA CAT II row
+    # 300 ft / 3/4 SM (1200 m) -> higher: 300 ft / 1200 m
+    cat2 = [Approach("27", "ILS", "ILS 27 CAT II", 100, 300, [], True, "CAT II")]
+    assert _enroute("EDU2", "USA", True, "27008KT 1200 BKN003", apps=cat2,
+                    crew_cat23_qualified=True).status == Status.VALID
+    assert _enroute("EDU2", "USA", True, "27008KT 1100 BKN003", apps=cat2,
+                    crew_cat23_qualified=True).status == Status.INVALID
+
+
+def test_us_60_min_airport_usa_table_only():
+    # not EDTO: USA one facility only: 200+400 = 600 ft, 800+1600 = 2400 m
+    assert _enroute("ENU1", "USA", False, "27008KT 2400 BKN006").status == Status.VALID
+    assert _enroute("ENU1", "USA", False, "27008KT 2400 BKN005").status == Status.INVALID
+
+
+def test_60_min_airport_outside_usa_canada_published_minima():
+    # operator 2026-11-17 (Q30): published minima, no CAAI additions. ILS 27 DH 200 / VIS 800 m: landing minima
+    # 800 m (no ceiling requirement outside USA/Canada for CAT I); the CAAI table would need the NPA minima
+    w = _enroute("ENX1", "Testland", False, "27008KT 0800 BKN002")
+    assert w.status == Status.VALID, w.reasons
+    assert any("published minima" in x for x in w.reasons + w.details)
+    assert _enroute("ENX1", "Testland", False, "27008KT 0700 BKN002").status == Status.INVALID
+    # the same airport as a destination alternate keeps the CAAI table (CAT I needs the non-precision minima)
+    airports, data = base(ALT1=ap("ALT1", apps=[Approach(**a.__dict__) for a in ILS]))
+    data["ALT1"] = (data["ALT1"][0], taf("ALT1", "27008KT 0800 BKN002"), "NIL")
+    assert chk(run(airports, data), "ALT1", CheckCategory.WEATHER).status != Status.VALID
+
+
+# ------------------------------------------------------------------ circling: Israir +500 ft always, tables on top
+
+CIRC = [Approach("27", "VOR", "VOR-A circling", 700, 2400, [], False, "CIRCLING", vis_kind="VIS")]
+
+
+@pytest.mark.parametrize("country,edto,ok,low_ceiling,low_vis", [
+    # Israir policy: MDH 700 -> 1000 ft, ceiling 1000+500 = 1500 ft, visibility 5000 m; then:
+    ("Testland", True, "6500 BKN019", "6500 BKN018", "6400 BKN019"),   # EDTO +400 / +1500 -> 1900 ft / 6500 m
+    ("USA", False, "6600 BKN019", "6600 BKN018", "6500 BKN019"),       # USA one facility +400 / +1 SM (1600 m)
+    ("Canada", False, "6609 BKN018", "6609 BKN017", "6500 BKN018"),    # Canada NPA only: 1500+300 / 5000+1609
+    ("USA", True, "8100 BKN023", "8100 BKN022", "8000 BKN023"),        # EDTO 1900/6500, then USA +400 / +1600
+])
+def test_circling_500_ft_always_then_table_on_top(country, edto, ok, low_ceiling, low_vis):
+    def st(body):
+        return _enroute("CRC1", country, edto, f"27008KT {body}", apps=CIRC).status
+    assert st(ok) == Status.VALID
+    assert st(low_ceiling) == Status.INVALID and st(low_vis) == Status.INVALID

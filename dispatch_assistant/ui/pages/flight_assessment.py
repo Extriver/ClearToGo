@@ -70,7 +70,8 @@ EDTO_COLS = [
     ("To", "End of the WX window, HHMM UTC."),
     ("APCH", "Planned approach: a saved approach from the Approach Minima Database (CAT C minima, OM-A 10.5.1.7.2) "
              "or 'Manual' + OM-A category. CAT I / II / III: DH + 200 ft, visibility + 800 m. NPA or circling: "
-             "MDH + 400 ft, visibility + 1500 m."),
+             "MDH + 400 ft, visibility + 1500 m. Circling: Israir policy first (MDH >= 1000 ft, + 500 ft, 5000 m), "
+             "then + 400 ft / + 1500 m."),
     ("RWY", "Runway of the planned approach."),
     ("DH/MDH", "Published DH (precision) or MDH (non-precision / circling), ft."),
     ("Vis/RVR", "Published minimum: '800' = VIS m, '1/2SM' = VIS SM, 'RVR 550' = RVR m, 'RVR 1800FT' = RVR ft."),
@@ -558,7 +559,7 @@ class FlightAssessmentPage(QWidget):
                     "chart_id": sel.id, "approach_lighting": sel.approach_lighting, "faf_mm": sel.faf_mm}
         dh = self._edto_cell(row, C_DH)
         ap = self._edto_airport(self._edto_cell(row, C_ICAO))
-        vis = parse_entry(self._edto_cell(row, C_VIS), (ap.vis_unit_default if ap else "") or "M")
+        vis = parse_entry(self._edto_cell(row, C_VIS), *(ap.unit_defaults if ap else ("M", "M")))
         if not dh.isdigit() or vis is None:
             return None
         return {"approach": sel, "runway": self._edto_cell(row, C_RWY).upper(), "min_ft": int(dh),
@@ -624,11 +625,11 @@ class FlightAssessmentPage(QWidget):
             it.setFlags(flags)
             it.setForeground(QColor("#e6edf5") if editable else QColor("#8fb6e8"))
         ap = self._edto_airport(self._edto_cell(row, C_ICAO))
-        vu = (ap.vis_unit_default if ap else "") or "M"
+        vu, ru = ap.unit_defaults if ap else ("M", "M")
         win_ok = bool(self._edto_window(row)) or not (self._edto_cell(row, C_FROM) or self._edto_cell(row, C_TO))
         dh_t, vis_t = self._edto_cell(row, C_DH), self._edto_cell(row, C_VIS)
         checks = ((C_FROM, win_ok), (C_TO, win_ok), (C_DH, dh_t.isdigit() or not dh_t),
-                  (C_VIS, parse_entry(vis_t, vu) is not None or not vis_t))
+                  (C_VIS, parse_entry(vis_t, vu, ru) is not None or not vis_t))
         for col, ok in checks:
             it = self.edto_table.item(row, col)
             if it:

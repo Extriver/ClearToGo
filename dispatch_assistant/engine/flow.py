@@ -25,7 +25,8 @@ WX_RESULT = {Status.VALID: "WX OK", Status.CONDITIONAL: "WX OK (conditions)", St
 OTHER_RESULT = {Status.VALID: "OK", Status.CONDITIONAL: "OK (check)", Status.INVALID: "NOT OK",
                 Status.UNKNOWN: "MISSING DATA"}
 ROLE = {AirportRole.DEPARTURE: "DEP", AirportRole.DESTINATION: "DEST", AirportRole.DESTINATION_ALTERNATE: "ALTN",
-        AirportRole.TAKEOFF_ALTERNATE: "T/O ALTN", AirportRole.EDTO_ALTERNATE: "EDTO"}
+        AirportRole.TAKEOFF_ALTERNATE: "T/O ALTN", AirportRole.EDTO_ALTERNATE: "EDTO",
+        AirportRole.ENROUTE_ALTERNATE: "60 MIN"}
 
 
 @dataclass
@@ -103,7 +104,10 @@ def flow_row(a: AirportAssessment) -> FlowRow:
                                   if s["layer"] == "PUBLISHED")
         if pm:
             t = pm.get("table", "")
-            table = ("USA table" if "USA" in t else "Canada table" if "Canada" in t else "EDTO" if "EDTO" in t
+            table = ("EDTO + Canada table" if "EDTO" in t and "Canada" in t
+                     else "EDTO + USA table" if "EDTO" in t and "USA" in t else "USA table" if "USA" in t
+                     else "Canada table" if "Canada" in t else "EDTO" if "EDTO" in t
+                     else "published minima" if "Published" in t
                      else "landing minima" if a.role == AirportRole.DESTINATION else "CAAI table")
             row.final_minima = (f"{pm['ceiling_ft']} ft / {'RVR' if pm['vis_kind'] == 'RVR' else 'VIS'} "
                                 f"{pm['vis_m']} m" if pm["ceiling_ft"] else
@@ -154,5 +158,5 @@ def flow_row(a: AirportAssessment) -> FlowRow:
 
 def flow_summary(fa: FlightAssessment) -> list[FlowRow]:
     order = [AirportRole.DEPARTURE, AirportRole.DESTINATION, AirportRole.TAKEOFF_ALTERNATE,
-             AirportRole.DESTINATION_ALTERNATE, AirportRole.EDTO_ALTERNATE]
+             AirportRole.DESTINATION_ALTERNATE, AirportRole.EDTO_ALTERNATE, AirportRole.ENROUTE_ALTERNATE]
     return [flow_row(a) for a in sorted(fa.airports, key=lambda x: order.index(x.role) if x.role in order else 9)]

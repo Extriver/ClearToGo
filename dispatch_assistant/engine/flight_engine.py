@@ -45,6 +45,9 @@ def flight_roles(flight: Flight) -> list[tuple[str, AirportRole]]:
         for alt in flight.edto_alternates:
             if alt.strip():
                 roles.append((alt.strip().upper(), AirportRole.EDTO_ALTERNATE))
+    for alt in flight.enroute_alternates:
+        if alt.strip():
+            roles.append((alt.strip().upper(), AirportRole.ENROUTE_ALTERNATE))
     return roles
 
 
