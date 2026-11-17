@@ -742,7 +742,12 @@ def check_approaches(ctx: AirportContext) -> CheckResult:
                                   "runway data not entered - runway availability / dimensions not verified")
         elif ap.category != "CIRCLING" and ap.runway not in usable_rwys:
             st = Status.INVALID
-            row["remarks"].append("runway not usable")
+            known = [rw.designator for rw in a.runways]
+            if ap.runway not in known:
+                row["remarks"].append(f"runway {ap.runway} does not exist in the runway data for {ctx.icao} (runways: "
+                                      f"{', '.join(known)}) - check the runway number of this approach")
+            else:
+                row["remarks"].append("runway not usable (see the runway check)")
         if eff:
             is_ils = ap.approach_type.upper() in ("ILS", "LOC", "LLZ", "GLS")
             if is_ils and ap.runway in eff.ils_unserviceable:
@@ -806,7 +811,8 @@ def check_approaches(ctx: AirportContext) -> CheckResult:
                          ", ".join(f"{ap.label} ({s.value})" for ap, s in uncertain))
     else:
         r.status = Status.INVALID
-        r.reasons.append("No instrument approach available.")
+        why = [f"{row['approach']}: " + "; ".join(row["remarks"]) for row in ctx.approach_rows if row["remarks"]]
+        r.reasons.append("No instrument approach available" + (" - " + " | ".join(why) if why else "") + ".")
     return r
 
 
@@ -963,6 +969,12 @@ def check_weather(ctx: AirportContext) -> CheckResult:
     if not mres.options:
         statuses.append(Status.UNKNOWN)
         r.reasons.append(f"No planning minima could be determined ({mres.table}).")
+        # say WHY: approaches dropped before the minima tables (runway, NOTAM, minima not recorded)
+        for row in ctx.approach_rows:
+            if row["status"] not in (Status.VALID.value, Status.CONDITIONAL.value) and row["remarks"]:
+                r.reasons.append(f"{row['approach']} not used ({row['status']}): " + "; ".join(row["remarks"]) + ".")
+        if not ctx.approach_rows:
+            r.reasons.append("No approach entered for this airport.")
         r.reasons.extend(mres.problems)
         r.missing_info.append(f"Approach minima / categories for {ctx.icao} sufficient to apply {mres.table}.")
     else:

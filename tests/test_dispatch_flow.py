@@ -57,7 +57,7 @@ def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
     p.reg.setText("4X-BAK"); p._reg_entered()
     p.alt_in.setText("KBOS")
     p._add_alt()
-    p.edto_kind.setCurrentIndex(0)  # EDTO (120/180)
+    p.edto_kind.setCurrentIndex(0)  # EDTO (120 min)
     e1, e2 = std + timedelta(hours=5), std + timedelta(hours=7)
     for code, a, b in (("BIKF", e1, e1 + timedelta(hours=2)), ("CYYR", e2, e2 + timedelta(hours=2))):
         p.edto_in.setText(code)
@@ -170,6 +170,47 @@ def test_enter_approach_as_printed_us_canada(qapp, tmp_path, monkeypatch):
     m = services.repo.get_airport("CYYR").charts[0].minima_for("C")
     assert (m.dh_ft, m.da_ft, m.rvr_value, m.rvr_unit, m.vis_value, m.vis_unit) == (200, 213, "2600", "FT", "1/2", "SM")
     assert "RVR 2600 FT (792 m)" in seen["preview"] and "1/2 SM (805 m)" in seen["preview"]
+    win.close()
+
+
+def test_edit_and_delete_approach_in_flow(qapp, tmp_path, monkeypatch):
+    """Step 5: edit the chosen approach (same chart updated, other categories kept), then delete it."""
+    from dispatch_assistant.core.models import AirportInfo, ApproachChart, ChartMinima
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+
+    services = Services(tmp_path / "flow4.db")
+    repo = services.repo
+    repo.save_airport_header(AirportInfo("CYYR", "CYYR"))
+    cid = repo.save_chart(ApproachChart("CYYR", "10", "ILS", "CAT I", chart_ref="11-1", minima=[
+        ChartMinima("C", dh_ft=300, vis_value="1/2", vis_unit="SM"),
+        ChartMinima("D", dh_ft=300, vis_value="3/4", vis_unit="SM")]))
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    p.dest.setText("CYYR")
+    p._refresh_airports()
+    p.ap_table.selectRow(0)
+    seen = {}
+
+    def fake_exec(dlg):
+        seen["filled"] = (dlg.rwy.text(), dlg.height.text(), dlg.vis.text(), dlg.ref.text(), dlg.windowTitle())
+        dlg.rwy.setText("08")
+        dlg.vis.setText("RVR 26 or 1/2")
+        dlg._ok()
+        return True
+    monkeypatch.setattr(df.ApproachEntryDialog, "exec", fake_exec)
+    p._edit_approach()  # 'All saved approaches' with exactly one approach -> that one
+    assert seen["filled"] == ("10", "300", "1/2SM", "11-1", "Edit approach - CYYR")
+    a = repo.get_airport("CYYR")
+    assert len(a.charts) == 1 and a.charts[0].id == cid and a.charts[0].runway == "08"
+    c = a.charts[0].minima_for("C")
+    assert (c.rvr_value, c.rvr_unit, c.vis_value) == ("2600", "FT", "1/2")
+    assert a.charts[0].minima_for("D").vis_value == "3/4"  # category D kept
+    monkeypatch.setattr(df.QMessageBox, "question", lambda *a, **k: df.QMessageBox.StandardButton.Yes)
+    p.ap_table.selectRow(0)
+    p._delete_approach()
+    assert repo.get_airport("CYYR").charts == []
     win.close()
 
 

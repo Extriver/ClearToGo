@@ -51,7 +51,7 @@ class EdtoPage(QWidget):
                      f"<td>{wt.get(fam, '-')} kg</td><td>{'yes' if spec.get('lvo_approach') else 'NO'}</td></tr>")
         h.append("</table><p style='color:#8b98a9;'>" + status("OMA-2.3.1-01") + "; " + status("OMA-10.5.2-01") +
                  ". OM-A 10.5.2.1 also lists an A320 180-minute entry; the Ops Specs and 10.5.1.4.1 give 120 min, "
-                 "which the app applies.</p>")
+                 "which the app applies (operator 2026-11-17: EDTO 120 min only for now, no 180).</p>")
 
         prec = p("OMA-10.5.1.7-01", "precision", {}) or {}
         npa = p("OMA-10.5.1.7-01", "npa_circling", {}) or {}

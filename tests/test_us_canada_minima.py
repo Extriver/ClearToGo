@@ -159,3 +159,12 @@ def test_circling_500_ft_always_then_table_on_top(country, edto, ok, low_ceiling
         return _enroute("CRC1", country, edto, f"27008KT {body}", apps=CIRC).status
     assert st(ok) == Status.VALID
     assert st(low_ceiling) == Status.INVALID and st(low_vis) == Status.INVALID
+
+
+def test_approach_to_runway_not_in_runway_data_is_explained():
+    # CYYR case 2026-11-17: an approach entered for runway 10 at an airport whose runways are 09/27 (test data) -
+    # the result must say why there are no planning minima, not just 'missing data'
+    w = _enroute("ENX2", "Canada", True, "27008KT 9999 BKN030",
+                 apps=[Approach("10", "ILS", "ILS RWY 10", 300, 800, [], True, "CAT I", vis_kind="VIS")])
+    assert w.status == Status.UNKNOWN
+    assert any("runway 10 does not exist in the runway data" in x for x in w.reasons), w.reasons

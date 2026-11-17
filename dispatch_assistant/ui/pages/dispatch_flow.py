@@ -70,11 +70,14 @@ def _from_qdt(q: QDateTime) -> datetime:
 
 
 class ApproachEntryDialog(QDialog):
-    """Enter one approach as printed on the chart (category C line). Saved to the Approach Minima Database."""
+    """Enter one approach as printed on the chart (category C line), or edit a saved one (``chart``). Saved to the
+    Approach Minima Database."""
 
-    def __init__(self, icao: str, vis_unit: str, parent=None, rvr_unit: str = "M"):
+    def __init__(self, icao: str, vis_unit: str, parent=None, rvr_unit: str = "M",
+                 chart: Optional[ApproachChart] = None):
         super().__init__(parent)
-        self.setWindowTitle(f"Enter approach - {icao}")
+        self.setWindowTitle(f"{'Edit' if chart else 'Enter'} approach - {icao}")
+        self.original = chart
         self.vis_unit = vis_unit or "M"
         self.rvr_unit = rvr_unit or "M"
         f = QFormLayout(self)
@@ -119,6 +122,32 @@ class ApproachEntryDialog(QDialog):
         f.addRow(bb)
         self.chart: Optional[ApproachChart] = None
         self.icao = icao
+        if chart is not None:
+            self._fill(chart)
+
+    def _fill(self, ch: ApproachChart) -> None:
+        """Show a saved approach (category C line) as it would be typed."""
+        self.rwy.setText(ch.runway)
+        self.type.setCurrentText(ch.approach_type)
+        self.oma.setCurrentText(ch.oma_category)  # after the type (the type suggests a row)
+        m = ch.minima_for("C")
+        if m is not None:
+            h = m.dh_ft if m.dh_ft is not None else m.mdh_ft
+            a = m.da_ft if m.dh_ft is not None else m.mda_ft
+            if h is not None:
+                self.height.setText(f"{a} ({h})" if a is not None else str(h))
+            parts = []
+            if m.rvr_value:
+                parts.append(f"RVR {m.rvr_value}{m.rvr_unit}")
+            if m.vis_value:
+                parts.append(f"{m.vis_value}{m.vis_unit}" if "/" not in m.vis_value or m.vis_unit != "SM"
+                             else f"{m.vis_value}SM")
+            self.vis.setText(" or ".join(parts))
+        i = self.lights.findData(ch.approach_lighting or "")
+        self.lights.setCurrentIndex(max(i, 0))
+        self.hi.setChecked(ch.lighting_class == "HI")
+        self.ref.setText(ch.chart_ref)
+        self.date.setText(ch.chart_date)
 
     def _minimum(self) -> Optional[dict[str, tuple[str, str]]]:
         from ...core.units import split_minimum
@@ -160,9 +189,24 @@ class ApproachEntryDialog(QDialog):
         rwy = self.rwy.text().strip().upper()
         if not rwy and cat != "CIRCLING":
             raise ValueError("Enter the runway.")
-        return ApproachChart(self.icao, rwy, self.type.currentText(), cat, chart_ref=self.ref.text().strip(),
-                             chart_date=self.date.text().strip(), approach_lighting=self.lights.currentData() or "",
-                             lighting_class="HI" if self.hi.isChecked() else "", minima=[m])
+        new = ApproachChart(self.icao, rwy, self.type.currentText(), cat, chart_ref=self.ref.text().strip(),
+                            chart_date=self.date.text().strip(), approach_lighting=self.lights.currentData() or "",
+                            lighting_class="HI" if self.hi.isChecked() else "", minima=[m])
+        o = self.original
+        if o is None:
+            return new
+        # edit: same chart id; keep what this dialog does not show (other aircraft categories, TDZE, remarks...)
+        from dataclasses import replace
+        others = [x for x in o.minima if x.aircraft_cat != "C"]
+        old_c = o.minima_for("C")
+        if old_c is not None:
+            m = replace(m, remarks=old_c.remarks)
+        changed = (o.minima_for("C") != m or o.runway != rwy or o.oma_category != cat)
+        return replace(o, runway=rwy, approach_type=new.approach_type, oma_category=cat, chart_ref=new.chart_ref,
+                       chart_date=new.chart_date, approach_lighting=new.approach_lighting,
+                       lighting_class=new.lighting_class, minima=others + [m],
+                       # changed published values are no longer the verified ones
+                       last_verified=None if changed else o.last_verified)
 
     def _ok(self) -> None:
         try:
@@ -230,14 +274,14 @@ class DispatchFlowPage(QWidget):
         self.alt_list.setMaximumHeight(70)
         v2.addWidget(self.alt_list)
         fl.addWidget(g2)
-        # 3 en-route airports (operator 2026-11-17: EDTO = 120/180 min circles; 60 min circles are NOT EDTO)
-        g3 = QGroupBox("3  En-route airports (EDTO = 120/180 min; 60 min = not EDTO)")
+        # 3 en-route airports (operator 2026-11-17: EDTO = 120 min only for now, no 180; 60 min circles are NOT EDTO)
+        g3 = QGroupBox("3  En-route airports (EDTO = 120 min; 60 min = not EDTO)")
         e3 = QVBoxLayout(g3)
         self.edto_in = QLineEdit()
         self.edto_in.setMaxLength(4)
         self.edto_in.setPlaceholderText("ICAO")
         self.edto_kind = QComboBox()
-        self.edto_kind.addItem("EDTO (120/180)", "EDTO")
+        self.edto_kind.addItem("EDTO (120 min)", "EDTO")
         self.edto_kind.addItem("60 min (not EDTO)", "60 MIN")
         self.edto_from, self.edto_to = QLineEdit(), QLineEdit()
         for w in (self.edto_from, self.edto_to):
@@ -278,9 +322,16 @@ class DispatchFlowPage(QWidget):
         self.ap_table.verticalHeader().setVisible(False)
         self.ap_table.setMinimumHeight(110)
         v5.addWidget(self.ap_table)
-        new_ap = QPushButton("Enter approach for the selected airport...")
+        new_ap = QPushButton("Enter approach...")
+        new_ap.setToolTip("Enter a new approach for the selected airport.")
         new_ap.clicked.connect(self._enter_approach)
-        v5.addWidget(new_ap)
+        edit_ap = QPushButton("Edit approach...")
+        edit_ap.setToolTip("Edit the approach chosen for the selected airport.")
+        edit_ap.clicked.connect(self._edit_approach)
+        del_ap = QPushButton("Delete approach")
+        del_ap.setToolTip("Delete the approach chosen for the selected airport from the Approach Minima Database.")
+        del_ap.clicked.connect(self._delete_approach)
+        v5.addLayout(self._hl(new_ap, edit_ap, del_ap))
         fl.addWidget(g5)
         run = QPushButton("Calculate")
         run.setObjectName("Primary")
@@ -485,6 +536,60 @@ class DispatchFlowPage(QWidget):
             return
         self._refresh_airports(select=(icao, cid))
         self.main.status(f"{icao}: {dlg.chart.label} saved in the Approach Minima Database.")
+
+    def _selected_chart(self, action: str) -> Optional[tuple[str, ApproachChart]]:
+        """(icao, chart) chosen in step 5 for the selected airport. If 'All saved approaches' is chosen and the
+        airport has exactly one, that one; otherwise the dispatcher is asked to choose it."""
+        r = self.ap_table.currentRow()
+        if r < 0:
+            QMessageBox.information(self, "Approach", "Select the airport in the table first.")
+            return None
+        icao = self.ap_table.item(r, 0).text()
+        a = self.services.repo.get_airport(icao)
+        charts = a.charts if a and not a.reference_stub else []
+        if not charts:
+            QMessageBox.information(self, "Approach", f"{icao}: no saved approach - use 'Enter approach...'.")
+            return None
+        data = str(self.ap_table.cellWidget(r, 2).currentData() or "")
+        if data.startswith("chart:"):
+            ch = next((c for c in charts if str(c.id) == data.split(":")[1]), None)
+        else:
+            ch = charts[0] if len(charts) == 1 else None
+        if ch is None:
+            QMessageBox.information(self, "Approach", f"{icao} has {len(charts)} saved approaches - choose the one "
+                                    f"to {action} in the Approach column first.")
+            return None
+        return icao, ch
+
+    def _edit_approach(self) -> None:
+        sel = self._selected_chart("edit")
+        if sel is None:
+            return
+        icao, ch = sel
+        a = self.services.repo.get_airport(icao)
+        vu, ru = a.unit_defaults if a else ("M", "M")
+        dlg = ApproachEntryDialog(icao, vu, self, rvr_unit=ru, chart=ch)
+        if not dlg.exec() or dlg.chart is None:
+            return
+        try:
+            cid = self.services.repo.save_chart(dlg.chart)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Approach", f"Not saved: {exc}")
+            return
+        self._refresh_airports(select=(icao, cid))
+        self.main.status(f"{icao}: {dlg.chart.label} updated in the Approach Minima Database.")
+
+    def _delete_approach(self) -> None:
+        sel = self._selected_chart("delete")
+        if sel is None:
+            return
+        icao, ch = sel
+        if QMessageBox.question(self, "Delete approach", f"Delete {icao} {ch.label} from the Approach Minima "
+                                "Database?") != QMessageBox.StandardButton.Yes:
+            return
+        self.services.repo.delete_chart(ch.id)
+        self._refresh_airports()
+        self.main.status(f"{icao}: {ch.label} deleted.")
 
     # ------------------------------------------------------------------ run
     def build_flight(self) -> tuple[Flight, list[str]]:

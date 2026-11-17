@@ -133,7 +133,11 @@ def flow_row(a: AirportAssessment) -> FlowRow:
             if apc.status == Status.INVALID:
                 block(apc, "Approach")
             elif not a.flags.get("minima_calc") or not pm:
-                other(Status.UNKNOWN, "No approach minima - choose or enter the approach for this airport.")
+                dropped = [f"{x['approach']}: " + "; ".join(x["remarks"]) for x in a.approach_rows
+                           if x["status"] not in (Status.VALID.value, Status.CONDITIONAL.value) and x["remarks"]]
+                other(Status.UNKNOWN, "No usable approach for the planning minima" + (" - " + " | ".join(dropped)
+                      if dropped else " - choose or enter the approach for this airport.")
+                      + (" Choose another approach in step 5 or correct the entry." if dropped else ""))
         for c in calc:  # review flags of the landing-minima layer (penalties, OM-A cases not defined)
             if c["status"] == Status.UNKNOWN.value:
                 for x in c["reasons"]:

@@ -223,12 +223,15 @@ See git history and `docs/ARCHITECTURE.md`.
 - **US EDTO airport:** EDTO minima first, then the USA table (p.345) on top. Example ILS DH 200 / VIS 1/2 SM: EDTO
   400 ft / 1605 m -> USA one facility 800 ft / 3205 m. CAT II/III rows (fixed values): higher of EDTO result and row.
   Shown as "EDTO + USA table".
-- **60-min en-route airports (not EDTO):** step 3 is now "En-route airports" with a type per airport: EDTO (120/180)
+- **60-min en-route airports (not EDTO):** step 3 is now "En-route airports" with a type per airport: EDTO (120 min only for now - operator 2026-11-17, no 180)
   or 60 min. 60-min airports have their own WX window and role (60 MIN), are not part of the EDTO GO / NO-GO, and use
   Canada -> Canada table, USA -> USA table; elsewhere the published minima, no additions (Q30 closed).
 - **Circling (Q31):** the Israir +500 ft (10.1.5.2.1) now applies to every circling approach, with EDTO / USA /
   Canada additions on top. MDH 700: EDTO 1900 ft / 6500 m (was 1400 ft), USA 1900 ft / 6600 m, Canada 1800 ft / 6609 m.
-- USA / Canada tables note when only an RVR was entered (the table adds to the visibility minimum). 224 tests.
+- **Dispatch Flow step 5: Edit / Delete approach.** The dialog opens filled with the saved chart; the same chart is
+  updated (other aircraft categories, TDZE, remarks kept). Changed minima / runway / OM-A row clear 'last verified'.
+  An approach to a runway that is not in the runway data now says so (was: 'missing data').
+- USA / Canada tables note when only an RVR was entered (the table adds to the visibility minimum). 226 tests.
 
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.
