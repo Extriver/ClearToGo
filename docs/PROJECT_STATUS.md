@@ -251,6 +251,14 @@ See git history and `docs/ARCHITECTURE.md`.
   the briefing box. The board opens on the most serious airport (not suitable, then insufficient data).
 - Widgets in `ui/route_board.py`; colours from the palette (Day / Night).
 
+### Done in stage 12b (saved flights)
+- Dispatch Flow saves each flight on Calculate (table `flow_flights`: all inputs incl. pasted briefing and approach
+  selections + latest result). "New flight" starts a new one; earlier flights stay saved.
+- Step 4 split into a TAF box and a NOTAM box (each for all airports; NIL = checked, none); NOTAMs can be imported
+  from a .txt file (UTF-8 / Windows-1252), appended to the box. Both boxes are saved with the flight.
+- Dashboard "Flights (Dispatch Flow)": Open / double-click reopens a flight in Dispatch Flow (inputs restored,
+  recalculated); recalculating updates the same flight; Delete removes it. Flight no. field added.
+
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.
 - **Airport data:** 238 authorised airports have no runway/approach/RFF data in the database yet.

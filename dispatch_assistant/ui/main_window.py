@@ -154,7 +154,12 @@ class MainWindow(QMainWindow):
     def navigate(self, name: str) -> None:
         for i, (n, _) in enumerate(NAV):
             if n == name:
-                self.nav.setCurrentRow(i)
+                if self.nav.currentRow() == i:  # already on that page: refresh it (e.g. Dashboard flight list)
+                    page = self.pages[i]
+                    if hasattr(page, "refresh"):
+                        page.refresh()
+                else:
+                    self.nav.setCurrentRow(i)
                 return
 
     def page(self, name: str):

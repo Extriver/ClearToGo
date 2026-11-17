@@ -4,7 +4,16 @@ from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
 
-from PySide6.QtWidgets import QGridLayout, QGroupBox, QLabel, QListWidget, QPushButton, QVBoxLayout, QWidget
+from PySide6.QtWidgets import (
+    QGridLayout,
+    QGroupBox,
+    QLabel,
+    QListWidget,
+    QMessageBox,
+    QPushButton,
+    QVBoxLayout,
+    QWidget,
+)
 
 from ...core.enums import VerificationStatus
 from ..widgets import Card, fill_table, hbox, make_table, page_header
@@ -17,13 +26,27 @@ class DashboardPage(QWidget):
         self.main = main
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        new_btn = QPushButton("New flight assessment")
+        new_btn = QPushButton("New flight")
         new_btn.setObjectName("Primary")
-        new_btn.clicked.connect(lambda: self.main.navigate("Flight Assessment"))
+        new_btn.setToolTip("Start a new flight in Dispatch Flow (saved flights stay in the list below).")
+        new_btn.clicked.connect(self._new_flight)
         demo_btn = QPushButton("Run demo scenario")
         demo_btn.clicked.connect(self._run_demo)
         lay.addLayout(hbox(page_header("Dashboard", "Active flight assessments (last 24 h) and outstanding "
                                                     "operational issues."), None, demo_btn, new_btn))
+
+        gf = QGroupBox("Flights (Dispatch Flow) - double-click or Open to reopen and edit")
+        gfl = QVBoxLayout(gf)
+        self.flows = make_table(["Saved (UTC)", "Flight", "Route", "STD", "Result", "EDTO", "#"])
+        self.flows.doubleClicked.connect(self.open_flow)
+        self.flows.setColumnHidden(6, True)  # internal id
+        self.flows.setMinimumHeight(170)
+        gfl.addWidget(self.flows)
+        open_btn, del_btn = QPushButton("Open"), QPushButton("Delete")
+        open_btn.clicked.connect(self.open_flow)
+        del_btn.clicked.connect(self._delete_flow)
+        gfl.addLayout(hbox(open_btn, del_btn, None))
+        lay.addWidget(gf, 3)
 
         grid = QGridLayout()
         self.c_total = Card("Assessments (24 h)")
@@ -61,6 +84,37 @@ class DashboardPage(QWidget):
         g3l.addWidget(self.required)
         lay.addLayout(hbox(g2, g3), 3)
 
+    def _flow_id(self):
+        row = self.flows.currentRow()
+        if row < 0 or self.flows.item(row, 6) is None:
+            return None
+        return int(self.flows.item(row, 6).text())
+
+    def _new_flight(self) -> None:
+        self.main.navigate("Dispatch Flow")
+        self.main.page("Dispatch Flow").new_flight()
+
+    def open_flow(self, *_args) -> None:
+        fid = self._flow_id()
+        if fid is None:
+            return
+        self.main.navigate("Dispatch Flow")
+        self.main.page("Dispatch Flow").load_flow(fid)
+
+    def _delete_flow(self) -> None:
+        fid = self._flow_id()
+        if fid is None:
+            return
+        label = " ".join(self.flows.item(self.flows.currentRow(), c).text() for c in (1, 2)).strip()
+        if QMessageBox.question(self, "Delete flight", f"Delete saved flight {label}?") != \
+                QMessageBox.StandardButton.Yes:
+            return
+        self.services.repo.delete_flow(fid)
+        page = self.main.page("Dispatch Flow")
+        if getattr(page, "flow_id", None) == fid:
+            page.flow_id = None
+        self.refresh()
+
     def _run_demo(self) -> None:
         page = self.main.page("Flight Assessment")
         self.main.navigate("Flight Assessment")
@@ -82,6 +136,13 @@ class DashboardPage(QWidget):
 
     def refresh(self) -> None:
         repo = self.services.repo
+        flows = repo.list_flows(200)
+        fill_table(self.flows, [[f"{f['updated_at']:%d %b %H:%M}" if f["updated_at"] else "",
+                                 f["flight_number"] or "-", f["route"],
+                                 f"{f['std']:%d %b %H%MZ}" if f["std"] else "",
+                                 (f"{f['result'].get('suitable', 0)} suitable / {f['result'].get('not_suitable', 0)} "
+                                  f"not / {f['result'].get('insufficient', 0)} no data") if f["result"] else "",
+                                 f["result"].get("edto", "") if f["result"] else "", f["id"]] for f in flows])
         rows = repo.list_assessments(500)
         cutoff = datetime.now(timezone.utc) - timedelta(hours=24)
         recent = [r for r in rows if r["created_at"] and r["created_at"] >= cutoff]

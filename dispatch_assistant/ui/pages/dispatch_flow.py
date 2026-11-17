@@ -15,6 +15,7 @@ from typing import Optional
 
 from PySide6.QtCore import QDate, QDateTime, Qt, QTime
 from PySide6.QtWidgets import (
+    QFileDialog,
     QCheckBox,
     QComboBox,
     QDateTimeEdit,
@@ -237,6 +238,8 @@ class DispatchFlowPage(QWidget):
         self.services = services
         self.main = main
         self.rows, self.last, self.sel = [], None, -1
+        self.flow_id: Optional[int] = None  # saved Dispatch Flow flight being edited (None = new)
+        self._restore: dict[str, str] = {}  # approach selections to restore when a saved flight is opened
         self.cards: list[AirportCard] = []
         root = QVBoxLayout(self)
         root.setContentsMargins(0, 0, 0, 0)
@@ -262,9 +265,13 @@ class DispatchFlowPage(QWidget):
             box.addWidget(v)
             hl.addLayout(box)
             self.kv[key] = v
+        self.new_btn = QPushButton("New flight")
+        self.new_btn.setToolTip("Clear the current flight and start a new one (saved approaches are kept).")
+        self.new_btn.clicked.connect(self.new_flight)
+        hl.addWidget(self.new_btn)
         self.edit_btn = QPushButton("Edit flight")
         self.edit_btn.clicked.connect(lambda: self.open_drawer())
-        self.paste_btn = QPushButton("Paste briefing")
+        self.paste_btn = QPushButton("Paste TAF / NOTAM")
         self.paste_btn.clicked.connect(lambda: self.open_drawer(self.wx))
         hl.addWidget(self.edit_btn)
         hl.addWidget(self.paste_btn)
@@ -360,6 +367,10 @@ class DispatchFlowPage(QWidget):
         self.std.setToolTip("Departure time used (ETD if known, otherwise STD), UTC.")
         self.sta.setToolTip("Arrival time used (ETA if known, otherwise STA), UTC. Destination alternates: +/- 1 h.")
         self.inexp = QCheckBox("Inexperienced captain (OM-A 6.1.4)")
+        self.flight_no = QLineEdit()
+        self.flight_no.setMaxLength(12)
+        self.flight_no.setPlaceholderText("e.g. 6H123 (optional)")
+        f1.addRow("Flight no.", self.flight_no)
         f1.addRow("Departure", self.dep)
         f1.addRow("Destination", self.dest)
         f1.addRow("Aircraft / reg", self._hb(self.aircraft, self.reg))
@@ -409,14 +420,27 @@ class DispatchFlowPage(QWidget):
         self.edto_table.itemChanged.connect(lambda _i: self._refresh_airports())
         e3.addWidget(self.edto_table)
         fl.addWidget(g3)
-        # 4 weather
-        g4 = QGroupBox("4  TAF and NOTAMs (paste everything, all airports)")
+        # 4 TAF and NOTAM - separate boxes (operator 2026-11-17)
+        g4 = QGroupBox("4  TAF and NOTAM (each box: all airports)")
         v4 = QVBoxLayout(g4)
+        v4.addWidget(QLabel("TAF"))
         self.wx = QPlainTextEdit()
-        self.wx.setPlaceholderText("TAF / NOTAM - any order, several airports. Company format (header, SA, FT) is "
-                                   "understood. Only the TAF is used; METARs (SA) in the paste are ignored.")
+        self.wx.setPlaceholderText("TAFs - several airports, any order. Company format (header, runway line, FT) is "
+                                   "understood. METARs (SA) are ignored - only the TAF is used.")
         self.wx.setMinimumHeight(110)
         v4.addWidget(self.wx)
+        v4.addWidget(QLabel("NOTAM"))
+        self.notam_box = QPlainTextEdit()
+        self.notam_box.setPlaceholderText("NOTAMs - several airports, any order (assigned by their A) location). "
+                                          "Leave empty if not checked; type NIL only if checked and none exist.")
+        self.notam_box.setMinimumHeight(90)
+        v4.addWidget(self.notam_box)
+        imp = QPushButton("Import NOTAMs from .txt file...")
+        imp.setToolTip("Load a text file with the NOTAMs (several airports). Added below what is already in the box.")
+        imp.clicked.connect(self._import_notams)
+        clr = QPushButton("Clear NOTAMs")
+        clr.clicked.connect(self.notam_box.clear)
+        v4.addLayout(self._hl(imp, clr))
         fl.addWidget(g4)
         # 5 approaches
         g5 = QGroupBox("5  Approach per airport")
@@ -522,6 +546,41 @@ class DispatchFlowPage(QWidget):
                 self.aircraft.setCurrentIndex(i)
                 return
 
+    @staticmethod
+    def read_text_file(path: str) -> str:
+        """Read a NOTAM text file (UTF-8 with or without BOM; falls back to Windows-1252 / Latin-1)."""
+        raw = open(path, "rb").read()
+        for enc in ("utf-8-sig", "cp1252", "latin-1"):
+            try:
+                return raw.decode(enc).replace("\r\n", "\n").replace("\r", "\n")
+            except UnicodeDecodeError:
+                continue
+        return raw.decode("latin-1", errors="replace")
+
+    def import_notam_file(self, path: str) -> int:
+        """Add the file's text to the NOTAM box. Returns the number of NOTAMs recognised in the file."""
+        from ...parsers.briefing import _blocks
+        text = self.read_text_file(path).strip()
+        if not text:
+            return 0
+        cur = self.notam_box.toPlainText().strip()
+        self.notam_box.setPlainText(f"{cur}\n\n{text}" if cur and cur.upper() != "NIL" else text)
+        return sum(1 for k, _ in _blocks(text) if k == "NOTAM")
+
+    def _import_notams(self) -> None:
+        path, _ = QFileDialog.getOpenFileName(self, "Import NOTAMs", "", "Text files (*.txt);;All files (*)")
+        if not path:
+            return
+        try:
+            n = self.import_notam_file(path)
+        except OSError as exc:
+            QMessageBox.warning(self, "Import NOTAMs", f"Could not read the file:\n{exc}")
+            return
+        self.main.status(f"NOTAMs imported from {path}: {n} NOTAM(s) recognised.")
+        if n == 0:
+            QMessageBox.information(self, "Import NOTAMs", "The file was added to the NOTAM box, but no NOTAM in "
+                                    "ICAO format (e.g. 'A1234/26 NOTAMN') was recognised - check the text.")
+
     def _alternates(self) -> list[str]:
         return [self.alt_list.item(i).text() for i in range(self.alt_list.count())]
 
@@ -601,7 +660,8 @@ class DispatchFlowPage(QWidget):
                     # EDTO: category C minima (OM-A 10.5.1.7.2); 60-min airports: the aircraft category
             else:
                 combo.addItem("No approach saved - use 'Enter approach...'", "none")
-            want = select[1] if select and select[0] == icao else keep.get(icao + role)
+            want = select[1] if select and select[0] == icao else keep.get(icao + role,
+                                                                           self._restore.get(icao + role))
             if want is not None:
                 i = combo.findData(want if not isinstance(want, int) else f"chart:{want}")
                 if i >= 0:
@@ -733,7 +793,7 @@ class DispatchFlowPage(QWidget):
             snap = chart_snapshot(ch, "C" if role == "EDTO" else self._cat(), a.elevation_ft) if ch else None
             if snap and icao not in planned:
                 planned[icao] = snap
-        fl = Flight(flight_number="FLOW", flight_date=etd.date(), departure=self.dep.text().strip().upper(),
+        fl = Flight(flight_number=self.flight_no.text().strip().upper() or "FLOW", flight_date=etd.date(), departure=self.dep.text().strip().upper(),
                     destination=self.dest.text().strip().upper(), alternates=self._alternates(),
                     registration=self.reg.text().strip().upper(), aircraft_type=self.aircraft.currentData() or "",
                     etd=etd, eta=eta, std=etd, sta=eta, times_basis="STD/STA",
@@ -750,13 +810,18 @@ class DispatchFlowPage(QWidget):
         codes = list(dict.fromkeys([fl.departure, fl.destination] + fl.alternates + fl.edto_alternates
                                    + fl.enroute_alternates))
         now = datetime.now(UTC)
-        res = split_briefing(self.wx.toPlainText(), codes, now)
+        wx = split_briefing(self.wx.toPlainText(), codes, now)  # TAF box (+ runway lines)
+        nt = split_briefing(self.notam_box.toPlainText(), codes, now)  # NOTAM box
+        nil = self.notam_box.toPlainText().strip().upper() in ("NIL", "NIL NOTAM", "NO NOTAM", "NONE")
         out = {}
-        for c, parts in res.per_airport.items():
-            if any(parts.values()):
-                out[c] = AirportDataInput(c, metar_raw="", taf_raw=parts["taf"],  # TAF only - METARs ignored
-                                          notam_raw=parts["notam"], runways_raw=parts.get("runways", ""),
-                                          entered_at=now)
+        for c in codes:
+            w, n = wx.per_airport.get(c, {}), nt.per_airport.get(c, {})
+            # NOTAMs come from the NOTAM box; one pasted into the TAF box by mistake is still used
+            notams = "\n\n".join(x for x in (n.get("notam", ""), w.get("notam", "")) if x) or ("NIL" if nil else "")
+            taf = w.get("taf", "")
+            if taf or notams or w.get("runways"):
+                out[c] = AirportDataInput(c, metar_raw="", taf_raw=taf,  # TAF only - METARs ignored
+                                          notam_raw=notams, runways_raw=w.get("runways", ""), entered_at=now)
         return out
 
     def run(self) -> None:
@@ -775,6 +840,78 @@ class DispatchFlowPage(QWidget):
         self.rows = flow_summary(fa)
         self._show_rows()
         self.close_drawer()
+        self._save_flow()
+
+    # ------------------------------------------------------------------ saved flights (Dashboard: reopen / edit)
+    def flow_state(self) -> dict:
+        """Everything the dispatcher entered, to reopen the flight later."""
+        return {
+            "flight_no": self.flight_no.text().strip().upper(), "dep": self.dep.text().strip().upper(),
+            "dest": self.dest.text().strip().upper(), "aircraft": self.aircraft.currentData() or "",
+            "reg": self.reg.text().strip().upper(), "std": _from_qdt(self.std.dateTime()).isoformat(),
+            "sta": _from_qdt(self.sta.dateTime()).isoformat(), "inexperienced": self.inexp.isChecked(),
+            "alternates": self._alternates(), "enroute": [list(e) for e in self._edto_rows()],
+            "briefing": self.wx.toPlainText(), "notams": self.notam_box.toPlainText(),
+            "approaches": {self.ap_table.item(r, 0).text() + self.ap_table.item(r, 1).text():
+                           self.ap_table.cellWidget(r, 2).currentData() for r in range(self.ap_table.rowCount())},
+        }
+
+    def _save_flow(self) -> None:
+        from ...core.enums import Status
+        st = [r.status for r in self.rows]
+        edto = [r for r in self.rows if r.role == "EDTO"]
+        result = {"suitable": sum(s in (Status.VALID, Status.CONDITIONAL) for s in st),
+                  "not_suitable": sum(s == Status.INVALID for s in st),
+                  "insufficient": sum(s == Status.UNKNOWN for s in st),
+                  "edto": ("" if not edto else "NO-GO" if any(r.status == Status.INVALID for r in edto)
+                           else "NOT CONFIRMED" if any(r.status == Status.UNKNOWN for r in edto) else "GO"),
+                  "airports": [[r.icao, r.role, r.result] for r in self.rows]}
+        try:
+            self.flow_id = self.services.repo.save_flow(self.flow_id, self.flow_state(), result)
+            self.main.status(f"Flight saved ({self.flight_no.text().strip() or 'no flight no.'} "
+                             f"{self.dep.text().strip()}-{self.dest.text().strip()}) - reopen it from the Dashboard.")
+        except Exception as exc:  # saving must never hide the result
+            self.main.status(f"Flight NOT saved: {exc}")
+
+    def load_flow(self, flow_id: int, calculate: bool = True) -> bool:
+        """Open a saved flight for editing (Dashboard). Recalculates with the saved inputs."""
+        st = self.services.repo.get_flow(flow_id)
+        if st is None:
+            return False
+        self.new_flight(confirm=False, open_drawer=False)
+        self.flight_no.setText(st.get("flight_no", ""))
+        self.dep.setText(st.get("dep", ""))
+        self.dest.setText(st.get("dest", ""))
+        i = self.aircraft.findData(st.get("aircraft", ""))
+        if i >= 0:
+            self.aircraft.setCurrentIndex(i)
+        self.reg.setText(st.get("reg", ""))
+        for key, w in (("std", self.std), ("sta", self.sta)):
+            if st.get(key):
+                d = datetime.fromisoformat(st[key])
+                w.setDateTime(QDateTime(QDate(d.year, d.month, d.day), QTime(d.hour, d.minute)))
+        self.inexp.setChecked(bool(st.get("inexperienced")))
+        for a in st.get("alternates", []):
+            self.alt_list.addItem(a)
+        self.edto_table.blockSignals(True)
+        for icao, kind, frm, to in st.get("enroute", []):
+            r = self.edto_table.rowCount()
+            self.edto_table.insertRow(r)
+            for col, val in enumerate((icao, kind, frm, to)):
+                it = QTableWidgetItem(val)
+                if col == 1:
+                    it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+                self.edto_table.setItem(r, col, it)
+        self.edto_table.blockSignals(False)
+        self.wx.setPlainText(st.get("briefing", ""))
+        self.notam_box.setPlainText(st.get("notams", ""))
+        self._restore = dict(st.get("approaches", {}))
+        self._refresh_airports()
+        self._restore = {}
+        self.flow_id = flow_id
+        if calculate and self.dep.text() and self.dest.text():
+            self.run()
+        return True
 
     # ------------------------------------------------------------------ drawer
     def resizeEvent(self, e) -> None:  # noqa: N802 - Qt API
@@ -797,6 +934,47 @@ class DispatchFlowPage(QWidget):
     def close_drawer(self) -> None:
         self.drawer.hide()
         self.shade.hide()
+
+    def _has_flight(self) -> bool:
+        return bool(self.last or self.dep.text().strip() or self.dest.text().strip() or self.alt_list.count()
+                    or self.edto_table.rowCount() or self.wx.toPlainText().strip()
+                    or self.notam_box.toPlainText().strip())
+
+    def new_flight(self, confirm: bool = True, open_drawer: bool = True) -> None:
+        """Clear every input and result and open the flight entry. Saved approaches / airports are kept."""
+        if confirm and self._has_flight() and QMessageBox.question(
+                self, "New flight", "Start a new flight?\n(The current flight is kept in the Dashboard if it was "
+                                    "calculated; saved approaches are kept.)"
+        ) != QMessageBox.StandardButton.Yes:
+            return
+        for w in (self.flight_no, self.dep, self.dest, self.reg, self.alt_in, self.edto_in, self.edto_from,
+                  self.edto_to):
+            w.clear()
+        self.flow_id = None  # the previous flight stays saved; Calculate will save this one as a new flight
+        self.wx.clear()
+        self.notam_box.clear()
+        self.inexp.setChecked(False)
+        self.alt_list.clear()
+        self.edto_table.setRowCount(0)
+        self.ap_table.setRowCount(0)
+        fresh_std, fresh_sta = _dt_edit(10), _dt_edit(14)
+        self.std.setDateTime(fresh_std.dateTime())
+        self.sta.setDateTime(fresh_sta.dateTime())
+        self.rows, self.last = [], None
+        self.route_lbl.setText("Dispatch Flow")
+        for v in self.kv.values():
+            v.setText("-")
+        self.verdict_lbl.setText("")
+        self.summary.setText("Press Edit flight to enter the flight.")
+        for lab in (self.d_title, self.d_sub):
+            lab.setText("")
+        self.d_action.hide()
+        self.d_enter.setVisible(False)
+        self.d_edit.setVisible(False)
+        self.detail.clear()
+        self._empty_state()
+        if open_drawer:
+            self.open_drawer(self.dep)
 
     # ------------------------------------------------------------------ board
     def _clear_strip(self) -> None:

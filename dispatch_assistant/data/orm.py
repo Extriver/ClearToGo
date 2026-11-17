@@ -218,6 +218,20 @@ class FlightRow(Base):
     planned_approaches: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, info={"json": "object"})
 
 
+class FlowFlightRow(Base):
+    """A Dispatch Flow flight: everything the dispatcher entered + the latest result (reopen / edit)."""
+
+    __tablename__ = "flow_flights"
+    id: Mapped[int] = mapped_column(primary_key=True)
+    created_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    updated_at: Mapped[datetime] = mapped_column(DateTime(timezone=True), index=True)
+    flight_number: Mapped[str] = mapped_column(String(12), default="")
+    route: Mapped[str] = mapped_column(String(40), default="")
+    std: Mapped[Optional[datetime]] = mapped_column(DateTime(timezone=True), nullable=True)
+    state: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, info={"json": "object"})
+    result: Mapped[dict[str, Any]] = mapped_column(JSON, default=dict, info={"json": "object"})
+
+
 class OperationalDataRow(Base):
     """Raw METAR/TAF/NOTAM text as entered or retrieved (always retained)."""
 

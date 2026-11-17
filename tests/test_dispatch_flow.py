@@ -329,3 +329,173 @@ def test_flow_shows_converted_minima_without_taf(qapp, tmp_path, monkeypatch):
     assert rows["KBOS"].result == "INSUFFICIENT DATA" and any("TAF" in w for w in rows["KBOS"].why)
     assert rows["KBOS"].wx_result == "WX NOT ASSESSED" and rows["KBOS"].other_status != Status.UNKNOWN
     win.close()
+
+
+def test_new_flight_clears_everything(qapp, tmp_path, monkeypatch):
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    services = Services(tmp_path / "new.db")
+    services.repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
+    services.repo.save_chart(_chart("KBOS", "04R", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG")
+    p.dest.setText("LCLK")
+    p.reg.setText("4X-BAK")
+    p.alt_in.setText("KBOS")
+    p._add_alt()
+    p.wx.setPlainText("TAF LLBG 161100Z 1612/1718 29010KT 9999 FEW030=")
+    p.run()
+    assert p.rows and p.last is not None
+    # 'No' keeps the flight
+    monkeypatch.setattr(df.QMessageBox, "question", lambda *a, **k: df.QMessageBox.StandardButton.No)
+    p.new_flight()
+    assert p.dep.text() == "LLBG" and p.rows
+    # 'Yes' clears inputs and results
+    monkeypatch.setattr(df.QMessageBox, "question", lambda *a, **k: df.QMessageBox.StandardButton.Yes)
+    p.new_flight()
+    assert (p.dep.text(), p.dest.text(), p.reg.text(), p.wx.toPlainText()) == ("", "", "", "")
+    assert p.alt_list.count() == 0 and p.edto_table.rowCount() == 0 and p.ap_table.rowCount() == 0
+    assert p.rows == [] and p.last is None and p.route_lbl.text() == "Dispatch Flow"
+    assert all(v.text() == "-" for v in p.kv.values())
+    assert len(services.repo.get_airport("KBOS").charts) == 1  # saved approaches are kept
+    win.close()
+
+
+def test_flights_are_saved_and_reopened_from_dashboard(qapp, tmp_path, monkeypatch):
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dashboard as dash_mod
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    monkeypatch.setattr(df.QMessageBox, "question", lambda *a, **k: df.QMessageBox.StandardButton.Yes)
+    monkeypatch.setattr(dash_mod.QMessageBox, "question", lambda *a, **k: dash_mod.QMessageBox.StandardButton.Yes)
+    services = Services(tmp_path / "saved.db")
+    services.repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
+    cid = services.repo.save_chart(_chart("KBOS", "04R", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+
+    # flight 1
+    p.flight_no.setText("6H101")
+    p.dep.setText("LLBG")
+    p.dest.setText("KJFK")
+    p.alt_in.setText("KBOS")
+    p._add_alt()
+    combo = p.ap_table.cellWidget(1, 2)  # KBOS row
+    combo.setCurrentIndex(combo.findData(f"chart:{cid}"))
+    p.wx.setPlainText("TAF KBOS 161100Z 1612/1718 04012KT 1SM BR OVC004=")
+    p.run()
+    first = p.flow_id
+    assert first is not None
+
+    # new flight: flight 1 stays saved, flight 2 saved separately
+    p.new_flight()
+    assert p.flow_id is None and p.dep.text() == ""
+    p.flight_no.setText("6H202")
+    p.dep.setText("LLBG")
+    p.dest.setText("LCLK")
+    p.run()
+    assert p.flow_id not in (None, first)
+    flows = services.repo.list_flows()
+    assert {f["flight_number"] for f in flows} == {"6H101", "6H202"}
+
+    # dashboard lists both; reopen flight 1 -> inputs restored, approach selection restored
+    win.navigate("Dashboard")
+    d = win.page("Dashboard")
+    rows = {d.flows.item(r, 1).text(): r for r in range(d.flows.rowCount())}
+    assert set(rows) == {"6H101", "6H202"}
+    d.flows.selectRow(rows["6H101"])
+    d.open_flow()
+    assert p.flow_id == first and p.flight_no.text() == "6H101" and p.dest.text() == "KJFK"
+    assert p._alternates() == ["KBOS"] and "KBOS" in p.wx.toPlainText()
+    assert p.ap_table.cellWidget(1, 2).currentData() == f"chart:{cid}"
+    # edit + recalculate updates the same saved flight (no duplicate)
+    p.dest.setText("KEWR")
+    p._refresh_airports()
+    p.run()
+    flows = services.repo.list_flows()
+    assert len(flows) == 2 and any(f["route"] == "LLBG-KEWR" and f["id"] == first for f in flows)
+
+    # delete from the dashboard
+    win.navigate("Dashboard")
+    rows = {d.flows.item(r, 1).text(): r for r in range(d.flows.rowCount())}
+    d.flows.selectRow(rows["6H202"])
+    d._delete_flow()
+    assert [f["flight_number"] for f in services.repo.list_flows()] == ["6H101"]
+    win.close()
+
+
+def test_separate_taf_and_notam_boxes(qapp, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    services = Services(tmp_path / "boxes.db")
+    services.repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG")
+    p.dest.setText("KBOS")
+    now = datetime.now(timezone.utc)
+    p.wx.setPlainText("TAF KBOS 161100Z 1612/1718 04012KT P6SM BKN030=")
+    p.notam_box.setPlainText(f"A0001/26 NOTAMN\nQ) KZBW/QICAS/I/NBO/A/000/999/\nA) KBOS "
+                             f"B) {now - timedelta(days=1):%y%m%d%H%M} C) {now + timedelta(days=5):%y%m%d%H%M}\n"
+                             "E) ILS RWY 04R U/S")
+    fl, _ = p.build_flight()
+    inputs = p.build_inputs(fl)
+    assert "ILS RWY 04R U/S" in inputs["KBOS"].notam_raw and "TAF" not in inputs["KBOS"].notam_raw
+    assert inputs["KBOS"].taf_raw.startswith("TAF KBOS") and "NOTAMN" not in inputs["KBOS"].taf_raw
+    # NIL in the NOTAM box = checked, none exist (for every airport)
+    p.notam_box.setPlainText("NIL")
+    assert p.build_inputs(fl)["LLBG"].notam_raw == "NIL"
+    # both boxes are saved with the flight and restored when reopened
+    p.notam_box.setPlainText("A0002/26 NOTAMN\nA) KBOS B) 2611160000 C) PERM\nE) TWY B CLSD")
+    p.run()
+    fid = p.flow_id
+    p.new_flight(confirm=False, open_drawer=False)
+    assert p.notam_box.toPlainText() == ""
+    p.load_flow(fid, calculate=False)
+    assert "TWY B CLSD" in p.notam_box.toPlainText() and p.wx.toPlainText().startswith("TAF KBOS")
+    win.close()
+
+
+def test_import_notams_from_txt(qapp, tmp_path, monkeypatch):
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+
+    notams = ("A0001/26 NOTAMN\r\nQ) KZBW/QICAS/I/NBO/A/000/999/\r\nA) KBOS B) 2611160000 C) 2611250000\r\n"
+              "E) ILS RWY 04R U/S\r\n\r\nB0002/26 NOTAMN\r\nQ) CZUL/QMXLC/IV/M/A/000/999/\r\nA) CYYR "
+              "B) 2611160000 C) PERM\r\nE) TWY C CLSD \u2013 WIP\r\n")
+    f1 = tmp_path / "notams_utf8.txt"
+    f1.write_bytes(notams.encode("utf-8-sig"))  # UTF-8 with BOM, Windows line ends
+    f2 = tmp_path / "notams_ansi.txt"
+    f2.write_bytes("C0003/26 NOTAMN\nA) KJFK B) 2611160000 C) PERM\nE) RWY 13L/31R CLSD \u2013 WIP".encode("cp1252"))
+    win = MainWindow(Services(tmp_path / "imp.db"))
+    p = win.page("Dispatch Flow")
+    assert p.import_notam_file(str(f1)) == 2
+    assert p.notam_box.toPlainText().startswith("A0001/26 NOTAMN") and "\r" not in p.notam_box.toPlainText()
+    assert p.import_notam_file(str(f2)) == 1  # appended
+    text = p.notam_box.toPlainText()
+    assert "ILS RWY 04R U/S" in text and "RWY 13L/31R CLSD \u2013 WIP" in text
+    # the button path (file dialog) uses the same import
+    monkeypatch.setattr(df.QFileDialog, "getOpenFileName", lambda *a, **k: (str(f2), ""))
+    p.notam_box.clear()
+    p._import_notams()
+    assert p.notam_box.toPlainText().startswith("C0003/26")
+    # imported NOTAMs reach their airports
+    p.dep.setText("LLBG")
+    p.dest.setText("KJFK")
+    fl, _ = p.build_flight()
+    assert "RWY 13L/31R CLSD" in p.build_inputs(fl)["KJFK"].notam_raw
+    win.close()

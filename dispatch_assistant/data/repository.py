@@ -35,6 +35,7 @@ from .orm import (
     ApprovalListRow,
     ApproachChartRow,
     ApproachRow,
+    FlowFlightRow,
     AssessmentRow,
     ChartMinimaRow,
     FlightRow,
@@ -379,6 +380,42 @@ class Repository:
                 row.last_verified = when or _now().date()
                 row.needs_verification = False
                 row.updated_at = _now()
+
+    # ---------------------------------------------------------------- Dispatch Flow flights (reopen / edit)
+
+    def save_flow(self, flow_id: Optional[int], state: dict, result: dict) -> int:
+        """Insert (flow_id None) or update a Dispatch Flow flight. Returns its id."""
+        with self.db.session() as s:
+            row = s.get(FlowFlightRow, flow_id) if flow_id else None
+            if row is None:
+                row = FlowFlightRow(created_at=_now())
+                s.add(row)
+            row.updated_at = _now()
+            row.flight_number = (state.get("flight_no") or "")[:12]
+            row.route = f"{state.get('dep', '')}-{state.get('dest', '')}"[:40]
+            row.std = datetime.fromisoformat(state["std"]) if state.get("std") else None
+            row.state = dict(state)
+            row.result = dict(result)
+            s.flush()
+            return row.id
+
+    def list_flows(self, limit: int = 200) -> list[dict[str, Any]]:
+        with self.db.session() as s:
+            rows = s.scalars(select(FlowFlightRow).order_by(FlowFlightRow.updated_at.desc()).limit(limit)).all()
+            return [{"id": r.id, "created_at": _aware(r.created_at), "updated_at": _aware(r.updated_at),
+                     "flight_number": r.flight_number, "route": r.route, "std": _aware(r.std),
+                     "result": dict(r.result or {})} for r in rows]
+
+    def get_flow(self, flow_id: int) -> Optional[dict[str, Any]]:
+        with self.db.session() as s:
+            r = s.get(FlowFlightRow, flow_id)
+            return dict(r.state or {}) if r else None
+
+    def delete_flow(self, flow_id: int) -> None:
+        with self.db.session() as s:
+            r = s.get(FlowFlightRow, flow_id)
+            if r:
+                s.delete(r)
 
     def delete_airport(self, icao: str) -> None:
         with self.db.session() as s:
