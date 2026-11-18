@@ -1363,7 +1363,7 @@ class DispatchFlowPage(QWidget):
             note = escape(o["plain_reason"]) + (f" <span style='color:{muted};'>({escape(', '.join(o['tags']))})"
                                                 "</span>" if o["tags"] else "")
             edit = f"<a href='edit:{cid}' style='color:{accent};'>Edit</a>" if cid else ""
-            status_link = (f"<a href='why:{k}' style='color:{col};'><b>{escape(st)}</b></a>"
+            status_link = (f"<a href='why:{k}' style='color:{col}; text-decoration:none;'><b>{escape(st)}</b></a>"
                            f" <span style='color:{muted}; font-size:small;'>&#9432;</span>")
             rows.append(f"<tr><td>{name}</td><td>{escape(mins)}</td><td style='color:{col};'>{status_link}"
                         + (f"<br><span style='color:{muted};'>{note}</span>" if note else "") + f"</td><td>{edit}</td></tr>")
