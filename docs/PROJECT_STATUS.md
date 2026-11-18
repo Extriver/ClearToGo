@@ -308,6 +308,37 @@ See git history and `docs/ARCHITECTURE.md`.
 - **Full NOTAM:** every NOTAM in the Dispatch Flow list has a 'Full NOTAM' link ('Read more' when the text was
   shortened) that opens the complete NOTAM as pasted (all fields), readable and copyable.
 
+### Done in stage 12d (flow layout, aircraft type, chart notes)
+- Centre panel: coloured box = one line (what decided the result + "open Checks"); TAF / NOTAMs (n) / Checks (n)
+  as tabs so each list has the full height; identical reasons from several approaches shown once.
+- Dispatch Flow never offers the fictional demo aircraft; the registration decides the type (OM-A 2.3.3 fleet
+  list), also for flights saved earlier with a demo type.
+- FAA procedure NOTAMs (IAP / SID / STAR / ODP) and chart notes ("FOR INOPERATIVE ALS, INCREASE ...",
+  "WHEN ALS INOP ...") are no longer read as equipment outages (they had added false ALS / RVR penalties).
+
+### Done in stage 12e (lights serviceable unless NOTAM, penalty transparency)
+- OPR-LGT-001 (operator 2026-11-18): lights present and serviceable unless NOTAM -> full facilities when the class is
+  not entered; NOTAM outages add the OM-A penalty to that runway; the best other usable runway is planned instead.
+- "How the minimum was built" always shows step 3 (NOTAM equipment out: the penalties with reason and NOTAM, or
+  "none" / "not checked - NOTAMs not provided"); the list of all saved approaches is gone - only approaches not used
+  because of a NOTAM penalty are named, with the runway used instead.
+- Approaches tab (centre panel): every saved approach of the airport with chart, landing minimum and status for the flight
+  (USED / usable / NOT USABLE + reason: runway closed, ILS U/S, wind, minima incomplete) and an Edit link;
+  'Edit approach...' opens it when several approaches exist. Same-name approaches get their chart ref / entry
+  number in the label (`charts.chart_labels`) so they are never mixed.
+- Click an approach in the Approaches tab to use it for the flight (recalculated); every approach is still evaluated and listed,
+  the planning minima must come from the chosen one (if it cannot be used the result says so - no silent switch);
+  'Back to automatic (best approach)'. Same for a saved approach chosen in step 5 (`flags['forced_approach']`).
+
+### Done in stage 12f (approaches tab, Checked boxes)
+- Approaches tab: green "Recommended: <approach> - lowest minimum and the wind allows runway X; the TAF meets it"
+  (or "Your choice ... Recommended: ..."); one simple line per approach (Recommended / Usable / Not usable + plain
+  reason); click the status for the calculation behind it; click the name to use that approach; Edit link.
+- Checks tab: each 'to check' item (incl. each flagged NOTAM separately) has a 'Checked' box. Ticked items no longer
+  count for the airport's result (e.g. SUITABLE (conditions) -> SUITABLE); they are listed as "Checked by you" with
+  the time, can be unticked and are saved with the flight. Reasons for NOT SUITABLE / INSUFFICIENT DATA can never
+  be ticked (`flow_row(..., ack)`, `flow_summary(fa, acks)`).
+
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.
 - **Airport data:** 238 authorised airports have no runway/approach/RFF data in the database yet.

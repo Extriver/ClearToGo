@@ -143,3 +143,19 @@ def test_operator_not_relevant_taxiways_and_non_minima_lights():
     assert why("RWY 04R PAPI U/S", "QLPAS") == ""
     # runway closures are never filtered
     assert why("RWY 13L/31R CLSD") == ""
+
+
+def test_chart_notes_are_not_equipment_outages():
+    from dispatch_assistant.engine.notam_analysis import equipment_outages
+    from dispatch_assistant.parsers.notam import parse_notam
+
+    def kinds(e):
+        return equipment_outages(parse_notam(f"A0001/26 NOTAMN\nA) KJFK B) 2611010000 C) PERM\nE) {e}"))
+
+    # FAA chart amendment with a note about what to do IF the ALS is inoperative: not an outage
+    assert kinds("IAP JOHN F KENNEDY INTL, NEW YORK, NY. VOR RWY 4R, ORIG-B... S-4R CAT C VISIBILITY RVR 5500. "
+                 "NOTE: FOR INOPERATIVE ALS, INCREASE S-4R CAT D VISIBILITY TO 1 1/2 SM.") == set()
+    assert kinds("JFK IAP JOHN F KENNEDY INTL ILS OR LOC RWY 22L AMDT 26 WHEN ALS INOP INCREASE VIS") == set()
+    # real outages still detected
+    assert kinds("ALS RWY 22L U/S") == {"ALS"}
+    assert kinds("RWY 04R RVR NOT AVBL") == {"RVR"}

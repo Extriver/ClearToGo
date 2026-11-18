@@ -599,10 +599,10 @@ def test_uninterpreted_notams_listed_for_review(qapp, tmp_path, monkeypatch):
                              f"C) {now + timedelta(days=3):%y%m%d%H%M}\nE) SOMETHING UNUSUAL ABOUT THE APRON SIGNS")
     p.run()
     lclk = next(r for r in p.rows if r.icao == "LCLK")
-    assert any("1 NOTAM(s) in force need manual review - see the list under the TAF" in c
-               for c in lclk.other_conditions)
+    assert any(c.startswith("NOTAM A0777/26 to review: SOMETHING UNUSUAL ABOUT THE APRON SIGNS")
+               for c in lclk.other_conditions)  # one item per NOTAM (can be ticked 'Checked')
     p.select_airport(p.rows.index(lclk))
-    text = p.taf_view.toPlainText()  # full list with the text, not just the number
+    text = p.notam_view.toPlainText()  # NOTAMs tab: full list with the text, not just the number
     assert "NOTAMs to review (1)" in text and "A0777/26" in text and "SOMETHING UNUSUAL ABOUT THE APRON SIGNS" in text
     win.close()
 
@@ -641,7 +641,7 @@ def test_relevant_notams_under_taf(qapp, tmp_path, monkeypatch):
     assert list(review)[0] == "A0003/26" and all(it.get("why") for it in v["review"])
     assert v["hidden"] == 1
     p.select_airport(p.rows.index(lclk))
-    text = p.taf_view.toPlainText()
+    text = p.notam_view.toPlainText()
     assert "NOTAMs relevant for dispatch" in text and "RWY 04/22 CLSD" in text and "TWY B CLSD" not in text
     assert "NOTAMs to review (3)" in text and "SOMETHING UNUSUAL ABOUT SIGNS" in text and "why flagged" in text
     win.close()
@@ -753,7 +753,7 @@ def test_full_notam_link_opens_complete_text(qapp, tmp_path, monkeypatch):
     p.notam_box.setPlainText(notam)
     p.run()
     p.select_airport(next(i for i, r in enumerate(p.rows) if r.icao == "KBOS"))
-    html = p.taf_view.toHtml()
+    html = p.notam_view.toHtml()  # NOTAMs tab
     assert "A9999/26" in html and "Read more - full NOTAM" in html
     p._notam_link(QUrl("notam:A9999%2F26"))
     box = p._notam_dialog.findChild(df.QPlainTextEdit)
@@ -768,3 +768,242 @@ def test_short_notam_has_no_read_more_link():
     long_ = dict(short, id="A2/26", text="RWY 09 ...", cut=True)
     assert "Read more" not in _notam_rows([short], "x", False)
     assert "Read more - full NOTAM" in _notam_rows([long_], "x", False)
+
+
+def test_flow_no_demo_aircraft_and_registration_decides_type(qapp, tmp_path, monkeypatch):
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    services = Services(tmp_path / "ac.db")
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    codes = [p.aircraft.itemData(i) for i in range(p.aircraft.count())]
+    assert "DMO1" not in codes and "DMO2" not in codes and {"A320", "A330"} <= set(codes)
+    # a saved flight with a demo type is corrected from its registration when reopened
+    fid = services.repo.save_flow(None, {"flight_no": "ISR971", "dep": "LLBG", "dest": "LCLK", "aircraft": "DMO2",
+                                         "reg": "4X-BAL"}, {})
+    p.load_flow(fid, calculate=False)
+    assert p.aircraft.currentData() == "A330"
+    # registration and a different selected type: Calculate uses the fleet type
+    p.aircraft.setCurrentIndex(p.aircraft.findData("A320"))
+    p.run()
+    assert p.last.flight.aircraft_type == "A330"
+    win.close()
+
+
+def test_reasons_box_one_line_and_checks_tab(qapp, tmp_path, monkeypatch):
+    from dispatch_assistant.engine.flow import FlowRow, flow_headline
+    from dispatch_assistant.core.enums import Status
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    row = FlowRow("CYYT", "EDTO", "-", status=Status.INVALID, other_status=Status.INVALID,
+                  other_why=["Runway: No usable runway (closed or below aircraft-type dimensions)."],
+                  why=["Not compared - no planning minima:"] + [f"ILS RWY {n} not used" for n in (10, 16, 28, 34)]
+                      + ["Runway: No usable runway (closed or below aircraft-type dimensions)."],
+                  conditions=["1 NOTAM(s) in force need manual review - see the NOTAMs tab."])
+    assert flow_headline(row).startswith("Runway: No usable runway")
+    win = MainWindow(Services(tmp_path / "col.db"))
+    p = win.page("Dispatch Flow")
+    p.rows, p.sel = [row], 0
+    p._render_action(row)
+    p._fill_info_tabs(row)
+    box = p.d_action.text()  # one line only: headline + count
+    assert "No usable runway" in box and "7 item(s) - open Checks" in box and "ILS RWY 16 not used" not in box
+    assert p.info_tabs.tabText(2) == "Checks (7)"
+    checks = p.checks_view.toPlainText()
+    assert "ILS RWY 16 not used" in checks and "1 NOTAM(s) in force need manual review" in checks
+    p._toggle_action()  # link in the box opens the Checks tab
+    assert p.info_tabs.currentWidget() is p.checks_view
+    win.close()
+
+
+def test_approaches_tab_lists_all_with_status(qapp, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from PySide6.QtCore import QUrl
+    from dispatch_assistant.core.models import AirportInfo, ApproachChart, ChartMinima
+    from dispatch_assistant.engine.flow import approach_overview
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    services = Services(tmp_path / "apt.db")
+    repo = services.repo
+    repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
+    repo.save_chart(_chart("KBOS", "04R", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))      # best
+    repo.save_chart(_chart("KBOS", "22L", "ILS", "CAT I", 250, vis_value="3/4", vis_unit="SM"))      # higher
+    repo.save_chart(_chart("KBOS", "33L", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))      # closed
+    no_c = repo.save_chart(ApproachChart("KBOS", "15R", "RNAV", "NPA",
+                                         minima=[ChartMinima("D", mdh_ft=400, vis_value="1", vis_unit="SM")]))
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG")
+    p.dest.setText("KBOS")
+    now = datetime.now(timezone.utc)
+    p.wx.setPlainText(f"TAF KBOS {now - timedelta(hours=1):%d%H%M}Z {now - timedelta(hours=1):%d%H}/"
+                      f"{now + timedelta(hours=23):%d%H} 04008KT P6SM BKN030=")
+    p.notam_box.setPlainText(f"A0001/26 NOTAMN\nA) KBOS B) {now - timedelta(days=1):%y%m%d%H%M} "
+                             f"C) {now + timedelta(days=3):%y%m%d%H%M}\nE) RWY 15L/33R CLSD\n\n"
+                             f"A0002/26 NOTAMN\nA) KBOS B) {now - timedelta(days=1):%y%m%d%H%M} "
+                             f"C) {now + timedelta(days=3):%y%m%d%H%M}\nE) RWY 33L CLSD")
+    p.run()
+    i = next(n for n, r in enumerate(p.rows) if r.icao == "KBOS")
+    p.select_airport(i)
+    ov = {o["approach"]: o for o in approach_overview(p.rows[i].assessment)}
+    assert ov["ILS RWY 04R (CAT C)"]["status"] == "USED"
+    assert ov["ILS RWY 22L (CAT C)"]["status"] == "usable"
+    assert ov["ILS RWY 33L (CAT C)"]["status"] == "NOT USABLE" and "closed" in ov["ILS RWY 33L (CAT C)"]["reason"]
+    text = p.approaches_view.toPlainText()
+    assert p.info_tabs.tabText(3) == "Approaches (2/4)"
+    assert "RNAV RWY 15R" in text and "minima missing for this aircraft category" in text
+    # 'Edit' link opens that approach
+    opened = []
+    monkeypatch.setattr(df.ApproachEntryDialog, "exec", lambda dlg: opened.append(dlg) or False)
+    p._approach_link(QUrl(f"edit:{no_c}"))
+    assert opened and opened[0].rwy.text() == "15R"
+    # board 'Edit approach...' with several approaches and none chosen -> Approaches tab (no blocking message)
+    p.info_tabs.setCurrentIndex(0)
+    p._approach_for_selected("edit")
+    assert p.info_tabs.currentWidget() is p.approaches_view
+    win.close()
+
+
+def test_click_approach_to_use_it(qapp, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from PySide6.QtCore import QUrl
+    from dispatch_assistant.core.enums import Status
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.engine.flow import approach_overview
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    services = Services(tmp_path / "use.db")
+    repo = services.repo
+    repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
+    best = repo.save_chart(_chart("KBOS", "04R", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))
+    other = repo.save_chart(_chart("KBOS", "22L", "ILS", "CAT I", 250, vis_value="3/4", vis_unit="SM"))
+    closed = repo.save_chart(_chart("KBOS", "33L", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG")
+    p.dest.setText("KBOS")
+    now = datetime.now(timezone.utc)
+    p.wx.setPlainText(f"TAF KBOS {now - timedelta(hours=1):%d%H%M}Z {now - timedelta(hours=1):%d%H}/"
+                      f"{now + timedelta(hours=23):%d%H} 04008KT P6SM BKN030=")
+    p.notam_box.setPlainText(f"A0002/26 NOTAMN\nA) KBOS B) {now - timedelta(days=1):%y%m%d%H%M} "
+                             f"C) {now + timedelta(days=3):%y%m%d%H%M}\nE) RWY 33L CLSD")
+    p.run()
+
+    def kbos():
+        return next(r for r in p.rows if r.icao == "KBOS")
+
+    p.select_airport(p.rows.index(kbos()))
+    assert kbos().assessment.flags["planning_min"]["approaches"] == ["ILS RWY 04R (CAT C)"]
+    # click ILS 22L -> used for the flight, all approaches still listed
+    p._approach_link(QUrl(f"use:{other}"))
+    a = kbos().assessment
+    assert a.flags["planning_min"]["approaches"] == ["ILS RWY 22L (CAT C)"] and a.flags["planning_min"]["ceiling_ft"] == 250
+    ov = {o["approach"]: o for o in approach_overview(a)}
+    assert ov["ILS RWY 22L (CAT C)"]["status"] == "USED" and ov["ILS RWY 22L (CAT C)"]["reason"] == "chosen by you"
+    assert ov["ILS RWY 04R (CAT C)"]["status"] == "usable" and len(ov) == 3
+    txt = p.approaches_view.toPlainText()
+    assert "Your choice: ILS RWY 22L (CAT C) (250 ft / 1207 m). Recommended: ILS RWY 04R (CAT C) (200 ft / 805 m)" in txt
+    assert p.info_tabs.currentWidget() is p.approaches_view
+    # click the closed ILS 33L -> not silently replaced: the result says it cannot be used
+    p._approach_link(QUrl(f"use:{closed}"))
+    assert kbos().status == Status.UNKNOWN
+    assert any("chosen by the dispatcher (ILS RWY 33L" in w for w in kbos().why)
+    # back to automatic -> best approach again
+    p._approach_link(QUrl("auto"))
+    assert kbos().assessment.flags["planning_min"]["approaches"] == ["ILS RWY 04R (CAT C)"]
+    assert "Recommended: ILS RWY 04R (CAT C) - lowest minimum" in p.approaches_view.toPlainText()
+    win.close()
+
+
+def test_click_status_shows_calculation(qapp, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from PySide6.QtCore import QUrl
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    monkeypatch.setattr(df.QDialog, "exec", lambda dlg: 0)
+    services = Services(tmp_path / "why.db")
+    services.repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
+    services.repo.save_chart(_chart("KBOS", "04R", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))
+    services.repo.save_chart(_chart("KBOS", "33L", "RNAV", "NPA", 250, vis_value="1", vis_unit="SM"))
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG")
+    p.dest.setText("KBOS")
+    now = datetime.now(timezone.utc)
+    p.wx.setPlainText(f"TAF KBOS {now - timedelta(hours=1):%d%H%M}Z {now - timedelta(hours=1):%d%H}/"
+                      f"{now + timedelta(hours=23):%d%H} 04008KT P6SM BKN030=")
+    p.run()
+    p.select_airport(next(i for i, r in enumerate(p.rows) if r.icao == "KBOS"))
+    listing = p.approaches_view.toPlainText()
+    assert "Recommended" in listing and "Company minimum" not in listing  # the list stays simple
+    k = next(i for i, o in enumerate(p._ov) if o["approach"].startswith("RNAV RWY 33L"))
+    p._approach_link(QUrl(f"why:{k}"))
+    detail = p._why_dialog.findChild(df.QTextBrowser).toPlainText()
+    assert "How the minimum was built" in detail and "Company minimum" in detail
+    assert "MDH raised 250 -> 320 ft" in detail and "OMA-10.1.5.2.3-01" in detail
+    win.close()
+
+
+
+def test_tick_checked_clears_item_and_updates_status(qapp, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from PySide6.QtCore import QUrl
+    from dispatch_assistant.core.enums import Status
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    services = Services(tmp_path / "ack.db")
+    services.repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
+    services.repo.save_chart(_chart("KBOS", "04R", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG")
+    p.dest.setText("KBOS")
+    now = datetime.now(timezone.utc)
+    p.wx.setPlainText(f"TAF KBOS {now - timedelta(hours=1):%d%H%M}Z {now - timedelta(hours=1):%d%H}/"
+                      f"{now + timedelta(hours=23):%d%H} 04008KT P6SM BKN030=")
+    p.notam_box.setPlainText(f"A0777/26 NOTAMN\nA) KBOS B) {now - timedelta(days=1):%y%m%d%H%M} "
+                             f"C) {now + timedelta(days=3):%y%m%d%H%M}\nE) SOMETHING UNUSUAL ABOUT SIGNS")
+    p.run()
+
+    def kbos():
+        return next(r for r in p.rows if r.icao == "KBOS")
+
+    p.select_airport(p.rows.index(kbos()))
+    assert kbos().status == Status.CONDITIONAL and len(kbos().conditions) == 1
+    assert "Checked" in p.checks_view.toPlainText()
+    p._check_link(QUrl("ack:0"))  # tick 'Checked'
+    assert kbos().status == Status.VALID and kbos().conditions == []
+    assert kbos().acknowledged[0].startswith("NOTAM A0777/26")
+    assert "Checked by you (1)" in p.checks_view.toPlainText()
+    assert p.info_tabs.currentWidget() is p.checks_view
+    # saved with the flight and restored when reopened
+    fid = p.flow_id
+    p.new_flight(confirm=False, open_drawer=False)
+    p.load_flow(fid)
+    assert kbos().status == Status.VALID and kbos().acknowledged
+    # untick -> the item counts again
+    p.select_airport(p.rows.index(kbos()))
+    p._check_link(QUrl("unack:0"))
+    assert kbos().status == Status.CONDITIONAL and len(kbos().conditions) == 1
+    win.close()
+
+
+def test_not_suitable_reasons_cannot_be_ticked():
+    from dispatch_assistant.engine.flow import FlowRow
+    from dispatch_assistant.core.enums import Status
+    row = FlowRow("KBOS", "ALTN", "-", status=Status.INVALID, why=["TAF BASE: visibility below required"],
+                  conditions=[])
+    assert row.why and not row.conditions  # only 'to check' (CONDITIONAL) items get a 'Checked' box

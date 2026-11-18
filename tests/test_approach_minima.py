@@ -262,3 +262,14 @@ def test_fraction_means_statute_miles():
     assert "not understood" in errs or "statute miles" in errs
     a, why = chart_approach(ils([ChartMinima("C", dh_ft=300, vis_value="1/2", vis_unit="M")]), "C", 0)
     assert a is None and "invalid" in why
+
+
+def test_same_name_approaches_get_unique_labels():
+    from dispatch_assistant.engine.charts import chart_labels
+    a = ApproachChart("KJFK", "04L", "ILS", "CAT I", chart_ref="11-1", id=1)
+    b = ApproachChart("KJFK", "04L", "ILS", "CAT I", chart_ref="11-2", id=2)
+    c = ApproachChart("KJFK", "04L", "ILS", "CAT I", id=3)
+    d = ApproachChart("KJFK", "22R", "ILS", "CAT I", id=4)
+    lab = chart_labels([a, b, c, d], "C")
+    assert lab == {1: "ILS RWY 04L [11-1] (CAT C)", 2: "ILS RWY 04L [11-2] (CAT C)", 3: "ILS RWY 04L [#3] (CAT C)",
+                   4: "ILS RWY 22R (CAT C)"}

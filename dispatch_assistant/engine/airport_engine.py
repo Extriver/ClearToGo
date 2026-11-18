@@ -83,8 +83,17 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
     # published minima (Approach Minima Database) for the aircraft category; EDTO: category C (OM-A 10.5.1.7.2)
     cat = "C" if role == AirportRole.EDTO_ALTERNATE else (aircraft.approach_category if aircraft else "")
     airport, supplied = apply_charts(airport, cat)
+    forced = ""
     if role != AirportRole.DEPARTURE:
-        airport, more = edto_airport(flight, icao, airport, data, planned_entry(flight, role, icao))
+        entry = planned_entry(flight, role, icao)
+        cid = entry.get("chart_id") if entry else None
+        hit = next((ap for ap in (airport.approaches if airport else []) if cid and ap.chart_id == cid), None)
+        if hit is not None:
+            # saved approach chosen by the dispatcher: every approach is still evaluated (Approaches tab), the
+            # planning minima must come from the chosen one
+            forced = hit.label
+            entry = {}
+        airport, more = edto_airport(flight, icao, airport, data, entry)
         supplied += more
     start, end, window_notes, assumed = assessment_window(flight, role, rules, icao,
                                                           isolated=bool(airport and airport.isolated))
@@ -106,6 +115,8 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
             notams, icao, start, end,
             informational_categories=rules.param("DEMO-NOTAM-001", "informational_categories", []),
             operator_relevance=_opr_notam(rules))
+    if forced:
+        ctx.flags["forced_approach"] = forced
     _apply_landing_minima(ctx, cat)
 
     checks: list[CheckResult] = []
@@ -174,7 +185,8 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
         data_sources=sources,
         parse_messages=parse_messages,
         is_demo_data=bool((airport and airport.is_demo) or (data and data.is_demo)),
-        flags=dict(ctx.flags),
+        flags={**ctx.flags, "wind_ok_runways": (list(ctx.wind_ok_runways)
+                                                 if ctx.wind_ok_runways is not None else None)},
     )
 
 

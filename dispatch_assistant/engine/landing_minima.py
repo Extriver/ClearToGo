@@ -80,9 +80,12 @@ def compute_landing_minima(ap: Approach, aircraft_cat: str, outages: dict[str, s
         return res
     cls = (ap.approach_lighting or "").upper()
     if ap.category in ("NPA", "CAT I") and cls not in CLASS_NAMES:
-        cls = "BASIC"
-        res.steps.append(CalcStep("NOTE", "Approach lighting (facility class) not entered - Basic facilities "
-                                          "assumed (highest OM-A floor, conservative).", "", h, v))
+        # operator 2026-11-18 (OPR-LGT-001): lights present and serviceable unless a NOTAM says otherwise
+        cls = str(rules.param("OPR-LGT-001", "unknown_facility_class", "BASIC") or "BASIC").upper()
+        if cls not in CLASS_NAMES:
+            cls = "BASIC"
+        res.steps.append(CalcStep("NOTE", f"Approach lighting not entered - {CLASS_NAMES[cls]} assumed "
+                                          "(lights serviceable unless NOTAM, OPR-LGT-001).", "OPR-LGT-001", h, v))
     if ap.category in ("NPA", "CAT I") and not aircraft_cat:
         _flag(res, "Aircraft approach category not recorded - OM-A lowest minima (10.1.5.2.3 / 10.1.5.2.4) cannot be "
                    "selected. Enter the category in the aircraft type.", Status.UNKNOWN)

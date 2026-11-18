@@ -54,7 +54,7 @@ def chart_approach(chart: ApproachChart, cat: str, elevation_ft: Optional[int]) 
     return Approach(chart.runway, chart.approach_type, f"{chart.label} (CAT {cat})", h, vis.metres, [],
                     chart.oma_category in PRECISION, chart.oma_category, chart.alternate_minima_authorized,
                     vis_kind=vis.kind, vis_text=vis.original, lighting_class=chart.lighting_class, source=src,
-                    approach_lighting=chart.approach_lighting, faf_mm=chart.faf_mm), ""
+                    approach_lighting=chart.approach_lighting, faf_mm=chart.faf_mm, chart_id=chart.id), ""
 
 
 def chart_snapshot(chart: ApproachChart, cat: str, elevation_ft: Optional[int]) -> Optional[dict]:
@@ -77,6 +77,20 @@ def chart_snapshot(chart: ApproachChart, cat: str, elevation_ft: Optional[int]) 
             "alternate_minima_authorized": chart.alternate_minima_authorized}
 
 
+def chart_labels(charts: list[ApproachChart], cat: str) -> dict:
+    """Label of each saved approach in the assessment, unique per airport: approaches with the same name (e.g. two
+    'ILS RWY 04L' entries) get their chart reference, or their entry number, added - '... [11-1] (CAT C)'."""
+    names = [c.label for c in charts]
+    out = {}
+    for c in charts:
+        tag = ""
+        if names.count(c.label) > 1:
+            tag = f" [{c.chart_ref}]" if c.chart_ref and sum(1 for x in charts if x.label == c.label
+                                                             and x.chart_ref == c.chart_ref) == 1 else f" [#{c.id}]"
+        out[c.id] = f"{c.label}{tag} (CAT {cat})"
+    return out
+
+
 def apply_charts(airport: Optional[AirportInfo], cat: str) -> tuple[Optional[AirportInfo], list[str]]:
     """If the airport has published approaches in the Approach Minima Database, they replace the legacy
     approach list for this assessment. Returns (airport, notes)."""
@@ -85,9 +99,11 @@ def apply_charts(airport: Optional[AirportInfo], cat: str) -> tuple[Optional[Air
     if not cat:
         return airport, ["Aircraft approach category unknown - published minima (A/B/C/D) cannot be selected."]
     aps, notes = [], []
+    labels = chart_labels(airport.charts, cat)
     for c in airport.charts:
         ap, why = chart_approach(c, cat, airport.elevation_ft)
         if ap:
+            ap.name = labels.get(c.id, ap.name)  # unique label (same-name approaches told apart)
             aps.append(ap)
             if c.verification_due:
                 notes.append(f"{c.label}: published minima not verified (last verified: "

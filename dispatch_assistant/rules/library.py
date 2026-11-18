@@ -90,6 +90,16 @@ def _phase1_rules() -> list[Rule]:
                          "publication_contact_not_relevant": True, "taxiway_apron_not_relevant": True,
                          "non_minima_lights_not_relevant": True},
              verification_status=V.DRAFT, severity=Sev.ADVISORY),
+        Rule("OPR-LGT-001", "Airport lighting assumed serviceable unless NOTAM",
+             "Operator decision 2026-11-18: all airport / approach lights are taken as present and working unless a "
+             "NOTAM reports an outage for a runway. When the approach light facility class of an approach is not "
+             "entered, full facilities are assumed for the OM-A lowest minima (10.1.5.2.3 / 10.1.5.2.4). A NOTAM "
+             "outage (ALS, HIRL, REIL, RCL, TDZL, OM / MM, RVR) adds the OM-A penalty to that runway's approaches; "
+             "the planning then uses another runway when the weather / wind allow and it is not closed.",
+             Src.DISPATCHER, "Minima", source_document="Operator decision (dispatcher, 2026-11-18)",
+             logic_ref="landing_minima.compute_landing_minima",
+             parameters={"unknown_facility_class": "FULL"},
+             verification_status=V.DRAFT, severity=Sev.RESTRICTIVE),
         Rule("SYS-003", "Raw data retention",
              "Original METAR, TAF and NOTAM text and identifiers are retained with every assessment.",
              Src.SYSTEM, "General", source_document="Application safety principles",

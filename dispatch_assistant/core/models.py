@@ -100,6 +100,7 @@ class Approach:
     # BASIC (< 420 m) / NIL / "" not entered
     approach_lighting: str = ""
     faf_mm: bool = False  # LOC approach with FAF and middle marker (OM-A 10.1.5.2.3 note 5)
+    chart_id: Optional[int] = None  # Approach Minima Database entry it comes from
 
     def __post_init__(self) -> None:
         if not self.category:

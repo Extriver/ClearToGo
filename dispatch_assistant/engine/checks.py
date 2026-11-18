@@ -966,6 +966,15 @@ def check_weather(ctx: AirportContext) -> CheckResult:
     r.rule_refs.extend(x for x in mres.rule_refs if x not in r.rule_refs)
     for x in mres.rule_refs:
         ctx.rules.get(x)
+    forced = ctx.flags.get("forced_approach")
+    if forced:  # approach chosen by the dispatcher: the planning minima must come from it
+        chosen = [o for o in mres.options if forced in o.approaches]
+        if not chosen:
+            mres.problems.insert(0, f"Approach chosen by the dispatcher ({forced}) cannot be used for the planning "
+                                    "minima - see the Approaches tab for the reason, or go back to automatic.")
+        else:
+            r.details.append(f"Approach chosen by the dispatcher: {forced}.")
+        mres.options = chosen
     if not mres.options:
         statuses.append(Status.UNKNOWN)
         r.reasons.append(f"No planning minima could be determined ({mres.table}).")

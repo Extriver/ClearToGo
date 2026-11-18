@@ -472,8 +472,7 @@ def _minima_summary_raw(a: AirportAssessment) -> str:
                          + (f" &nbsp;[{_src(src)}]" if src else ""), "raised" if raised else ""))
         for s in steps:
             if s["layer"] == "NOTE" and "not entered" in s["text"]:
-                hints.append("Approach lights not entered for this chart - the app assumed basic lights (the "
-                             "highest company minimum). Enter them in the approach to get the correct value.")
+                pass  # lights serviceable unless NOTAM (OPR-LGT-001) - standard assumption, no note needed
             elif s["layer"] == "NOTE":
                 hints.append(_clean(s["text"]))
             elif s["layer"] == "REVIEW":
@@ -484,6 +483,12 @@ def _minima_summary_raw(a: AirportAssessment) -> str:
                          "&#9650; " + "; ".join(
                              escape(_clean(s["text"])) + (f" (NOTAM {escape(', '.join(s['notams']))})"
                                                           if s.get("notams") else "") for s in eq), "raised"))
+        else:  # always say whether a NOTAM penalty applies (operator 2026-11-18)
+            provided = bool(a.notam_items) or "NIL" in (a.flags.get("notam_nil") or "")
+            nil_ok = a.check(CheckCategory.NOTAM) is not None and a.check(CheckCategory.NOTAM).status != Status.UNKNOWN
+            rows.append(("3. NOTAM equipment out", _ft(last.get("h")), _m(last.get("v")),
+                         "none - no equipment outage in the NOTAMs for this approach" if (provided or nil_ok)
+                         else "not checked - NOTAMs not provided", ""))
     if pm:
         purpose = _PURPOSE.get(a.role.name, a.role.value)
         desc = pm.get("description", "")
@@ -546,10 +551,14 @@ def _minima_summary_raw(a: AirportAssessment) -> str:
         if items:
             h.append(f"<p style='color:{col}; margin:4px 0'><b>{title}:</b> " + "<br>".join(escape(x) for x in items)
                      + "</p>")
-    others = [c for c in calc if c is not chosen and c.get("landing")]
-    if others:
-        h.append("<p style='color:var(--muted); margin:4px 0'>Other saved approaches: " + "; ".join(
-            f"{escape(c['approach'])} (landing {c['landing'][0]} ft / {c['landing'][1]} m)" for c in others) + "</p>")
+    # not a list of every saved approach (operator 2026-11-18): only approaches that a NOTAM penalty made worse and
+    # that were therefore not used - so it is visible why another runway was chosen
+    penalised = [c for c in calc if c is not chosen and any(s["layer"] == "EQUIPMENT" for s in c["steps"])]
+    if penalised and chosen:
+        h.append("<p style='color:var(--muted); margin:4px 0'>Not used: " + "; ".join(
+            f"{escape(c['approach'])} - " + escape("; ".join(_clean(s["text"]) for s in c["steps"]
+                                                            if s["layer"] == "EQUIPMENT"))
+            for c in penalised) + f" &rarr; {escape(chosen['approach'])} used instead.</p>")
     refs = sorted({s["ref"] for c in ([chosen] if chosen else []) for s in c["steps"] if s.get("ref")}
                   | ({r for r in wx.rule_refs if r.startswith("OMA-")} if wx else set()))
     if refs:

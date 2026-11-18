@@ -54,9 +54,11 @@ def test_cat1_floors_by_class_and_note4():
     assert lm(cat1(180, 550, "FULL")).approach.minimum_height_ft == 200  # DH not below 200 ft
 
 
-def test_unknown_lighting_class_assumes_basic():
+def test_unknown_lighting_class_assumes_full_facilities():
+    # operator 2026-11-18 (OPR-LGT-001): lights present and serviceable unless a NOTAM says otherwise
     r = lm(cat1(200, 550, ""))
-    assert r.approach.minimum_visibility_m == 1200 and any("Basic facilities assumed" in s.text for s in r.steps)
+    assert r.approach.minimum_visibility_m == 550 and any("full facilities" in s.text for s in r.steps)
+    assert lm(npa("RNP", 400, 900, "")).approach.minimum_visibility_m == 900  # full: 320 ft / 800 m floor
 
 
 def test_missing_aircraft_category_is_unknown():
@@ -154,3 +156,52 @@ def test_notam_that_causes_a_penalty_is_marked():
     summary = minima_summary(alt)
     assert "(approach used for the minima)" in html and "NOTAM A1234/26" in summary
     assert "uses the RNP 27 minima" in summary and "+-" not in summary  # CAAI CAT I row: non-precision minima
+
+
+def test_calculation_always_states_notam_penalty_step():
+    from datetime import timedelta
+    from dispatch_assistant.reports.html_report import minima_summary as _minima_section
+    apps = [Approach("27", "ILS", "ILS 27", 200, 550, [], True, "CAT I", vis_kind="RVR", approach_lighting="FULL")]
+    airports, data = base(DEST=ap("DEST", apps=apps))
+    data["DEST"] = (data["DEST"][0], taf("DEST", "27008KT 9999 SCT030"), "NIL")
+    dest = next(a for a in run(airports, data).airports if a.icao == "DEST" and a.role == AirportRole.DESTINATION)
+    assert "none - no equipment outage in the NOTAMs" in _minima_section(dest)
+    data["DEST"] = (data["DEST"][0], data["DEST"][1], "")  # no NOTAMs pasted
+    dest = next(a for a in run(airports, data).airports if a.icao == "DEST" and a.role == AirportRole.DESTINATION)
+    assert "not checked - NOTAMs not provided" in _minima_section(dest)
+    t0 = NOW - timedelta(days=1)
+    data["DEST"] = (data["DEST"][0], data["DEST"][1],
+                    f"A0001/26 NOTAMN\nQ) XXXX/QLAAS/IV/NBO/A/000/999/\nA) DEST B) {t0:%y%m%d%H%M} "
+                    f"C) {NOW + timedelta(days=3):%y%m%d%H%M}\nE) ALS RWY 27 U/S")
+    dest = next(a for a in run(airports, data).airports if a.icao == "DEST" and a.role == AirportRole.DESTINATION)
+    html = _minima_section(dest)
+    assert "ALS inoperative" in html and "none - no equipment outage" not in html
+
+
+
+def test_penalty_on_one_runway_uses_another_runway_when_wind_allows():
+    from datetime import timedelta
+    from dispatch_assistant.core.models import Runway
+    from dispatch_assistant.reports.html_report import minima_summary
+    rwys = [Runway("09", 90, 3000, 45, 3000, 3000, 3000, 3000, "", "HIRL CL"),
+            Runway("27", 270, 3000, 45, 3000, 3000, 3000, 3000, "", "HIRL CL")]
+    apps = [Approach("09", "ILS", "ILS 09", 200, 550, [], True, "CAT I", vis_kind="RVR", approach_lighting="FULL"),
+            Approach("27", "ILS", "ILS 27", 200, 550, [], True, "CAT I", vis_kind="RVR", approach_lighting="FULL")]
+    t0 = NOW - timedelta(days=1)
+    notam = (f"A0001/26 NOTAMN\nQ) XXXX/QLAAS/IV/NBO/A/000/999/\nA) DEST B) {t0:%y%m%d%H%M} "
+             f"C) {NOW + timedelta(days=3):%y%m%d%H%M}\nE) ALS RWY 27 U/S")
+
+    def dest_for(wind):
+        airports, data = base(DEST=ap("DEST", rwys=rwys, apps=[Approach(**a.__dict__) for a in apps]))
+        data["DEST"] = (data["DEST"][0], taf("DEST", f"{wind} 9999 SCT030"), notam)
+        return next(a for a in run(airports, data).airports if a.icao == "DEST" and a.role == AirportRole.DESTINATION)
+
+    # calm: RWY 09 has no penalty -> lower minimum -> used; RWY 27 shown as not used because of the ALS penalty
+    d = dest_for("00000KT")
+    assert d.flags["planning_min"]["approaches"] == ["ILS 09"]
+    html = minima_summary(d)
+    assert "Not used: ILS 27" in html and "ALS inoperative" in html and "ILS 09 used instead" in html
+    # strong westerly: RWY 09 tailwind exceeds the limit -> RWY 27 used, with the penalty applied
+    d = dest_for("27025KT")
+    assert d.flags["planning_min"]["approaches"] == ["ILS 27"]
+    assert d.flags["planning_min"]["vis_m"] == 550 + 1200 and d.flags["planning_min"]["ceiling_ft"] in (0, 250)

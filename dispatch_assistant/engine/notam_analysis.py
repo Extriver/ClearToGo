@@ -134,9 +134,18 @@ def operator_not_relevant(n: Notam, cfg: Optional[dict]) -> str:
     return ""
 
 
+_PROCEDURE_NOTAM = re.compile(r"^\s*(?:[A-Z]{3,4}\s+)?(IAP|SID|STAR|ODP|DP)\b")
+_CHART_NOTE = re.compile(r"\b(FOR|WHEN|WITH|IF)\s+(INOPERATIVE|INOP|U/S|OUT OF SERVICE|NOT AVBL)\b|"
+                         r"\bWHEN\b[^.]{0,40}\b(INOP|INOPERATIVE|U/S|OUT OF SERVICE)\b")
+
+
 def equipment_outages(n: Notam) -> set[str]:
     """Landing-minima equipment reported unserviceable by a NOTAM (Q-code subject or plain-language text)."""
     text = (n.text or n.raw).upper()
+    # FAA procedure / chart NOTAMs (IAP, SID, STAR, ODP) and chart notes such as 'FOR INOPERATIVE ALS, INCREASE ...'
+    # or 'WHEN ALS INOP ...' describe what to do IF equipment fails - they are not an outage
+    if _PROCEDURE_NOTAM.match(text) or _CHART_NOTE.search(text):
+        return set()
     cond = n.q_code[3:5].upper() if len(n.q_code) >= 5 else ""
     subj = n.q_code[1:3].upper() if len(n.q_code) >= 3 else ""
     outage = cond in ("AS", "AU", "AW") or bool(_OUT_WORDS.search(text))

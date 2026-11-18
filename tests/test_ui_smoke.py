@@ -97,9 +97,9 @@ def test_edto_alternate_entry(qapp, tmp_path):
     t.item(0, C_VIS).setText("1600")
     assert t.item(0, C_MIN).text() == "800/3100"
     sel(t, 0, "CAT I")
-    # manual entry has no lighting class -> Basic facilities: CAT I floor 1200 m + 4 x 200 m (DH 400 = 4 x 50 ft
-    # above 200 ft, OM-A 10.1.5.2.4 note 4) = 2000 m, then EDTO + 800 m
-    assert t.item(0, C_MIN).text() == "600/2800"
+    # manual entry, lighting class not entered -> lights serviceable, full facilities (OPR-LGT-001): CAT I floor
+    # 800 m + 4 x 200 m (DH 400 = 4 x 50 ft above 200 ft, note 4) = 1600 m = published 1600 m, then EDTO + 800 m
+    assert t.item(0, C_MIN).text() == "600/2400"
     sel(t, 0, "CIRCLING")  # Israir circling first: MDH 1000 + 500 ft, 5000 m; then EDTO + 400 ft / + 1500 m
     assert t.item(0, C_MIN).text() == "1900/6500"
     sel(t, 0, "NPA")

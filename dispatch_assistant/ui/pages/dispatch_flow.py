@@ -36,6 +36,7 @@ from PySide6.QtWidgets import (
     QSizePolicy,
     QTableWidget,
     QTableWidgetItem,
+    QTabWidget,
     QTextBrowser,
     QVBoxLayout,
     QWidget,
@@ -238,6 +239,7 @@ class DispatchFlowPage(QWidget):
         self.services = services
         self.main = main
         self.rows, self.last, self.sel = [], None, -1
+        self.acks: dict[str, dict[str, str]] = {}  # 'ICAO|ROLE' -> {checked item text: time (UTC)}
         self.flow_id: Optional[int] = None  # saved Dispatch Flow flight being edited (None = new)
         self._restore: dict[str, str] = {}  # approach selections to restore when a saved flight is opened
         self.cards: list[AirportCard] = []
@@ -325,7 +327,10 @@ class DispatchFlowPage(QWidget):
         self.d_action.setObjectName("Action")
         self.d_action.setTextFormat(Qt.TextFormat.RichText)
         self.d_action.setWordWrap(True)
-        self.d_action.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.d_action.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse
+                                              | Qt.TextInteractionFlag.LinksAccessibleByMouse)
+        self.d_action.linkActivated.connect(self._toggle_action)
+        self._action_expanded = False
         self.d_enter = QPushButton("Enter approach...")
         self.d_enter.clicked.connect(lambda: self._approach_for_selected("enter"))
         self.d_edit = QPushButton("Edit approach...")
@@ -337,12 +342,27 @@ class DispatchFlowPage(QWidget):
         ll.addWidget(self.d_action)
         ll.addLayout(self._hl(self.d_enter, self.d_edit, None))
         # TAF of the selected airport, groups in force during its window highlighted (operator 2026-11-17)
+        # TAF / NOTAMs / Checks as tabs: each list gets the full height (operator 2026-11-18)
+        self.info_tabs = QTabWidget()
         self.taf_view = QTextBrowser()
-        self.taf_view.setObjectName("DetailCalc")
-        self.taf_view.setPlaceholderText("Select an airport to see its TAF and the NOTAMs relevant for dispatch.")
-        self.taf_view.setOpenLinks(False)
-        self.taf_view.anchorClicked.connect(self._notam_link)
-        ll.addWidget(self.taf_view, 1)
+        self.taf_view.setPlaceholderText("Select an airport to see its TAF.")
+        self.notam_view = QTextBrowser()
+        self.notam_view.setPlaceholderText("Select an airport to see the NOTAMs relevant for dispatch.")
+        self.notam_view.setOpenLinks(False)
+        self.notam_view.anchorClicked.connect(self._notam_link)
+        self.checks_view = QTextBrowser()
+        self.checks_view.setOpenLinks(False)
+        self.checks_view.anchorClicked.connect(self._check_link)
+        self.checks_view.setPlaceholderText("Select an airport to see why it got its result and what to check.")
+        self.approaches_view = QTextBrowser()
+        self.approaches_view.setPlaceholderText("Select an airport to see all its approaches and which are usable.")
+        self.approaches_view.setOpenLinks(False)
+        self.approaches_view.anchorClicked.connect(self._approach_link)
+        for w, title in ((self.taf_view, "TAF"), (self.notam_view, "NOTAMs"), (self.checks_view, "Checks"),
+                         (self.approaches_view, "Approaches")):
+            w.setObjectName("DetailCalc")
+            self.info_tabs.addTab(w, title)
+        ll.addWidget(self.info_tabs, 1)
         self.detail = QTextBrowser()
         self.detail.setObjectName("DetailCalc")
         self.detail.setPlaceholderText("Select an airport to see how its minima were built.")
@@ -553,6 +573,8 @@ class DispatchFlowPage(QWidget):
         cur = self.aircraft.currentText()
         self.aircraft.clear()
         for a in self.services.repo.list_aircraft():
+            if a.is_demo:  # fictional demo types are never offered for a real flight
+                continue
             self.aircraft.addItem(f"{a.code} - {a.name}", a.code)
         i = self.aircraft.findText(cur)
         if i >= 0:
@@ -561,19 +583,26 @@ class DispatchFlowPage(QWidget):
             i = self.aircraft.findText("A3", Qt.MatchFlag.MatchContains)
             self.aircraft.setCurrentIndex(max(0, i))
 
-    def _reg_entered(self) -> None:
-        """Registration -> aircraft type from the Ops Specs fleet list (OM-A 2.3.3)."""
-        reg = self.reg.text().strip().upper()
+    def _fleet_index(self, reg: str) -> int:
+        """Index of the aircraft type of a registration in the OM-A fleet list (OM-A 2.3.3), or -1."""
         fleet = self.services.repo.load_ruleset().get("OMA-2.3.3-01")
         params = fleet.parameters if fleet else {}
-        fam = next((f for f, regs in params.items() if isinstance(regs, list) and reg in regs), None)
+        fam = next((f for f, regs in params.items() if isinstance(regs, list) and reg.upper() in regs), None)
         if not fam:
-            return
+            return -1
         for i in range(self.aircraft.count()):
             ac = self.services.repo.get_aircraft(self.aircraft.itemData(i))
             if ac and ac.oma_family == fam:
-                self.aircraft.setCurrentIndex(i)
-                return
+                return i
+        return -1
+
+    def _reg_entered(self) -> bool:
+        """Registration -> aircraft type from the Ops Specs fleet list (OM-A 2.3.3). True if the type changed."""
+        i = self._fleet_index(self.reg.text().strip())
+        if i >= 0 and i != self.aircraft.currentIndex():
+            self.aircraft.setCurrentIndex(i)
+            return True
+        return False
 
     @staticmethod
     def read_text_file(path: str) -> str:
@@ -913,6 +942,10 @@ class DispatchFlowPage(QWidget):
     def run(self) -> None:
         from ...engine import assess_flight
         from ...engine.flow import flow_summary
+        reg = self.reg.text().strip().upper()
+        if reg and self._reg_entered():  # the registration decides the type (OM-A 2.3.3 fleet list)
+            self.main.status(f"Aircraft type set to {self.aircraft.currentData()} from registration {reg} "
+                             "(OM-A 2.3.3 fleet list).")
         fl, problems = self.build_flight()
         if problems:
             QMessageBox.warning(self, "Dispatch Flow", "\n".join(problems))
@@ -923,7 +956,7 @@ class DispatchFlowPage(QWidget):
         inputs = self.build_inputs(fl)
         fa = assess_flight(fl, repo.get_airport, aircraft, inputs, repo.load_ruleset())
         self.last = fa
-        self.rows = flow_summary(fa)
+        self.rows = flow_summary(fa, self._ack_sets())
         self._show_rows()
         self.close_drawer()
         self._save_flow()
@@ -938,6 +971,7 @@ class DispatchFlowPage(QWidget):
             "sta": _from_qdt(self.sta.dateTime()).isoformat(), "inexperienced": self.inexp.isChecked(),
             "alternates": self._alternates(), "enroute": [list(e) for e in self._edto_rows()],
             "briefing": self.wx.toPlainText(), "notams": self.notam_box.toPlainText(),
+            "acks": {k: dict(v) for k, v in self.acks.items() if v},
             "approaches": {self.ap_table.item(r, 0).text() + self.ap_table.item(r, 1).text():
                            self.ap_table.cellWidget(r, 2).currentData() for r in range(self.ap_table.rowCount())},
         }
@@ -972,6 +1006,7 @@ class DispatchFlowPage(QWidget):
         if i >= 0:
             self.aircraft.setCurrentIndex(i)
         self.reg.setText(st.get("reg", ""))
+        self._reg_entered()  # e.g. a flight saved with a demo type: the registration decides
         for key, w in (("std", self.std), ("sta", self.sta)):
             if st.get(key):
                 d = datetime.fromisoformat(st[key])
@@ -991,6 +1026,7 @@ class DispatchFlowPage(QWidget):
         self.edto_table.blockSignals(False)
         self.wx.setPlainText(st.get("briefing", ""))
         self.notam_box.setPlainText(st.get("notams", ""))
+        self.acks = {k: dict(v) for k, v in (st.get("acks") or {}).items()}
         self._restore = dict(st.get("approaches", {}))
         self._refresh_airports()
         self._restore = {}
@@ -1038,6 +1074,7 @@ class DispatchFlowPage(QWidget):
                   self.edto_to):
             w.clear()
         self.flow_id = None  # the previous flight stays saved; Calculate will save this one as a new flight
+        self.acks = {}
         self.wx.clear()
         self.notam_box.clear()
         self.afp.clear()
@@ -1061,7 +1098,11 @@ class DispatchFlowPage(QWidget):
         self.d_enter.setVisible(False)
         self.d_edit.setVisible(False)
         self.detail.clear()
-        self.taf_view.clear()
+        for w in (self.taf_view, self.notam_view, self.checks_view, self.approaches_view):
+            w.clear()
+        self.info_tabs.setTabText(3, "Approaches")
+        self.info_tabs.setTabText(1, "NOTAMs")
+        self.info_tabs.setTabText(2, "Checks")
         self._empty_state()
         if open_drawer:
             self.open_drawer(self.dep)
@@ -1129,22 +1170,11 @@ class DispatchFlowPage(QWidget):
         _clear_layout(self.gauge_box)
         for g in gauges_for(row):
             self.gauge_box.addWidget(g)
-        items = [escape(x) for x in row.why] + [f"<span style='color:{pal('muted')}'>check:</span> {escape(x)}"
-                                                for x in row.conditions]
-        if items:
-            key = {Status.INVALID: "invalid", Status.UNKNOWN: "unknown", Status.CONDITIONAL: "cond"}.get(row.status)
-            edge = pal(key) if key else pal("border")
-            self.d_action.setStyleSheet(f"background:{status_bg(row.status) if key else pal('panel2')};"
-                                        f"border-left:3px solid {edge}; padding:8px 10px;")
-            self.d_action.setText("<br>".join(items))
-            self.d_action.show()
-        else:
-            self.d_action.hide()
+        self._render_action(row)
         arrival = row.role != "DEP"
         self.d_enter.setVisible(arrival)
         self.d_edit.setVisible(arrival)
-        self.taf_view.setHtml(resolve(taf_section(row.assessment) + notam_section(row.assessment))
-                              if row.assessment is not None else "")
+        self._fill_info_tabs(row)
         if row.assessment is not None and arrival:
             self._show_calc(row)
         else:
@@ -1195,6 +1225,263 @@ class DispatchFlowPage(QWidget):
         if 0 <= self.sel < len(self.rows) and self.rows[self.sel].role != "DEP":
             self._show_calc(self.rows[self.sel])
 
+    def _check_items(self, row) -> tuple[list[str], list[str]]:
+        return [escape(x) for x in row.why], [escape(x) for x in row.conditions]
+
+    def _render_action(self, row) -> None:
+        """Coloured box: ONE line - what decided the result and how many items to check (full list: Checks tab)."""
+        from ...engine.flow import flow_headline
+        why, cond = self._check_items(row)
+        if not why and not cond:
+            self.d_action.hide()
+            return
+        key = {Status.INVALID: "invalid", Status.UNKNOWN: "unknown", Status.CONDITIONAL: "cond"}.get(row.status)
+        edge = pal(key) if key else pal("border")
+        self.d_action.setStyleSheet(f"background:{status_bg(row.status) if key else pal('panel2')};"
+                                    f"border-left:3px solid {edge}; padding:6px 10px;")
+        n = len(why) + len(cond)
+        head = escape(flow_headline(row) or "")
+        text = "open Checks \u25b8" if head.endswith("to check") else f"{n} item(s) - open Checks \u25b8"
+        link = f"<a href='checks' style='color:{pal('accent')};'>{text}</a>"
+        self.d_action.setText(f"<b>{head}</b> &nbsp; {link}" if head else link)
+        self.d_action.show()
+
+    def _ack_sets(self) -> dict:
+        return {k: set(v) for k, v in self.acks.items()}
+
+    def _check_link(self, url) -> None:
+        """Checks tab: tick / untick 'Checked' on a 'to check' item, then re-decide the results."""
+        row = getattr(self, "_checks_row", None)
+        txt = url.toString()
+        if row is None or ":" not in txt:
+            return
+        kind, _, k = txt.partition(":")
+        key = f"{row.icao}|{row.role}"
+        if kind == "ack" and int(k) < len(row.conditions):
+            self.acks.setdefault(key, {})[row.conditions[int(k)]] = datetime.now(UTC).strftime("%d %H%MZ")
+        elif kind == "unack" and int(k) < len(row.acknowledged):
+            self.acks.get(key, {}).pop(row.acknowledged[int(k)], None)
+        else:
+            return
+        self.apply_acks(row.icao, row.role)
+
+    def apply_acks(self, icao: str, role: str) -> None:
+        """Re-decide every airport with the ticked items (no recalculation of the minima) and save the flight."""
+        from ...engine.flow import flow_summary
+        if self.last is None:
+            return
+        self.rows = flow_summary(self.last, self._ack_sets())
+        self._show_rows()
+        idx = next((k for k, r in enumerate(self.rows) if r.icao == icao and r.role == role), None)
+        if idx is not None:
+            self.select_airport(idx)
+            self.info_tabs.setCurrentWidget(self.checks_view)
+        self._save_flow()
+
+    def _toggle_action(self, _link: str = "") -> None:
+        """Link in the coloured box: show the Checks tab."""
+        self.info_tabs.setCurrentWidget(self.checks_view)
+
+    def _fill_info_tabs(self, row) -> None:
+        from ...engine.notam_view import relevant_notams
+        from ...reports.html_report import notam_section, taf_section
+        a = row.assessment
+        self.taf_view.setHtml(resolve(taf_section(a)) if a is not None else "")
+        self.notam_view.setHtml(resolve(notam_section(a)) if a is not None else "")
+        v = relevant_notams(a) if a is not None else None
+        if v is None:
+            self.info_tabs.setTabText(1, "NOTAMs")
+        else:
+            rev, rel = len(v["review"]), len(v["items"])
+            self.info_tabs.setTabText(1, f"NOTAMs ({rev}!)" if rev else f"NOTAMs ({rel})")
+            self.info_tabs.setTabToolTip(1, f"{rev} to review, {rel} relevant for dispatch")
+        why, cond = self._check_items(row)
+        self.info_tabs.setTabText(2, f"Checks ({len(why) + len(cond)})")
+        self._checks_row = row
+        html = []
+        if why:
+            html.append(f"<h3 style='color:{pal('invalid') if row.status == Status.INVALID else pal('unknown')};'>"
+                        "Why (cannot be ticked - fix the data)</h3><ul>" + "".join(f"<li>{x}</li>" for x in why)
+                        + "</ul>")
+        if row.conditions:
+            items = "".join(
+                f"<tr><td width='16%' valign='top'><a href='ack:{k}' style='color:{pal('accent')}; "
+                f"text-decoration:none;'>&#9744; Checked</a></td><td>{escape(x)}</td></tr>"
+                for k, x in enumerate(row.conditions))
+            html.append(f"<h3 style='color:{pal('cond')};'>To check</h3><p style='color:{pal('muted')}; "
+                        "font-size:small;'>Tick 'Checked' when you have reviewed an item - it then no longer counts "
+                        "for the airport's result.</p><table width='100%' cellspacing='0' cellpadding='3'>"
+                        + items + "</table>")
+        if row.acknowledged:
+            times = self.acks.get(f"{row.icao}|{row.role}", {})
+            items = "".join(
+                f"<tr><td width='16%' valign='top'><a href='unack:{k}' style='color:{pal('valid')}; "
+                f"text-decoration:none;'>&#9745; Checked</a></td><td style='color:{pal('muted')};'>{escape(x)}"
+                f"{(' - checked ' + escape(times[x])) if x in times else ''}</td></tr>"
+                for k, x in enumerate(row.acknowledged))
+            html.append(f"<h3 style='color:{pal('valid')};'>Checked by you ({len(row.acknowledged)})</h3>"
+                        f"<p style='color:{pal('muted')}; font-size:small;'>Click to untick.</p>"
+                        "<table width='100%' cellspacing='0' cellpadding='3'>" + items + "</table>")
+        self.checks_view.setHtml("".join(html) or f"<p style='color:{pal('muted')};'>Nothing to check.</p>")
+        self._fill_approaches(row)
+
+    def _fill_approaches(self, row) -> None:
+        """Approaches tab: every saved approach of the airport, its landing minimum and whether it is usable now."""
+        from ...engine.flow import approach_overview
+        if row.role == "DEP" or row.assessment is None:
+            self.info_tabs.setTabText(3, "Approaches")
+            self.approaches_view.setHtml(f"<p style='color:{pal('muted')};'>Departure: only the take-off minimum "
+                                         "is checked.</p>")
+            return
+        ov = approach_overview(row.assessment)
+        a = self.services.repo.get_airport(row.icao)
+        charts = a.charts if a and not a.reference_stub else []
+        seen = {o["approach"] for o in ov}
+        from ...engine.charts import chart_labels as _cl
+        lbls = _cl(charts, "C" if row.role == "EDTO" else self._cat())
+        missing = [c for c in charts if lbls.get(c.id) not in seen]
+        colors = {"USED": pal("valid"), "usable": pal("text"), "NOT USABLE": pal("invalid")}
+
+        from ...engine.charts import chart_labels
+        cat = "C" if row.role == "EDTO" else self._cat()
+        by_label = {v: k for k, v in chart_labels(charts, cat).items()}
+
+        def chart_id(label: str):
+            return by_label.get(label)
+
+        from ...engine.flow import recommended_text
+        green, red, muted, accent = pal("valid"), pal("invalid"), pal("muted"), pal("accent")
+        rows = []
+        self._ov = ov
+        for k, o in enumerate(ov):
+            cid = chart_id(o["approach"])
+            st = o["plain_status"]
+            col = green if st in ("Recommended", "Your choice") else red if st == "Not usable" else pal("text")
+            name = (f"<a href='use:{cid}' style='color:{pal('text')}; text-decoration:none;'><b>"
+                    f"{escape(o['approach'])}</b></a>" if cid else f"<b>{escape(o['approach'])}</b>")
+            mins = f"{o['landing_ft']} ft / {o['landing_m']} m" if o["landing_ft"] is not None else "-"
+            note = escape(o["plain_reason"]) + (f" <span style='color:{muted};'>({escape(', '.join(o['tags']))})"
+                                                "</span>" if o["tags"] else "")
+            edit = f"<a href='edit:{cid}' style='color:{accent};'>Edit</a>" if cid else ""
+            status_link = (f"<a href='why:{k}' style='color:{col};'><b>{escape(st)}</b></a>"
+                           f" <span style='color:{muted}; font-size:small;'>&#9432;</span>")
+            rows.append(f"<tr><td>{name}</td><td>{escape(mins)}</td><td style='color:{col};'>{status_link}"
+                        + (f"<br><span style='color:{muted};'>{note}</span>" if note else "") + f"</td><td>{edit}</td></tr>")
+        for c in missing:
+            rows.append(f"<tr><td><b>{escape(c.label)}</b></td><td>-</td><td style='color:{red};'><b>Not usable</b>"
+                        f"<br><span style='color:{muted};'>minima missing for this aircraft category</span></td>"
+                        f"<td><a href='edit:{c.id}' style='color:{accent};'>Edit</a></td></tr>")
+        n_ok = sum(1 for o in ov if o["status"] in ("USED", "usable"))
+        self.info_tabs.setTabText(3, f"Approaches ({n_ok}/{len(ov) + len(missing)})")
+        self.info_tabs.setTabToolTip(3, f"{n_ok} usable of {len(ov) + len(missing)} saved approaches")
+        if not rows:
+            self.approaches_view.setHtml(f"<p style='color:{muted};'>No approach saved for {escape(row.icao)} "
+                                         "- use Enter approach.</p>")
+            return
+        forced = row.assessment.flags.get("forced_approach")
+        rec = recommended_text(row.assessment, ov)
+        if forced:
+            top = (f"<p style='color:{green};'><b>Your choice: {escape(rec)}</b><br>"
+                   f"<a href='auto' style='color:{accent};'>Back to the recommended approach</a></p>")
+        elif rec:
+            top = f"<p style='color:{green};'><b>Recommended: {escape(rec)}</b></p>"
+        else:
+            top = f"<p style='color:{red};'><b>No usable approach for this flight - see the reasons below.</b></p>"
+        self.approaches_view.setHtml(
+            top + f"<p style='color:{muted}; font-size:small;'>Click an approach to use it instead &middot; click its "
+            "status to see the calculation behind it.</p>"
+            "<table width='100%' cellspacing='0' cellpadding='4' border='0'><tr><th align='left'>Approach</th>"
+            "<th align='left'>Minimum</th><th align='left'>Status</th><th></th></tr>" + "".join(rows) + "</table>")
+
+    def _approach_link(self, url) -> None:
+        """'Edit' link in the Approaches tab: edit that approach, then recalculate."""
+        txt = url.toString()
+        if not (0 <= self.sel < len(self.rows)):
+            return
+        if txt.startswith("why:"):
+            self._show_why(int(txt.split(":", 1)[1]))
+            return
+        if txt.startswith(("use:", "auto")):
+            self.use_approach(self.rows[self.sel], txt.split(":", 1)[1] if ":" in txt else None)
+            return
+        if not txt.startswith("edit:"):
+            return
+        icao = self.rows[self.sel].icao
+        a = self.services.repo.get_airport(icao)
+        ch = next((c for c in (a.charts if a else []) if str(c.id) == txt.split(":", 1)[1]), None)
+        if ch is not None:
+            self._edit_chart(icao, ch, recalc=True)
+
+    def _show_why(self, k: int) -> None:
+        """Calculation behind one approach's status: chart -> company minimum -> NOTAM penalties -> landing."""
+        ov = getattr(self, "_ov", [])
+        if not (0 <= k < len(ov)) or not (0 <= self.sel < len(self.rows)):
+            return
+        o = ov[k]
+        a = self.rows[self.sel].assessment
+        calc = next((c for c in (a.flags.get("minima_calc") or []) if c["approach"] == o["approach"]), None)
+        names = {"PUBLISHED": "Chart", "OM-A FLOOR": "Company minimum", "EQUIPMENT": "NOTAM penalty",
+                 "LANDING": "Landing minimum", "REVIEW": "To check", "NOTE": "Note"}
+        rows = []
+        for st in (calc or {}).get("steps", []):
+            rows.append(f"<tr><td width='22%' style='color:{pal('muted')};'>{escape(names.get(st['layer'], st['layer']))}"
+                        f"</td><td>{escape(st['text'])}</td><td width='20%' style='color:{pal('muted')};'>"
+                        f"{escape(st.get('ref', ''))}</td></tr>")
+        col = pal("valid") if o["status"] == "USED" else pal("invalid") if o["status"] == "NOT USABLE" else pal("text")
+        land = f"{o['landing_ft']} ft / {o['landing_m']} m" if o["landing_ft"] is not None else "-"
+        html = (f"<h3>{escape(o['approach'])}</h3><p><b style='color:{col};'>{escape(o['plain_status'])}</b> &nbsp; "
+                f"landing minimum <b>{escape(land)}</b></p><p><b>Why:</b> {escape(o['reason'])}</p>"
+                + ("<h4>How the minimum was built</h4><table width='100%' cellspacing='0' cellpadding='3'>"
+                   + "".join(rows) + "</table>" if rows else ""))
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"{self.rows[self.sel].icao} - {o['approach']}")
+        dlg.resize(720, 420)
+        lay = QVBoxLayout(dlg)
+        view = QTextBrowser()
+        view.setHtml(resolve(html))
+        lay.addWidget(view)
+        close = QPushButton("Close")
+        close.clicked.connect(dlg.accept)
+        lay.addWidget(close, 0, Qt.AlignmentFlag.AlignRight)
+        self._why_dialog = dlg  # for tests
+        dlg.exec()
+
+    def use_approach(self, row, chart_id) -> None:
+        """Use this saved approach for the airport (chart_id None = automatic: best approach), then recalculate."""
+        for r in range(self.ap_table.rowCount()):
+            if self.ap_table.item(r, 0).text() == row.icao and self.ap_table.item(r, 1).text() == row.role:
+                combo = self.ap_table.cellWidget(r, 2)
+                i = combo.findData(f"chart:{chart_id}" if chart_id else "all")
+                if i >= 0:
+                    combo.setCurrentIndex(i)
+                break
+        icao, role = row.icao, row.role
+        self.run()
+        idx = next((k for k, r in enumerate(self.rows) if r.icao == icao and r.role == role), None)
+        if idx is not None:
+            self.select_airport(idx)
+            self.info_tabs.setCurrentWidget(self.approaches_view)
+
+    def _edit_chart(self, icao: str, ch, recalc: bool = False) -> None:
+        a = self.services.repo.get_airport(icao)
+        vu, ru = a.unit_defaults if a else ("M", "M")
+        dlg = ApproachEntryDialog(icao, vu, self, rvr_unit=ru, chart=ch)
+        if not dlg.exec() or dlg.chart is None:
+            return
+        try:
+            cid = self.services.repo.save_chart(dlg.chart)
+        except ValueError as exc:
+            QMessageBox.warning(self, "Approach", f"Not saved: {exc}")
+            return
+        self._refresh_airports(select=(icao, cid) if not recalc else None)
+        self.main.status(f"{icao}: {dlg.chart.label} updated in the Approach Minima Database.")
+        if recalc:
+            self.run()
+            idx = next((k for k, r in enumerate(self.rows) if r.icao == icao), None)
+            if idx is not None:
+                self.select_airport(idx)
+                self.info_tabs.setCurrentWidget(self.approaches_view)
+
     def _approach_for_selected(self, action: str) -> None:
         """Enter / edit the approach of the airport selected on the board (then recalculate)."""
         if not (0 <= self.sel < len(self.rows)):
@@ -1203,6 +1490,13 @@ class DispatchFlowPage(QWidget):
         for r in range(self.ap_table.rowCount()):
             if self.ap_table.item(r, 0).text() == icao:
                 self.ap_table.selectRow(r)
+                if action != "enter":  # several approaches and none chosen: pick it in the Approaches tab
+                    data = str(self.ap_table.cellWidget(r, 2).currentData() or "")
+                    a = self.services.repo.get_airport(icao)
+                    if not data.startswith("chart:") and a and len(a.charts) > 1:
+                        self.info_tabs.setCurrentWidget(self.approaches_view)
+                        self.main.status(f"{icao}: {len(a.charts)} approaches - use 'Edit' next to the one to change.")
+                        return
                 break
         before = repr([(c.id, c.runway, c.minima) for c in (self.services.repo.get_airport(icao) or AirportInfo(icao, icao)).charts])
         (self._enter_approach if action == "enter" else self._edit_approach)()
