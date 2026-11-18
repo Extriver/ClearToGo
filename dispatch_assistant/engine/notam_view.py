@@ -56,7 +56,15 @@ def _label(n) -> tuple[object, str]:
     return cat, "NOT INTERPRETED" if cat == NotamCategory.UNKNOWN else str(getattr(cat, "value", cat)).upper()
 
 
-def relevant_notams(a: AirportAssessment, limit_text: int = 400) -> Optional[dict]:
+def _preview(text: str, limit: int) -> str:
+    """Short preview cut at a word boundary (operator 2026-11-18: full NOTAM behind 'Read more')."""
+    if len(text) <= limit:
+        return text
+    cut = text[:limit].rsplit(" ", 1)[0]
+    return (cut if len(cut) > limit // 2 else text[:limit]).rstrip(" ,;:-") + " ..."
+
+
+def relevant_notams(a: AirportAssessment, limit_text: int = 120) -> Optional[dict]:
     """{"review": [...], "items": [...], "hidden": n} or None (no NOTAMs).
 
     review = NOTAMs in force that need a manual review (full text + why); items = other NOTAMs relevant for dispatch
@@ -73,10 +81,14 @@ def relevant_notams(a: AirportAssessment, limit_text: int = 400) -> Optional[dic
         n = parse_notam(row.get("raw", ""))
         cat, label = _label(n)
         text = " ".join((n.text or n.raw).split())
-        entry = {"id": row.get("id", "?"), "label": label, "rank": _RANK.get(cat, 99),
+        used = set((a.flags.get("planning_min") or {}).get("approaches") or [])
+        pens = (a.flags.get("notam_penalties") or {}).get(row.get("id", "?"), [])
+        entry = {"id": row.get("id", "?"), "label": label, "rank": -1 if pens else _RANK.get(cat, 99),
+                 "penalties": [dict(p, used=p["approach"] in used) for p in pens],
                  "validity": row.get("validity", ""), "possible": row.get("activity") == "POSSIBLY ACTIVE",
                  "review": bool(row.get("manual_review")),
-                 "text": text if len(text) <= limit_text else text[:limit_text] + " ..."}
+                 "text": _preview(text, limit_text),
+                 "cut": len(text) > limit_text}
         if is_flagged(row):
             reasons = list(row.get("review_reasons") or [])
             entry["why"] = "; ".join(reasons) if reasons else "no automatic check for this type - review its impact"

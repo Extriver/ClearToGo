@@ -115,7 +115,7 @@ def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
             assert noise not in text, (r.icao, text)
     assert p.verdict_lbl.text() == "EDTO: GO" and "1 not suitable" in p.summary.text()
     p.select_airport(next(i for i, r in enumerate(p.rows) if r.icao == "CYYR"))
-    assert "Minima calculation" in p.detail.toHtml() and p.cards[p.sel].selected
+    assert "How the minimum was built" in p.detail.toPlainText() and p.cards[p.sel].selected
     win.close()
 
 
@@ -660,3 +660,111 @@ def test_taf_fm_stays_highlighted_after_becmg():
     assert rel["BECMG 1719/1721 26020G30KT"] is True
     assert rel["30010KT P6SM BKN015 BKN120"] is False and rel["BECMG 1712/1714 26012G22KT"] is False
     assert rel["FM180800 27020G30KT P6SM FEW020"] is False
+
+
+def test_paste_afp_fills_flight_and_times(qapp, tmp_path):
+    """Operator 2026-11-18: the AFP fills airports, registration, alternates, RALT EDTO airports and the times:
+    STD = off-blocks (item 13, DOF date), STA = STD + total EET (item 16). EDTO WX windows stay empty."""
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages.dispatch_flow import _from_qdt
+    from dispatch_assistant.ui.services import Services
+    win = MainWindow(Services(tmp_path / "afp.db"))
+    p = win.page("Dispatch Flow")
+    p.afp.setPlainText("(FPL-ISR971-IS\n-A332/H-S/C\n-LLBG2230\n-N0459F340 DAFNA DCT 60N020W DCT BOS\n"
+                       "-KJFK1139 KBOS\n-DOF/261117 REG/4XBAK RALT/BIKF CYYT)")
+    assert p.fill_from_afp() == []
+    assert (p.flight_no.text(), p.dep.text(), p.dest.text(), p.reg.text()) == ("ISR971", "LLBG", "KJFK", "4X-BAK")
+    assert "A330" in p.aircraft.currentText()
+    assert p._alternates() == ["KBOS"]
+    assert p._edto_rows() == [("BIKF", "EDTO", "", ""), ("CYYT", "EDTO", "", "")]  # windows left empty
+    std, sta = _from_qdt(p.std.dateTime()), _from_qdt(p.sta.dateTime())
+    assert (std.year, std.month, std.day, std.hour, std.minute) == (2026, 11, 17, 22, 30)
+    assert (sta.year, sta.month, sta.day, sta.hour, sta.minute) == (2026, 11, 18, 10, 9)  # 22:30 + 11:39
+    note = p.afp_note.text()
+    assert "no taxi time" in note and "EDTO WX windows" in note and "Enter: EDTO WX windows" in note
+    assert "ISR971" in win.page("EDTO Map").fpl.toPlainText()  # route handed to the EDTO Map
+    p.afp.setPlainText("nothing here")
+    assert p.fill_from_afp()
+    win.close()
+
+
+def test_minima_summary_and_full_calculation_link(qapp, tmp_path, monkeypatch):
+    """Operator 2026-11-18: plain summary by default, full step-by-step record one click away."""
+    from PySide6.QtCore import QDate, QDateTime, QTime, QUrl
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    sv = Services(tmp_path / "sum.db")
+    sv.repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
+    sv.repo.save_chart(_chart("KBOS", "04R", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))
+    win = MainWindow(sv)
+    p = win.page("Dispatch Flow")
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    std, sta = now + timedelta(hours=2), now + timedelta(hours=10)
+    p.dep.setText("LLBG"); p.dest.setText("KBOS")
+    p.std.setDateTime(QDateTime(QDate(std.year, std.month, std.day), QTime(std.hour, 0)))
+    p.sta.setDateTime(QDateTime(QDate(sta.year, sta.month, sta.day), QTime(sta.hour, 0)))
+    p.reg.setText("4X-BAK"); p._reg_entered()
+    p.alt_in.setText("KBOS"); p._add_alt()
+    p._refresh_airports()
+    for r in range(p.ap_table.rowCount()):
+        p.ap_table.cellWidget(r, 2).setCurrentIndex(1)
+    v0, v1 = now - timedelta(hours=1), now + timedelta(hours=27)
+    p.wx.setPlainText(f"TAF KBOS {v0:%d%H%M}Z {v0:%d%H}/{v1:%d%H} 04012KT 1SM BR OVC004=\n")
+    p.run()
+    p.select_airport(next(i for i, r in enumerate(p.rows) if r.role == "ALTN"))
+    html = p.detail.toPlainText()
+    assert "How the minimum was built" in html and "1. Chart (Jeppesen)" in html and "USA alternate table" in html
+    assert "600 ft" in html and "below" in html and "Show full calculation" in html
+    assert "OM-A FLOOR" not in html  # audit jargon only in the full view
+    p._detail_link(QUrl("#full"))
+    assert "Minima calculation" in p.detail.toPlainText() and "Back to the summary" in p.detail.toPlainText()
+    p._detail_link(QUrl("#summary"))
+    assert "How the minimum was built" in p.detail.toPlainText()
+    win.close()
+
+
+def test_full_notam_link_opens_complete_text(qapp, tmp_path, monkeypatch):
+    """Operator 2026-11-18: long NOTAMs are cut in the list - 'Read more' opens the whole NOTAM (FICTIONAL NOTAM)."""
+    from PySide6.QtCore import QDate, QDateTime, QTime, QUrl
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    sv = Services(tmp_path / "notam.db")
+    sv.repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
+    sv.repo.save_chart(_chart("KBOS", "04R", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))
+    win = MainWindow(sv)
+    p = win.page("Dispatch Flow")
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    std, sta = now + timedelta(hours=2), now + timedelta(hours=10)
+    p.dep.setText("LLBG"); p.dest.setText("KBOS")
+    p.std.setDateTime(QDateTime(QDate(std.year, std.month, std.day), QTime(std.hour, 0)))
+    p.sta.setDateTime(QDateTime(QDate(sta.year, sta.month, sta.day), QTime(sta.hour, 0)))
+    p.reg.setText("4X-BAK"); p._reg_entered()
+    p._refresh_airports()
+    v0, v1 = now - timedelta(hours=1), now + timedelta(hours=27)
+    long_text = "RNAV (RNP) Y RWY 16 APCH: TSTAA-TSTBB TRANSITION NOT AUTH. " + "TEST REMARK WORDS " * 40
+    notam = (f"A9999/26 NOTAMN\nQ) KZBW/QPIXX/I/NBO/A/000/999/\nA) KBOS B) 2601010000 C) PERM\nE) {long_text}")
+    p.wx.setPlainText(f"TAF KBOS {v0:%d%H%M}Z {v0:%d%H}/{v1:%d%H} 04012KT P6SM BKN030=\n")
+    p.notam_box.setPlainText(notam)
+    p.run()
+    p.select_airport(next(i for i, r in enumerate(p.rows) if r.icao == "KBOS"))
+    html = p.taf_view.toHtml()
+    assert "A9999/26" in html and "Read more - full NOTAM" in html
+    p._notam_link(QUrl("notam:A9999%2F26"))
+    box = p._notam_dialog.findChild(df.QPlainTextEdit)
+    assert "Q) KZBW/QPIXX" in box.toPlainText() and box.toPlainText().count("TEST REMARK WORDS") == 40
+    p._notam_dialog.close()
+    win.close()
+
+
+def test_short_notam_has_no_read_more_link():
+    from dispatch_assistant.reports.html_report import _notam_rows
+    short = {"id": "A1/26", "label": "RUNWAY", "validity": "", "possible": False, "text": "RWY 09 CLSD", "cut": False}
+    long_ = dict(short, id="A2/26", text="RWY 09 ...", cut=True)
+    assert "Read more" not in _notam_rows([short], "x", False)
+    assert "Read more - full NOTAM" in _notam_rows([long_], "x", False)

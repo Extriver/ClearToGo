@@ -150,16 +150,37 @@ def taf_section(a: AirportAssessment) -> str:
             + "".join(rows) + "</table>")
 
 
+def _pen_text(p_: dict) -> str:
+    """'ALS inoperative - ILS approach: +200 m (notes 1 / 2)' -> 'ALS inoperative: +200 m'."""
+    import re
+    t = re.sub(r"\s*\((?:note|'up to')[^)]*\)", "", p_.get("text", ""))
+    t = re.sub(r"\s*-\s*\w+ approach", "", t)
+    return t.strip(" .")
+
+
 def _notam_rows(entries: list, edge: str, show_why: bool) -> str:
     rows = []
     for it in entries:
         tag = " (possibly in force)" if it["possible"] else ""
         why = (f"<br><span style='color:var(--review);'>why flagged: {escape(it.get('why', ''))}</span>"
                if show_why and it.get("why") else "")
-        rows.append(f"<tr><td width='24%' style='color:{edge}; font-weight:bold;'>{escape(it['label'])}</td>"
+        pens = it.get("penalties") or []
+        pen = "".join(
+            f"<br><b style='color:var(--cond);'>&#9650; Penalty applied: {escape(_pen_text(p_))} on "
+            f"{escape(p_['approach'])}</b>"
+            + (" <span style='color:var(--cond);'>(approach used for the minima)</span>" if p_.get("used") else
+               " <span style='color:var(--muted);'>(other approach, not used)</span>")
+            for p_ in pens)
+        label = (f"<span style='background:var(--cond_bg); color:var(--cond); font-weight:bold;'>&nbsp;PENALTY&nbsp;"
+                 f"</span><br>{escape(it['label'])}" if pens else escape(it["label"]))
+        bg = " style='background:var(--cond_bg);'" if any(p_.get("used") for p_ in pens) else ""
+        from urllib.parse import quote
+        more = (f" &nbsp;<a href='notam:{quote(it['id'], safe='')}'>Read more - full NOTAM</a>"
+                if it.get("cut") else "")  # short NOTAMs are already shown in full
+        rows.append(f"<tr{bg}><td width='24%' style='color:{edge}; font-weight:bold;'>{label}</td>"
                     f"<td><b>{escape(it['id'])}</b> <span style='color:var(--muted);'>{escape(it['validity'])}"
                     f"{escape(tag)}</span><br><span style='font-family:Consolas,monospace;'>"
-                    f"{escape(it['text'])}</span>{why}</td></tr>")
+                    f"{escape(it['text'])}</span>{more}{pen}{why}</td></tr>")
     return "<table width='100%' cellspacing='0' cellpadding='4' border='0'>" + "".join(rows) + "</table>"
 
 
@@ -347,3 +368,196 @@ def _minima_section(a: AirportAssessment) -> str:
 def render_html(fa: FlightAssessment) -> str:
     """Full assessment report (HTML, colours of the current theme)."""
     return resolve(_render_html_raw(fa))
+
+
+# ------------------------------------------------------------------ plain-language minima summary
+# Operator 2026-11-18: the step-by-step audit table was too hard to read. The summary shows, for the approach that
+# is used, how the minimum was built in at most five lines (chart -> company minimum -> NOTAM equipment -> planning
+# addition -> needed in the TAF) and the forecast against it. The full record stays available (_minima_section).
+
+_PURPOSE = {"DESTINATION": "Destination",
+            "DESTINATION_ALTERNATE": "Alternate planning",
+            "TAKEOFF_ALTERNATE": "T/O alternate planning",
+            "EDTO_ALTERNATE": "EDTO planning",
+            "ENROUTE_ALTERNATE": "60-min airport planning"}
+
+
+def table_label(table: str, role_name: str) -> str:
+    """Short name of the planning table used ('EDTO + Canada table', 'USA table', ...)."""
+    t = table or ""
+    if "EDTO" in t and "Canada" in t:
+        return "EDTO + Canada table"
+    if "EDTO" in t and "USA" in t:
+        return "EDTO + USA table"
+    for key, name in (("USA", "USA alternate table"), ("Canada", "Canada alternate table"), ("EDTO", "EDTO minima"),
+                      ("Published", "published minima")):
+        if key in t:
+            return name
+    return "landing minimum" if role_name == "DESTINATION" else "CAAI alternate table"
+
+
+_TABLE_RULES = {"EDTO + Canada table": ["OMA-10.5.1.7-01", "OMA-10.1.5.4-05"],
+                "EDTO + USA table": ["OMA-10.5.1.7-01", "OMA-10.1.5.4-04"],
+                "USA alternate table": ["OMA-10.1.5.4-04"], "Canada alternate table": ["OMA-10.1.5.4-05"],
+                "EDTO minima": ["OMA-10.5.1.7-01"], "CAAI alternate table": ["OMA-10.1.5.4-03"],
+                "landing minimum": ["OMA-10.1.5.4-02"]}
+# words that locate the table inside a rule's page range (the viewer opens on that page)
+_FIND = {"OMA-10.1.5.2.4-01": "MINIMUM VALUES", "OMA-10.5.1.7-01": "EDTO dispatch weather minima",
+         "OMA-10.1.5.4-05": "Canada Only", "OMA-10.1.5.4-04": "Alternate Airport Approach Facility"}
+
+
+def _src(rule_id: str, text: str = "OM-A") -> str:
+    """Link that opens the OM-A page(s) of a rule in the app."""
+    from urllib.parse import quote
+    find = _FIND.get(rule_id, "")
+    return (f"<a href='rule:{rule_id}" + (f"?find={quote(find)}" if find else "") + f"'>{escape(text)}</a>")
+
+
+def _raised_text(step_text: str) -> str:
+    """'visibility raised 805 -> 1000 m: full facilities (ALS 720 m or more), DH ...' ->
+    'visibility raised 805 -> 1000 m (full facilities)'."""
+    import re
+    head, _, why = step_text.partition(": ")
+    why = re.sub(r"\([^)]*\)", "", why.split(",")[0]).strip()
+    return head.replace("->", "&rarr;") + (f" ({escape(why)})" if why else "")
+
+
+def _m(v) -> str:
+    return "-" if v is None else f"{v} m"
+
+
+def _ft(v) -> str:
+    return "-" if v is None else f"{v} ft"
+
+
+def _clean(text: str) -> str:
+    """Drop rule-note jargon from a step text for the summary."""
+    import re
+    text = re.sub(r"\s*\((?:OM-A[^)]*|note[^)]*|Jeppesen[^)]*)\)", "", text)
+    return re.sub(r"\s*\[[^\]]*\]", "", text).strip(" .")
+
+
+def _minima_summary_raw(a: AirportAssessment) -> str:
+    calc = a.flags.get("minima_calc") or []
+    pm = a.flags.get("planning_min") or {}
+    wx = a.check(CheckCategory.WEATHER)
+    used = pm.get("approaches") or []
+    chosen = next((c for c in calc if c["approach"] in used), calc[0] if calc else None)
+    if chosen is None and not pm:
+        return ""
+    h = [f"<h3 style='margin-bottom:2px'>How the minimum was built</h3>"
+         f"<p style='color:var(--muted); margin-top:0'>Approach used: <b style='color:var(--text)'>"
+         f"{escape(chosen['approach'] if chosen else ', '.join(used) or '-')}</b></p>"]
+    rows, checks, hints = [], [], []
+    hdr = ("<tr><th align='left'>Step</th><th align='left'>Ceiling / DH</th><th align='left'>Visibility</th>"
+           "<th align='left'>What happened</th></tr>")
+    if chosen:
+        steps = chosen["steps"]
+        pub = next((s for s in steps if s["layer"] == "PUBLISHED"), None)
+        if pub:
+            # 'ILS RWY 22 (CAT C): DH 300 ft, 1/2 SM (Jeppesen ...)' -> '1/2 SM'
+            body_txt = pub["text"].split(": ", 1)[-1].split(" (")[0]
+            vis_txt = body_txt.split(", ", 1)[-1] if ", " in body_txt else _m(pub.get("v"))
+            converted = pub.get("v") and ("SM" in vis_txt or "FT" in vis_txt)
+            rows.append(("1. Chart (Jeppesen)", _ft(pub.get("h")),
+                         vis_txt + (f" = {pub['v']} m" if converted else ""), "as published", ""))
+        floors = [s for s in steps if s["layer"] == "OM-A FLOOR"]
+        raised = [s for s in floors if " raised " in s["text"]]
+        last = (floors[-1] if floors else pub) or {}
+        if floors:
+            what = "; ".join(_raised_text(s["text"]) for s in raised)
+            src = next((s["ref"] for s in reversed(floors) if s.get("ref")), "")
+            rows.append(("2. Company minimum (OM-A)", _ft(last.get("h")), _m(last.get("v")),
+                         (("&#9650; " + what) if raised else "no change - chart is at or above it")
+                         + (f" &nbsp;[{_src(src)}]" if src else ""), "raised" if raised else ""))
+        for s in steps:
+            if s["layer"] == "NOTE" and "not entered" in s["text"]:
+                hints.append("Approach lights not entered for this chart - the app assumed basic lights (the "
+                             "highest company minimum). Enter them in the approach to get the correct value.")
+            elif s["layer"] == "NOTE":
+                hints.append(_clean(s["text"]))
+            elif s["layer"] == "REVIEW":
+                checks.append(s["text"])
+        eq = [s for s in steps if s["layer"] == "EQUIPMENT"]
+        if eq:
+            rows.append(("3. NOTAM equipment out", _ft(eq[-1].get("h")), _m(eq[-1].get("v")),
+                         "&#9650; " + "; ".join(
+                             escape(_clean(s["text"])) + (f" (NOTAM {escape(', '.join(s['notams']))})"
+                                                          if s.get("notams") else "") for s in eq), "raised"))
+    if pm:
+        purpose = _PURPOSE.get(a.role.name, a.role.value)
+        desc = pm.get("description", "")
+        n = len(rows) + 1
+        need_c = f"{pm['ceiling_ft']} ft" if pm.get("ceiling_ft") else "not required"
+        land = (chosen or {}).get("landing") or [None, None]
+        label = table_label(pm.get("table", ""), a.role.name)
+        if a.role.name == "DESTINATION":
+            why = "landing minimum - nothing added" + (" (ceiling at least DH: USA / Canada)"
+                                                       if pm.get("ceiling_ft") and pm.get("vis_kind") else "")
+        else:
+            # the planning value may come from ANOTHER approach (e.g. CAAI table, CAT I row: the non-precision minima of
+            # the same runway) - then say so instead of showing a difference against the chosen approach
+            base = next((c for c in calc if len(used) > 1 and c["approach"] == used[-1]), None)
+            ref_land = (base or {}).get("landing") or land
+            adds = []
+            if ref_land[0] is not None and ref_land[1] is not None:
+                if pm.get("ceiling_ft") and pm["ceiling_ft"] != ref_land[0]:
+                    adds.append(f"{pm['ceiling_ft'] - ref_land[0]:+d} ft")
+                if pm["vis_m"] != ref_land[1]:
+                    adds.append(f"{pm['vis_m'] - ref_land[1]:+d} m")
+            if base is not None:
+                why = (f"{label}: uses the {base['approach']} minima ({ref_land[0]} ft / {ref_land[1]} m)"
+                       + (f" {' / '.join(adds)}" if adds else ""))
+            else:
+                why = f"{' / '.join(adds)}: {label}" if adds else f"{label}: no addition"
+        links = " ".join(_src(r) for r in _TABLE_RULES.get(label, []))
+        rows.append((f"{n}. {purpose}", need_c, f"{'RVR' if pm.get('vis_kind') == 'RVR' else 'VIS'} {pm['vis_m']} m",
+                     escape(why) + (f" &nbsp;[{links}]" if links else ""), ""))
+        if "inexperienced captain" in desc:
+            hints.append("Inexperienced captain: the forecast visibility is compared as visibility (no VIS/RVR "
+                         "conversion).")
+    if not rows:
+        return ""
+    body = []
+    for i, (step, c, v, why, flag) in enumerate(rows):
+        last_row = i == len(rows) - 1 and pm
+        style = " style='background:var(--panel2)'" if last_row else ""
+        col = "var(--cond)" if flag == "raised" else "var(--muted)"
+        body.append(f"<tr{style}><td>{'<b>' if last_row else ''}{escape(step)}{'</b>' if last_row else ''}</td>"
+                    f"<td>{'<b>' if last_row else ''}{escape(c)}{'</b>' if last_row else ''}</td>"
+                    f"<td>{'<b>' if last_row else ''}{escape(v)}{'</b>' if last_row else ''}</td>"
+                    f"<td style='color:{col}'>{why}</td></tr>")
+    if pm:
+        body.append("<tr><td colspan='4' style='color:var(--muted)'>The last line is what the TAF must show in the "
+                    "window.</td></tr>")
+    h.append("<table width='100%' cellspacing='0' cellpadding='4' border='0'>" + hdr + "".join(body) + "</table>")
+    # forecast against it
+    fw = (a.flags.get("forecast_worst") or {}).get("all")
+    if wx and fw is not None and pm:
+        vis = "10 km or more" if fw[0] and fw[0] >= 9999 else _m(fw[0])
+        cig = "no ceiling" if fw[1] is None else _ft(fw[1])
+        ok = wx.status in (Status.VALID, Status.CONDITIONAL)
+        mark = ("<b style='color:var(--valid)'>&#10004; meets</b>" if ok else
+                "<b style='color:var(--invalid)'>&#10008; below</b>" if wx.status == Status.INVALID else
+                "<b style='color:var(--unknown)'>not assessed</b>")
+        h.append(f"<p><b>Forecast in the window (worst):</b> visibility {escape(vis)}, ceiling {escape(cig)} "
+                 f"&nbsp; {mark}</p>")
+    for title, items, col in (("Check", checks, "var(--cond)"), ("Note", hints, "var(--muted)")):
+        if items:
+            h.append(f"<p style='color:{col}; margin:4px 0'><b>{title}:</b> " + "<br>".join(escape(x) for x in items)
+                     + "</p>")
+    others = [c for c in calc if c is not chosen and c.get("landing")]
+    if others:
+        h.append("<p style='color:var(--muted); margin:4px 0'>Other saved approaches: " + "; ".join(
+            f"{escape(c['approach'])} (landing {c['landing'][0]} ft / {c['landing'][1]} m)" for c in others) + "</p>")
+    refs = sorted({s["ref"] for c in ([chosen] if chosen else []) for s in c["steps"] if s.get("ref")}
+                  | ({r for r in wx.rule_refs if r.startswith("OMA-")} if wx else set()))
+    if refs:
+        h.append("<p style='color:var(--muted); font-size:small; margin-top:6px'>Rules (click to open the OM-A "
+                 "page): " + ", ".join(_src(r, r) for r in refs) + "</p>")
+    return "".join(h)
+
+
+def minima_summary(a: AirportAssessment) -> str:
+    """Plain-language minima summary (HTML, colours of the current theme)."""
+    return resolve(_minima_summary_raw(a))

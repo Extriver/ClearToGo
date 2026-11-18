@@ -282,8 +282,31 @@ See git history and `docs/ARCHITECTURE.md`.
   bundled OurAirports navaids (VOR/NDB; the candidate along the route when an ident repeats), and waypoints learned
   automatically from EFB package flight plans (ARINC 633) in Downloads (`data/waypoints.json`). Unknown points are
   listed and bridged with a dashed line. Airways are drawn straight between entry and exit.
-- Coverage grows with every EFB package downloaded; a full waypoint database (licensed, e.g. Navigraph / company
-  flight-planning export) would place every point.
+- **Navigraph navigation data** (operator's subscription, X-Plane 12 format via FMS Data Manager, `data/navdata`,
+  git-ignored; `edto_map/navdata.py`): every FPL point is placed and airways follow their real intermediate points
+  (ISR971 LLBG-KJFK: 32 of 32 points). The map states the AIRAC cycle and warns when it has expired. Without it,
+  EFB-package waypoints and the bundled navaid list are used.
+
+### Done in stage 17 (AFP in the Dispatch Flow, plain minima summary - operator 2026-11-18)
+- Edit flight drawer: **Paste AFP** (ICAO FPL) fills flight number, departure, destination, registration (-> type
+  from the fleet list), destination alternates and RALT airports as EDTO rows, and hands the route to the EDTO Map.
+  STD = off-blocks time (item 13, DOF/ date; today if no DOF), STA = STD + total EET (item 16) - airborne time,
+  no taxi time (stated in the note; editable). The EDTO WX windows are not filled.
+- EDTO Map: EET from take-off (item 18 EET/) next to the route points; FIR boundary EETs listed. Waypoints larger and
+  labelled without overlap.
+- Minima: plain-language summary for the approach used - chart -> company minimum (OM-A) -> NOTAM equipment ->
+  planning addition -> what the TAF must show, and the forecast against it (meets / below). The full step-by-step
+  record stays one click away ("Show full calculation").
+- **OM-A source in front of you:** [OM-A] links in the minima summary and the rule numbers open the original PDF
+  page(s) of the rule in a page viewer (`ui/oma_page_dialog.py`), on the page with the table (e.g. CAT I minimum
+  values, p.332). Pages come from each rule's notes. Needs the OM-A registered in the OM-A Library.
+- **Penalty NOTAMs marked:** a NOTAM that caused a landing-minima equipment penalty is tagged PENALTY in the
+  NOTAM list (first, tinted when the approach is the one used), with the penalty and the approach; the minima
+  summary names the NOTAM. Note 4 stays applied (complete steps); rule parameter `note4_apply`, Q32 open.
+- **OM-A Library search shows the real page** (with Previous / Next / Zoom) instead of the extracted text, so
+  tables that are images are visible; 'Extracted text' switches back to the text for copying.
+- **Full NOTAM:** every NOTAM in the Dispatch Flow list has a 'Full NOTAM' link ('Read more' when the text was
+  shortened) that opens the complete NOTAM as pasted (all fields), readable and copyable.
 
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.

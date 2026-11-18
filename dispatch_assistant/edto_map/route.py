@@ -5,8 +5,9 @@ guessed:
   * latitude/longitude points in the route (60N020W, 5930N03000W, 4620N07805W, ...)  -> exact;
   * airports (4-letter ICAO)                                                       -> bundled OurAirports list;
   * waypoints learned from EFB package flight plans (ARINC 633 XML: name + coordinates) -> local cache;
-  * radio navaids (VOR / NDB, 2-3 letters)                                         -> bundled OurAirports list,
-    the candidate nearest to the route when an ident exists more than once.
+  * the dispatcher's Navigraph database (navdata.py), when installed                -> waypoints, VOR/NDB, airways;
+  * radio navaids (VOR / NDB, 2-3 letters)                                         -> bundled OurAirports list.
+When a name exists more than once worldwide, the candidate lying along the route is used.
 Points without a known position are reported; the drawn line bridges them (dashed) between known neighbours.
 Airways are drawn as straight lines between their entry and exit points (planning picture only).
 """
@@ -83,13 +84,16 @@ class FplRoute:
     callsign: str = ""
     aircraft: str = ""  # ICAO type, e.g. A332
     departure: str = ""
+    eobt: str = ""  # item 13 off-blocks time 'HHMM' (UTC)
     destination: str = ""
+    total_eet: str = ""  # item 16 total estimated elapsed time 'HHMM' (airborne)
     alternates: list[str] = field(default_factory=list)
     enroute_alternates: list[str] = field(default_factory=list)  # item 18 RALT/
     items: list[RouteItem] = field(default_factory=list)  # departure + route points + destination
     route_text: str = ""
     dof: str = ""
     registration: str = ""
+    eet: dict[str, str] = field(default_factory=dict)  # item 18 EET/: point or FIR -> 'HHMM' elapsed from take-off
     errors: list[str] = field(default_factory=list)
 
 
@@ -110,11 +114,13 @@ def parse_fpl(text: str) -> FplRoute:
     r.aircraft = parts[2].split("/")[0].strip()
     dep = parts[4].strip()
     r.departure = dep[:4]
+    r.eobt = dep[4:8] if re.match(r"^[A-Z]{4}\d{4}$", dep[:8]) else ""
     route = parts[5].strip()
     r.route_text = route
     dest_f = parts[6].split()
     if dest_f:
         r.destination = dest_f[0][:4]
+        r.total_eet = dest_f[0][4:8] if re.match(r"^[A-Z]{4}\d{4}$", dest_f[0][:8]) else ""
         r.alternates = [x[:4] for x in dest_f[1:] if re.match(r"^[A-Z]{4}$", x[:4])]
     item18 = "-".join(parts[7:])
     for key, val in re.findall(r"\b([A-Z]{3,4})/(.*?)(?=\s+[A-Z]{3,4}/|$)", item18):
@@ -124,6 +130,11 @@ def parse_fpl(text: str) -> FplRoute:
             r.dof = val.strip()
         elif key == "REG":
             r.registration = val.strip()
+        elif key == "EET":
+            for tok in val.split():
+                m2 = re.match(r"^(.*\D)(\d{4})$", tok)
+                if m2:
+                    r.eet[m2.group(1)] = m2.group(2)
     if not re.match(r"^[A-Z]{4}$", r.departure) or not re.match(r"^[A-Z]{4}$", r.destination):
         r.errors.append("Departure / destination not recognised in the flight plan.")
     r.items = [RouteItem(r.departure)] + _route_items(route) + [RouteItem(r.destination, "DCT")]
@@ -245,17 +256,19 @@ class RoutePoint:
     lat: Optional[float] = None
     lon: Optional[float] = None
     source: str = ""  # 'coordinates' / 'airport' / 'EFB flight plan' / 'navaid ...' / '' unknown
+    eet: str = ""  # elapsed time from take-off at this point (item 18 EET/), 'HHMM'
 
     @property
     def placed(self) -> bool:
         return self.lat is not None
 
 
-def resolve(route: FplRoute, airport_pos: Callable[[str], Optional[tuple]], store: Optional[WaypointStore]
-            ) -> list[RoutePoint]:
-    """Position every route point from the data available (see module docstring)."""
-    pts = [RoutePoint(it.name, it.via) for it in route.items]
-    nav_pending: list[int] = []
+def resolve(route: FplRoute, airport_pos: Callable[[str], Optional[tuple]], store: Optional[WaypointStore],
+            navdata=None) -> list[RoutePoint]:
+    """Position every route point from the data available (see module docstring), then expand airways into their
+    intermediate points when a navigation database is installed."""
+    pts = [RoutePoint(it.name, it.via, eet=route.eet.get(it.name, "")) for it in route.items]
+    pending: list[tuple[int, list[tuple[float, float, str]]]] = []  # names with several candidates (or navaids)
     for i, p in enumerate(pts):
         ll = parse_latlon(p.name)
         if ll:
@@ -266,17 +279,23 @@ def resolve(route: FplRoute, airport_pos: Callable[[str], Optional[tuple]], stor
             if pos:
                 p.lat, p.lon, p.source = pos[0], pos[1], "airport"
                 continue
+        cands = navdata.candidates(p.name) if navdata is not None else []
+        if len(cands) == 1:
+            p.lat, p.lon, p.source = cands[0]
+            continue
+        if cands:
+            pending.append((i, cands))
+            continue
         if store is not None and p.name in store.points:
             p.lat, p.lon = store.points[p.name]
             p.source = "EFB flight plan"
             continue
         if p.name in navaids():
-            nav_pending.append(i)
-    # navaids last (idents repeat worldwide): the candidate that lies along the route between the placed points
-    # before and after it (smallest detour) - accepted only if the detour is plausible
-    for i in nav_pending:
+            pending.append((i, [(la, lo, f"navaid {d}") for la, lo, d in navaids()[p.name]]))
+    # names that exist more than once worldwide: the candidate along the route between the placed points before and
+    # after it (smallest detour), accepted only if the detour is plausible
+    for i, cands in pending:
         prev, nxt = _placed(pts, i, -1), _placed(pts, i, 1)
-        cands = navaids()[pts[i].name]
 
         def detour(cand):
             if prev and nxt:
@@ -284,13 +303,27 @@ def resolve(route: FplRoute, airport_pos: Callable[[str], Optional[tuple]], stor
                         - distance_nm(prev[0], prev[1], nxt[0], nxt[1]))
             ref = prev or nxt
             return distance_nm(ref[0], ref[1], cand[0], cand[1]) if ref else 0.0
-        best = min(cands, key=detour) if (prev or nxt or len(cands) == 1) else None
-        if best is None:
+        if not (prev or nxt):
             continue
+        best = min(cands, key=detour)
         leg = distance_nm(prev[0], prev[1], nxt[0], nxt[1]) if prev and nxt else 0.0
         if detour(best) <= max(300.0, 0.25 * leg) or (not (prev and nxt) and detour(best) < 1500):
-            pts[i].lat, pts[i].lon, pts[i].source = best[0], best[1], f"navaid {best[2]}"
-    return pts
+            pts[i].lat, pts[i].lon, pts[i].source = best
+    return _expand_airways(pts, navdata) if navdata is not None else pts
+
+
+def _expand_airways(pts: list[RoutePoint], navdata) -> list[RoutePoint]:
+    """Insert the intermediate points of every airway segment whose entry and exit are placed."""
+    out: list[RoutePoint] = []
+    for k, p in enumerate(pts):
+        if k and p.placed and AIRWAY.match(p.via or "") and out and out[-1].placed:
+            a = out[-1]
+            mid = navdata.airway_path(p.via, a.name, (a.lat, a.lon), p.name, (p.lat, p.lon))
+            if mid is not None:
+                out.extend(RoutePoint(n, p.via, la, lo, f"airway {p.via}") for n, la, lo in mid)
+                p.source = p.source + f" (airway {p.via} followed)"
+        out.append(p)
+    return out
 
 
 def _placed(pts: list[RoutePoint], i: int, step: int) -> Optional[tuple[float, float]]:
@@ -310,3 +343,41 @@ def aircraft_family(icao_type: str) -> str:
     if t.startswith(("A32", "A31", "A20", "A21", "A19")):
         return "A320"
     return ""
+
+
+def fmt_eet(hhmm: str) -> str:
+    """'0629' -> '+6:29' (elapsed from take-off)."""
+    return f"+{int(hhmm[:2])}:{hhmm[2:]}" if len(hhmm) == 4 and hhmm.isdigit() else ""
+
+
+def fir_eets(route: FplRoute, placed_names: set[str]) -> list[str]:
+    """EET/ entries that are not route points (FIR boundaries), as 'LCCC +0:12'."""
+    return [f"{k} {fmt_eet(v)}" for k, v in route.eet.items() if k not in placed_names and fmt_eet(v)]
+
+
+def fpl_times(route: FplRoute, today=None):
+    """(off-blocks UTC, arrival UTC = off-blocks + total EET, note) from items 13 / 16 and DOF/.
+
+    The EET is airborne time: the arrival has no taxi time in it. Without DOF/ the date of today (UTC) is used and
+    said so. None values when the times are not in the flight plan."""
+    from datetime import datetime, timedelta, timezone
+    if not re.match(r"^\d{4}$", route.eobt or "") or int(route.eobt[:2]) > 23 or int(route.eobt[2:]) > 59:
+        return None, None, "Off-blocks time not found in the flight plan (item 13)."
+    notes = []
+    day = None
+    if re.match(r"^\d{6}$", route.dof or ""):
+        try:
+            day = datetime.strptime(route.dof, "%y%m%d").date()
+        except ValueError:
+            day = None
+    if day is None:
+        day = today or datetime.now(timezone.utc).date()
+        notes.append("no DOF/ in the flight plan - today's date used")
+    off = datetime(day.year, day.month, day.day, int(route.eobt[:2]), int(route.eobt[2:]), tzinfo=timezone.utc)
+    arr = None
+    if re.match(r"^\d{4}$", route.total_eet or ""):
+        arr = off + timedelta(hours=int(route.total_eet[:2]), minutes=int(route.total_eet[2:]))
+        notes.append("STA = off-blocks + EET, no taxi time")
+    else:
+        notes.append("total EET not found (item 16) - enter STA")
+    return off, arr, "; ".join(notes)

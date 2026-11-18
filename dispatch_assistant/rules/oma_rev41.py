@@ -146,7 +146,7 @@ def oma_rules() -> list[Rule]:
              parameters={"table_categories": ["C"], "dh_min_ft": 200,
                          "rvr_m": {"FULL": 550, "INTERMEDIATE": 800, "BASIC": 1200},
                          "vis_m": {"FULL": 800, "INTERMEDIATE": 800, "BASIC": 1200},
-                         "per_50ft": {"rvr_m": 135, "vis_m": 200},
+                         "note4_apply": True, "per_50ft": {"rvr_m": 135, "vis_m": 200},
                          "penalties": {"OM_MM": {"ft": 50, "m": 800}, "ALS": {"ft": 50, "m": 1200},
                                        "LIGHTS": {"m": 800}, "RVR_NA": {"m": 800}},
                          "up_to": "full_amount"},

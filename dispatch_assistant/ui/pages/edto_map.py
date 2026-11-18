@@ -32,7 +32,7 @@ from PySide6.QtWidgets import (
 
 from ...data.geodata import airport_position, coastlines
 from ...edto_map.geo import AzimuthalEquidistant, CIRCLE_TYPES, centre_of, circle, great_circle, parse_spec
-from ...edto_map.route import RoutePoint, WaypointStore, aircraft_family, parse_fpl, resolve
+from ...edto_map.route import RoutePoint, WaypointStore, aircraft_family, fir_eets, fmt_eet, parse_fpl, resolve
 from ...palette import c as pal
 from ..widgets import hbox, page_header
 
@@ -185,19 +185,39 @@ class MapCanvas(QWidget):
         for (i, a), (j, b) in zip(placed, placed[1:]):
             p.setPen(solid if j == i + 1 else dashed)
             p.drawPath(self._path(great_circle(a.lat, a.lon, b.lat, b.lon)))
+        # waypoints: clear markers and readable names (operator 2026-11-18: "bigger, I can barely see them")
         f = QFont(self.font())
-        f.setPointSizeF(max(7.0, f.pointSizeF() - 1.5))
-        p.setFont(f)
+        f.setPointSizeF(f.pointSizeF() + 0.5)
+        f.setWeight(QFont.Weight.DemiBold)
         names = {a["icao"] for a in self.airports}
+        halo = QPen(QColor(pal("map_bg")), 3.5)
+        halo.setJoinStyle(Qt.PenJoinStyle.RoundJoin)
+        # labels must not overlap each other or the airport labels: try four positions around the marker; if none
+        # is free the marker is drawn without its name (zoom in to see it)
+        taken = [QRectF(q.x() - 6, q.y() - 22, 60, 26) for a in self.airports
+                 if (q := self._geo(a["lat"], a["lon"])) is not None]
+        marks = []
         for _, r in placed:
             q = self._geo(r.lat, r.lon)
             if q is None or r.name in names:
                 continue
-            p.setPen(QPen(col, 1))
+            marks.append(q)
+            p.setPen(QPen(col, 1.8))
             p.setBrush(QBrush(QColor(pal("map_bg"))))
-            p.drawRect(QRectF(q.x() - 2.5, q.y() - 2.5, 5, 5))
-            p.setPen(QColor(pal("muted")))
-            p.drawText(q + QPointF(5, 11), r.name)
+            p.drawRect(QRectF(q.x() - 4.5, q.y() - 4.5, 9, 9))
+            for dx, dy in ((8, 15), (8, -7), (-8, 15), (-8, -7)):
+                text = QPainterPath()
+                text.addText(QPointF(0, 0), f, r.name + (f"  {fmt_eet(r.eet)}" if r.eet else ""))
+                w = text.boundingRect().width()
+                origin = q + QPointF(dx if dx > 0 else dx - w, dy)
+                text.translate(origin)
+                box = text.boundingRect().adjusted(-3, -3, 3, 3)
+                if not any(box.intersects(t) for t in taken) and not any(
+                        box.contains(m) for m in marks[:-1]):
+                    taken.append(box)
+                    p.strokePath(text, halo)  # outline in the map colour so the name stands out from lines and coasts
+                    p.fillPath(text, QBrush(QColor(pal("map_label"))))
+                    break
 
     # ---------------------------------------------------------------- interaction
 
@@ -286,19 +306,28 @@ class EdtoMapPage(QWidget):
         if fam:
             self.type.setCurrentText(fam)
         from ...config import data_dir
+        from ...edto_map.navdata import cached
+        nav = cached(data_dir() / "navdata")  # the dispatcher's Navigraph data (X-Plane 12 format), if installed
         store = WaypointStore(data_dir() / "waypoints.json")
         folder = Path.home() / "Downloads"
         store.scan_folder(folder)
-        pts = resolve(fpl, lambda c: airport_position(c, self.services.repo), store)
+        pts = resolve(fpl, lambda c: airport_position(c, self.services.repo), store, nav)
         missing = [r.name for r in pts if not r.placed]
         placed = len(pts) - len(missing)
         msg = [f"Route {fpl.callsign} {fpl.departure}-{fpl.destination} ({fpl.aircraft}): {placed} of {len(pts)} "
                "points placed."]
+        msg.append(f"Navigation data: {nav.label()}." if nav else
+                   "No navigation database installed (data/navdata) - named waypoints only from EFB packages.")
         if missing:
             msg.append("Not placed (no position known): " + ", ".join(missing) + ". Bridged with a dashed line. "
                        f"Positions come from coordinates in the route, the airport / navaid lists and "
                        f"{len(store.points)} waypoints learned from EFB packages in {folder}.")
-        msg.append("Airways drawn straight between their entry and exit points.")
+        if not nav:
+            msg.append("Airways drawn straight between their entry and exit points.")
+        if fpl.eet:
+            firs = fir_eets(fpl, {r.name for r in pts})
+            msg.append("EET from take-off shown at the route points (FPL item 18)"
+                       + (f"; FIR boundaries: {', '.join(firs)}." if firs else "."))
         return pts, fpl.enroute_alternates, msg
 
     def draw(self) -> list[str]:

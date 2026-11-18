@@ -15,6 +15,8 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   "USA only" / "Canada only" provisions, they are keyed on the airport country (`AirportInfo.region`).
 - Demo data uses fictional `X***` airports and `DMO*` aircraft. Keep it clearly labelled.
 - Business logic stays out of `ui/`. The engine stays pure (no Qt/DB imports).
+- Navigraph data in `data/navdata/` is licensed to the user personally: never commit, copy into the repo or send it
+  externally (like the OM-A). Tests use small fictional nav files.
 - **No live data feeds** (operator decision). Weather/NOTAMs are pasted by the dispatcher; airport minima are entered
   manually. Do not add network data retrieval.
 

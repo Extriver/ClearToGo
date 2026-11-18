@@ -106,3 +106,80 @@ def test_edto_map_draws_route_and_ralt_circles(tmp_path, monkeypatch):
     info = page.info.text()
     assert "Not placed (no position known): TSTAA" in info and "RALT" in info
     win.close()
+
+
+# ------------------------------------------------------------------ navigation database (X-Plane 12 format, FICTIONAL)
+
+HDR = "I\n1200 Version - test data, FICTIONAL\n\n"
+
+
+def _navdata(folder):
+    folder.mkdir(parents=True, exist_ok=True)
+    (folder / "cycle_info.txt").write_text("AIRAC cycle    : 2699\nValid (from/to): 29/OCT/2026 - 25/NOV/2026\n")
+    (folder / "earth_fix.dat").write_text(HDR + "\n".join([
+        " 33.000000000   34.000000000  TSTAA ENRT LL 2115159 TSTAA",
+        " 34.000000000   33.000000000  TSTBB ENRT LC 2115159 TSTBB",
+        " 35.000000000   32.500000000  TSTMM ENRT LT 2115159 TSTMM",  # on airway UL619 between TSTBB and TSTCC
+        " 36.000000000   32.000000000  TSTCC ENRT LT 2115159 TSTCC",
+        " 10.000000000   10.000000000  TSTCC ENRT DN 2115159 TSTCC",  # same name in Africa - must not be chosen
+        " 45.000000000  -60.000000000  TSTFF ENRT CY 2115159 TSTFF",
+        " 32.100000000   34.800000000  TSTZZ LLBG LL 2115159 TSTZZ",  # terminal only
+    ]) + "\n99\n")
+    (folder / "earth_nav.dat").write_text(HDR + "\n".join([
+        " 3  42.357450000  -70.989547222       18    11270   130    -16.000  BOS ENRT K6 BOSTON VOR/DME",
+        "12  42.357450000  -70.989547222       18    11270   130      0.000  BOS ENRT K6 BOSTON VOR/DME",
+    ]) + "\n99\n")
+    (folder / "earth_awy.dat").write_text(HDR + "\n".join([
+        "TSTBB LC 11 TSTMM LT 11 N 2 285 660 UL619",
+        "TSTMM LT 11 TSTCC LT 11 N 2 285 660 UL619",
+    ]) + "\n99\n")
+
+
+def test_navdata_places_every_point_and_follows_airways(tmp_path):
+    from datetime import date
+    from dispatch_assistant.edto_map.navdata import load
+    _navdata(tmp_path / "nav")
+    nd = load(tmp_path / "nav")
+    assert nd.cycle == "2699" and "AIRAC 2699" in nd.label(date(2026, 11, 18))
+    assert "EXPIRED" in nd.label(date(2026, 12, 1))
+    fpl = parse_fpl("(FPL-TST1-IS-A332/H-S/C-LLBG1200-N0450F350 TSTAA DCT TSTBB UL619 TSTCC DCT TSTFF DCT BOS "
+                    "-KJFK0900 KBOS-DOF/261118)")
+    airports = {"LLBG": (32.0, 34.9), "KJFK": (40.6, -73.8)}
+    pts = resolve(fpl, lambda c: airports.get(c), None, nd)
+    names = [p.name for p in pts]
+    assert names == ["LLBG", "TSTAA", "TSTBB", "TSTMM", "TSTCC", "TSTFF", "BOS", "KJFK"]  # TSTMM from the airway
+    by = {p.name: p for p in pts}
+    assert all(p.placed for p in pts)
+    assert by["TSTCC"].lat == 36.0  # the Turkish TSTCC on the route, not the African one
+    assert by["TSTMM"].source == "airway UL619" and "airway UL619 followed" in by["TSTCC"].source
+    assert by["BOS"].source == "Navigraph VOR K6"
+    assert nd.candidates("TSTZZ")[0][2].startswith("Navigraph terminal")  # terminal fixes only as a last resort
+
+
+def test_no_navdata_folder_is_fine(tmp_path):
+    from dispatch_assistant.edto_map.navdata import cached, load
+    assert load(tmp_path / "missing") is None and cached(tmp_path / "missing") is None
+
+
+def test_eet_times_from_item18():
+    from dispatch_assistant.edto_map.route import fir_eets, fmt_eet
+    r = parse_fpl(FPL.replace("RALT/BIKF CYYT", "EET/LCCC0012 60N020W0629 RALT/BIKF CYYT"))
+    assert r.eet == {"LCCC": "0012", "60N020W": "0629"} and fmt_eet("0629") == "+6:29"
+    assert fir_eets(r, {"60N020W"}) == ["LCCC +0:12"]
+    pts = {p.name: p for p in resolve(r, lambda c: None, None)}
+    assert pts["60N020W"].eet == "0629"
+
+
+def test_fpl_times_from_items_13_16_and_dof():
+    from datetime import date, datetime, timezone
+    from dispatch_assistant.edto_map.route import fpl_times
+    r = parse_fpl(FPL)  # LLBG2230, KJFK1139, DOF/261117
+    off, arr, note = fpl_times(r)
+    assert off == datetime(2026, 11, 17, 22, 30, tzinfo=timezone.utc)
+    assert arr == datetime(2026, 11, 18, 10, 9, tzinfo=timezone.utc) and "no taxi time" in note
+    no_dof = parse_fpl(FPL.replace("DOF/261117 ", ""))
+    off, _, note = fpl_times(no_dof, today=date(2026, 12, 1))
+    assert off.date() == date(2026, 12, 1) and "today's date" in note
+    no_eet = parse_fpl(FPL.replace("-KJFK1139 KBOS", "-KJFK KBOS"))
+    off, arr, note = fpl_times(no_eet)
+    assert off is not None and arr is None and "enter STA" in note

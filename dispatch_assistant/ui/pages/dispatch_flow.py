@@ -340,10 +340,15 @@ class DispatchFlowPage(QWidget):
         self.taf_view = QTextBrowser()
         self.taf_view.setObjectName("DetailCalc")
         self.taf_view.setPlaceholderText("Select an airport to see its TAF and the NOTAMs relevant for dispatch.")
+        self.taf_view.setOpenLinks(False)
+        self.taf_view.anchorClicked.connect(self._notam_link)
         ll.addWidget(self.taf_view, 1)
         self.detail = QTextBrowser()
         self.detail.setObjectName("DetailCalc")
         self.detail.setPlaceholderText("Select an airport to see how its minima were built.")
+        self.detail.setOpenLinks(False)
+        self.detail.anchorClicked.connect(self._detail_link)
+        self.full_calc = False  # summary by default; 'Show full calculation' switches to the audit table
         dl.addWidget(left, 5)
         dl.addWidget(self.detail, 5)
         root.addWidget(det, 1)
@@ -353,6 +358,24 @@ class DispatchFlowPage(QWidget):
         # ---- drawer with every input (the previous form)
         form = QWidget()
         fl = QVBoxLayout(form)
+        # 0 ATC flight plan (operator 2026-11-18): fills the flight; times stay for the dispatcher
+        g0 = QGroupBox("AFP - paste the ATC flight plan to fill the flight (optional)")
+        v0 = QVBoxLayout(g0)
+        self.afp = QPlainTextEdit()
+        self.afp.setPlaceholderText("(FPL-ISR971-IS -A332/H-... -LLBG2230 -N0459F340 DAFNA ... -KJFK1139 KBOS "
+                                    "-... REG/4XBAK RALT/BIKF CYYT)")
+        self.afp.setMaximumHeight(90)
+        fill = QPushButton("Fill from AFP")
+        fill.setToolTip("Fills flight number, departure, destination, STD (off-blocks, item 13 + DOF) and STA "
+                        "(STD + EET, no taxi time), registration (aircraft type), destination alternates and RALT "
+                        "EDTO airports, and sends the route to the EDTO Map. The EDTO WX windows are not filled.")
+        fill.clicked.connect(self.fill_from_afp)
+        self.afp_note = QLabel("")
+        self.afp_note.setObjectName("Muted")
+        self.afp_note.setWordWrap(True)
+        v0.addWidget(self.afp)
+        v0.addLayout(self._hl(fill, self.afp_note))
+        fl.addWidget(g0)
         # 1 flight
         g1 = QGroupBox("1  Flight")
         f1 = QFormLayout(g1)
@@ -631,6 +654,60 @@ class DispatchFlowPage(QWidget):
         for w in (self.edto_in, self.edto_from, self.edto_to):
             w.clear()
         self._refresh_airports()
+
+    def fill_from_afp(self) -> list[str]:
+        """Fill the flight from the pasted ATC flight plan (operator 2026-11-18). STD = off-blocks time (item 13, DOF
+        date); STA = STD + total EET (item 16) - airborne time, no taxi time. Returns the problems found."""
+        from ...edto_map.route import fpl_times, parse_fpl
+        text = self.afp.toPlainText().strip()
+        fpl = parse_fpl(text)
+        if fpl.errors:
+            self.afp_note.setText(" ".join(fpl.errors))
+            return fpl.errors
+        self.flight_no.setText(fpl.callsign)
+        self.dep.setText(fpl.departure)
+        self.dest.setText(fpl.destination)
+        reg = fpl.registration.replace("-", "")
+        if reg:
+            # ICAO item 18 REG/ has no hyphen: match it against the fleet list (OM-A 2.3.3), e.g. 4XBAK -> 4X-BAK
+            fleet = self.services.repo.load_ruleset().get("OMA-2.3.3-01")
+            regs = [r for v in (fleet.parameters.values() if fleet else []) if isinstance(v, list) for r in v]
+            self.reg.setText(next((r for r in regs if r.replace("-", "") == reg),
+                                  f"{reg[:2]}-{reg[2:]}" if reg.startswith("4X") else reg))
+            self._reg_entered()
+        self.alt_list.clear()
+        for a in fpl.alternates:
+            self.alt_list.addItem(a)
+        # RALT airports -> EDTO (120 min) rows; the dispatcher's own rows (and their windows) are kept
+        have = {x[0] for x in self._edto_rows()}
+        kind = self.edto_kind.currentIndex()
+        self.edto_kind.setCurrentIndex(max(self.edto_kind.findData("EDTO"), 0))
+        for icao in fpl.enroute_alternates:
+            if icao not in have:
+                self.edto_in.setText(icao)
+                self.edto_from.clear()
+                self.edto_to.clear()
+                self._add_edto()
+        self.edto_kind.setCurrentIndex(kind)
+        off, arr, time_note = fpl_times(fpl)
+        if off is not None:
+            self.std.setDateTime(QDateTime(QDate(off.year, off.month, off.day), QTime(off.hour, off.minute)))
+        if arr is not None:
+            self.sta.setDateTime(QDateTime(QDate(arr.year, arr.month, arr.day), QTime(arr.hour, arr.minute)))
+        self._refresh_airports()
+        edto_map = self.main.page("EDTO Map") if hasattr(self.main, "page") else None
+        if edto_map is not None and hasattr(edto_map, "fpl"):
+            edto_map.fpl.setPlainText(text)  # the route is drawn when the EDTO Map is opened / Draw is pressed
+        todo = (["STD"] if off is None else []) + (["STA"] if arr is None else []) +             (["EDTO WX windows"] if fpl.enroute_alternates else [])
+        times = (f", STD {off:%d %H%MZ}" if off else "") + (f", STA {arr:%d %H%MZ}" if arr else "")
+        self.afp_note.setText(
+            f"Filled {fpl.callsign} {fpl.departure}-{fpl.destination}{times}"
+            + (f", {self.reg.text()}" if reg else "")
+            + (f", alternate {' '.join(fpl.alternates)}" if fpl.alternates else "")
+            + (f", EDTO {' '.join(fpl.enroute_alternates)}" if fpl.enroute_alternates else "")
+            + f" ({time_note})."
+            + (f" Enter: {', '.join(todo)}." if todo else "") + " Route sent to the EDTO Map.")
+        return []
 
     def _rem_edto(self) -> None:
         for r in sorted({i.row() for i in self.edto_table.selectedIndexes()}, reverse=True):
@@ -963,6 +1040,8 @@ class DispatchFlowPage(QWidget):
         self.flow_id = None  # the previous flight stays saved; Calculate will save this one as a new flight
         self.wx.clear()
         self.notam_box.clear()
+        self.afp.clear()
+        self.afp_note.setText("")
         self.inexp.setChecked(False)
         self.alt_list.clear()
         self.edto_table.setRowCount(0)
@@ -1031,7 +1110,7 @@ class DispatchFlowPage(QWidget):
             self.select_airport(worst)
 
     def select_airport(self, i: int) -> None:
-        from ...reports.html_report import _minima_section, notam_section, taf_section
+        from ...reports.html_report import notam_section, taf_section
         if not (0 <= i < len(self.rows)):
             return
         self.sel = i
@@ -1067,10 +1146,54 @@ class DispatchFlowPage(QWidget):
         self.taf_view.setHtml(resolve(taf_section(row.assessment) + notam_section(row.assessment))
                               if row.assessment is not None else "")
         if row.assessment is not None and arrival:
-            self.detail.setHtml(_minima_section(row.assessment))
+            self._show_calc(row)
         else:
             self.detail.setHtml(resolve(f"<h3>Departure</h3><p>Take-off minimum: <b>{escape(row.final_minima)}</b>"
                                         f"<br>Forecast worst: <b>{escape(row.forecast or '-')}</b></p>"))
+
+    def _show_calc(self, row) -> None:
+        """Minima: plain summary (default) or the full step-by-step record, switched by a link."""
+        from ...reports.html_report import _minima_section, minima_summary
+        if self.full_calc:
+            html = ("<p><a href='#summary'>&larr; Back to the summary</a></p>" + _minima_section(row.assessment))
+        else:
+            html = minima_summary(row.assessment) or _minima_section(row.assessment)
+            html += "<p><a href='#full'>Show full calculation (every step, for audit)</a></p>"
+        self.detail.setHtml(html)
+
+    def _notam_link(self, url) -> None:
+        """'Full NOTAM' link: the complete NOTAM as pasted (all fields), readable and copyable."""
+        if url.scheme() != "notam" or not (0 <= self.sel < len(self.rows)):
+            return
+        from urllib.parse import unquote
+        nid = unquote(url.path())
+        a = self.rows[self.sel].assessment
+        raw = next((r.get("raw", "") for r in (a.notam_items if a else []) if r.get("id") == nid), "")
+        if not raw:
+            return
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"NOTAM {nid} - {self.rows[self.sel].icao}")
+        dlg.resize(760, 420)
+        lay = QVBoxLayout(dlg)
+        box = QPlainTextEdit(raw)
+        box.setReadOnly(True)
+        lay.addWidget(box)
+        close = QPushButton("Close")
+        close.clicked.connect(dlg.accept)
+        lay.addLayout(self._hl(None, close))
+        self._notam_dialog = dlg
+        dlg.show()
+
+    def _detail_link(self, url) -> None:
+        if url.scheme() == "rule":  # [OM-A] link: show the source page(s) of the rule
+            from urllib.parse import parse_qs
+            from ..oma_page_dialog import open_rule_source
+            find = (parse_qs(url.query()).get("find") or [""])[0]
+            self._source_dialog = open_rule_source(self, self.services.repo, url.path(), find)
+            return
+        self.full_calc = url.fragment() == "full"
+        if 0 <= self.sel < len(self.rows) and self.rows[self.sel].role != "DEP":
+            self._show_calc(self.rows[self.sel])
 
     def _approach_for_selected(self, action: str) -> None:
         """Enter / edit the approach of the airport selected on the board (then recalculate)."""

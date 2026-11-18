@@ -8,6 +8,7 @@ from pathlib import Path
 from PySide6.QtCore import Qt
 from PySide6.QtWidgets import (
     QApplication,
+    QCheckBox,
     QComboBox,
     QFileDialog,
     QGroupBox,
@@ -23,6 +24,7 @@ from PySide6.QtWidgets import (
 )
 
 from ...core.enums import RuleSourceType
+from ..oma_page_dialog import PdfPageView
 from ..widgets import FieldSpec, FormDialog, fill_table, hbox, make_table, page_header
 
 DOC_FIELDS = [
@@ -81,16 +83,31 @@ class OmaLibraryPage(QWidget):
         split = QSplitter(Qt.Orientation.Vertical)
         self.res_table = make_table(["Page", "Section", "Rev", "Date", "Images", "Text"])
         self.res_table.itemSelectionChanged.connect(self._show_result)
-        self.page_view = QPlainTextEdit()
+        self.page_view = QPlainTextEdit()  # extracted text (searchable / copyable)
         self.page_view.setReadOnly(True)
+        self.page_image = PdfPageView()  # the original page (operator 2026-11-18: tables are images)
         self.page_info = QLabel("")
         self.page_info.setObjectName("Muted")
         self.page_info.setWordWrap(True)
+        self.cur_page = (None, 0)
+        prev_b, next_b = QPushButton("< Previous"), QPushButton("Next >")
+        zin, zout = QPushButton("Zoom +"), QPushButton("Zoom -")
+        prev_b.clicked.connect(lambda: self._show_page(self.cur_page[0], self.cur_page[1] - 1))
+        next_b.clicked.connect(lambda: self._show_page(self.cur_page[0], self.cur_page[1] + 1))
+        zin.clicked.connect(lambda: self.page_image.zoom_by(1.2))
+        zout.clicked.connect(lambda: self.page_image.zoom_by(1 / 1.2))
+        self.text_mode = QCheckBox("Extracted text")
+        self.text_mode.setToolTip("Show the text extracted from the page (copy / search) instead of the page itself. "
+                                  "Tables that are images are missing from the text.")
+        self.text_mode.toggled.connect(lambda _b: self._show_page(*self.cur_page))
         pv = QWidget()
         pvl = QVBoxLayout(pv)
         pvl.setContentsMargins(0, 0, 0, 0)
         pvl.addWidget(self.page_info)
-        pvl.addWidget(self.page_view)
+        pvl.addLayout(hbox(prev_b, next_b, None, self.text_mode, zout, zin))
+        pvl.addWidget(self.page_image, 1)
+        pvl.addWidget(self.page_view, 1)
+        self.page_view.hide()
         split.addWidget(self.res_table)
         split.addWidget(pv)
         split.setSizes([260, 420])
@@ -156,15 +173,27 @@ class OmaLibraryPage(QWidget):
             pass
 
     def _show_page(self, doc_id, page_no: int) -> None:
-        if doc_id is None:
+        if doc_id is None or page_no < 1:
             return
+        self.cur_page = (doc_id, page_no)
+        doc = next((d for d in self.docs if d.id == doc_id), None)
+        pdf = Path(doc.file_path) if doc and doc.file_path else None
+        image = (not self.text_mode.isChecked() and pdf is not None and pdf.exists()
+                 and self.page_image.open(pdf))
+        if image:
+            page_no = self.page_image.show_page(page_no)
+            self.cur_page = (doc_id, page_no)
+        self.page_image.setVisible(bool(image))
+        self.page_view.setVisible(not image)
         p = self.services.repo.oma_page(doc_id, page_no)
         if p is None:
             self.page_info.setText(f"Page {page_no} not found.")
             self.page_view.clear()
             return
-        warn = (" ⚠ This page contains images - tables or figures may be missing from the extracted text; "
-                "check the original PDF page.") if p["has_images"] else ""
+        warn = (" This page contains images - tables or figures may be missing from the extracted text; "
+                "check the original PDF page.") if p["has_images"] and not image else ""
+        if not image and not self.text_mode.isChecked():
+            warn += " (Stored copy of the PDF not found - showing the extracted text.)"
         self.page_info.setText(f"PDF page {p['page']} · {p['section'] or '(no section)'} · chapter revision "
                                f"{p['revision'] or '?'} ({p['date'] or '?'}){warn}")
         self.page_view.setPlainText(p["text"])

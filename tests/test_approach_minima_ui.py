@@ -82,16 +82,21 @@ def test_approach_minima_page_and_edto_selection(qapp, tmp_path, monkeypatch):
     win.navigate("Flight Assessment")
     p.dep.setCurrentText("LLBG")
     p.dest.setCurrentText("KJFK")
-    p.std.setDateTime(QDateTime(QDate(2026, 11, 16), QTime(14, 0)))
-    p.sta.setDateTime(QDateTime(QDate(2026, 11, 17), QTime(2, 0)))
+    # times relative to now (a fixed date goes stale: the engine compares with the real clock)
+    from datetime import datetime, timedelta, timezone
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    std, sta = now + timedelta(hours=2), now + timedelta(hours=14)
+    e1, e2 = std + timedelta(hours=5), std + timedelta(hours=7)
+    p.std.setDateTime(QDateTime(QDate(std.year, std.month, std.day), QTime(std.hour, 0)))
+    p.sta.setDateTime(QDateTime(QDate(sta.year, sta.month, sta.day), QTime(sta.hour, 0)))
     p.registration.setText("4X-BAK")
     from PySide6.QtCore import Qt
     p.aircraft.setCurrentIndex(p.aircraft.findText("A330", Qt.MatchFlag.MatchContains))
     p.edto.setChecked(True)
     p.edto_time.setValue(110)
     p.edto_alt.setCurrentText("XEDA")
-    p.edto_early.setText("1900")
-    p.edto_late.setText("2100")
+    p.edto_early.setText(f"{e1:%H%M}")
+    p.edto_late.setText(f"{e2:%H%M}")
     p._add_edto_alt()
     t = p.edto_table
     assert t.cellWidget(0, C_APP).currentText().startswith("ILS RWY 27")
@@ -105,7 +110,9 @@ def test_approach_minima_page_and_edto_selection(qapp, tmp_path, monkeypatch):
 
     # assessment: TAF visibility 900 m x 1.5 = RVR 1350 m -> meets; 800 m -> NO-GO
     for vis, expect in (("0900", "GO for EDTO"), ("0800", "NO-GO for EDTO")):
-        p.data["XEDA"] = {"metar": "", "taf": f"TAF XEDA 161700Z 1618/1718 27008KT {vis} BR BKN010=",
+        v0, v1 = now - timedelta(hours=1), now + timedelta(hours=27)
+        taf = f"TAF XEDA {v0:%d%H%M}Z {v0:%d%H}/{v1:%d%H} 27008KT {vis} BR BKN010="
+        p.data["XEDA"] = {"metar": "", "taf": taf,
                           "notam": "NIL"}
         p.current_icao = None
         p.run_assessment()

@@ -19,6 +19,7 @@ authentication._
 | Airport / runway / navaids | State **AIPs** (eAIP) | Public documents, per State | Authoritative but not machine-friendly. |
 | Airport / runway (reference) | OurAirports open data | Public domain | Not authoritative. Use only for bootstrapping, never as the operational source. |
 | Radio navaids (EDTO map route) | OurAirports open data, `resources/navaids.csv` (downloaded once 2026-11-18) | Public domain | Map picture only. VOR/NDB positions to draw a pasted flight plan; not for navigation. |
+| Navigation database (EDTO map route) | The dispatcher's own Navigraph subscription, X-Plane 12 format (earth_fix / earth_nav / earth_awy.dat, cycle_info.txt) installed with Navigraph FMS Data Manager into `data/navdata` (git-ignored) | Personal Navigraph licence (Jeppesen ForeFlight source data) - never commit or redistribute | Map picture only: places every FPL point and follows airways. The map shows the AIRAC cycle and warns when it has expired. |
 | Route waypoints (EDTO map route) | Learned from the dispatcher's EFB package flight plans (ARINC 633 XML) in the Downloads folder, cached in `data/waypoints.json` (git-ignored) | Operator data, local only | Map picture only. Names without a known position are listed and bridged, never guessed. |
 | All of the above | Commercial providers (e.g. Jeppesen, Lufthansa Systems Lido, NAVBLUE) | Contract | Likely what the airline already licenses. Ask Ops Control. |
 

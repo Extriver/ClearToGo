@@ -133,3 +133,24 @@ def test_report_shows_calculation():
     airports, data = base(DEST=ap("DEST", apps=apps))
     html = render_html(run(airports, data))
     assert "Minima calculation" in html and "OMA-10.1.5.2.4-01" in html and "PLANNING" in html
+
+
+def test_notam_that_causes_a_penalty_is_marked():
+    """Operator 2026-11-18: a NOTAM that caused a minima penalty is marked on the NOTAM itself (FICTIONAL NOTAM)."""
+    from test_oma_rules import base, run
+    from dispatch_assistant.core.enums import AirportRole
+    from dispatch_assistant.reports.html_report import minima_summary, notam_section
+    from dispatch_assistant.palette import resolve
+    notam = ("A1234/26 NOTAMN\nQ) LLLL/QLAAS/IV/NBO/A/000/999/\nA) ALT1 B) 2601010000 C) PERM\n"
+             "E) RWY 27 ALS U/S")
+    airports, data = base()
+    data["ALT1"] = (data["ALT1"][0], data["ALT1"][1], notam)
+    fa = run(airports, data)
+    alt = next(a for a in fa.airports if a.role == AirportRole.DESTINATION_ALTERNATE)
+    pens = alt.flags.get("notam_penalties") or {}
+    assert "A1234/26" in pens and pens["A1234/26"][0]["eq"] == "ALS"
+    html = resolve(notam_section(alt))
+    assert "PENALTY" in html and "Penalty applied: ALS inoperative" in html and "ILS 27" in html
+    summary = minima_summary(alt)
+    assert "(approach used for the minima)" in html and "NOTAM A1234/26" in summary
+    assert "uses the RNP 27 minima" in summary and "+-" not in summary  # CAAI CAT I row: non-precision minima

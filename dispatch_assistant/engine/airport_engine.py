@@ -196,13 +196,30 @@ def _apply_landing_minima(ctx: AirportContext, cat: str) -> None:
         adjusted.append(lm.approach)
         ctx.landing_minima[lm.approach.label] = lm
         record.append({"approach": lm.approach.label, "status": lm.status.value, "reasons": list(lm.reasons),
-                       "steps": [{"layer": s.layer, "text": s.text, "ref": s.ref} for s in lm.steps],
+                       "steps": [{"layer": s.layer, "text": s.text, "ref": s.ref, "h": s.height_ft, "v": s.vis_m,
+                                  "eq": s.eq, "notams": _penalty_notams(ctx, ap.runway, s.eq)} for s in lm.steps],
                        "landing": [lm.approach.minimum_height_ft, lm.approach.minimum_visibility_m,
                                    lm.approach.vis_kind]})
     ctx.airport = replace(a, approaches=adjusted)
     ctx.flags["minima_calc"] = record
+    # NOTAM id -> penalties it caused (shown on the NOTAM so the dispatcher sees why the minimum went up)
+    pen: dict[str, list[dict]] = {}
+    for rec in record:
+        for st in rec["steps"]:
+            for nid in st.get("notams") or []:
+                pen.setdefault(nid, []).append({"approach": rec["approach"], "eq": st["eq"], "text": st["text"]})
+    ctx.flags["notam_penalties"] = pen
 
 
 def _obs_reference(data: Optional[AirportDataInput], now: datetime) -> datetime:
     """Reference time used to resolve DDHHMM groups: when the data was entered/retrieved."""
     return data.entered_at if data and data.entered_at else now
+
+
+def _penalty_notams(ctx, runway: str, eq: str) -> list[str]:
+    """NOTAM ids that reported ``eq`` unserviceable for ``runway`` (or without a runway)."""
+    eff = ctx.notam_effects
+    if not eq or eff is None:
+        return []
+    return [n.notam_id or "(no id)" for n in eff.equipment_notams.get(eq, [])
+            if not n.runways or runway in n.runways]

@@ -36,6 +36,7 @@ class CalcStep:
     ref: str = ""
     height_ft: Optional[int] = None  # value after this step
     vis_m: Optional[int] = None
+    eq: str = ""  # EQUIPMENT steps: the outage kind (ALS, HIRL, OM, RVR...) - links the penalty to its NOTAM(s)
 
 
 @dataclass
@@ -162,7 +163,7 @@ def _npa(res, ap, cat, cls, kind, h, v, outages, rules):
         applied.append((key, add))
         v += add
         res.steps.append(CalcStep("EQUIPMENT", f"{eq} inoperative{' (possibly in force)' if state == 'possible' else ''}"
-                                               f" - {ap.approach_type} approach: +{add} m ({notes})", R_NPA, h, v))
+                                               f" - {ap.approach_type} approach: +{add} m ({notes})", R_NPA, h, v, eq=eq))
         if state == "possible":
             _flag(res, f"{eq} outage possibly in force - penalty applied, confirm the NOTAM.")
     if len(applied) > 1:
@@ -188,6 +189,12 @@ def _cat1(res, ap, cat, cls, kind, h, v, outages, rules):
     steps50 = max(0, (h - p("dh_min_ft", 200)) // 50)  # complete 50 ft increments (note 4)
     base = (p("rvr_m") if kind == "RVR" else p("vis_m")) or {}
     inc = per.get("rvr_m" if kind == "RVR" else "vis_m", 0)
+    if steps50 and not p("note4_apply", True):
+        # operator 2026-11-18 (register Q32 open): note 4 not applied until the partial-step question is decided -
+        # the result is below the OM-A text, so it is flagged for review on every approach it affects
+        _flag(res, f"OM-A note 4 (+{inc} m per 50 ft of DH above 200 ft) not applied - operator decision pending "
+                   f"(register Q32). DH {h} ft: note 4 would add at least +{steps50 * inc} m.")
+        steps50 = 0
     floor_v = base.get(cls)
     txt = f"{CLASS_NAMES[cls]}" + (f", DH {h} ft = {steps50} x 50 ft above 200 ft -> +{steps50 * inc} m (note 4)"
                                    if steps50 else "")
@@ -210,7 +217,7 @@ def _cat1(res, ap, cat, cls, kind, h, v, outages, rules):
         what = f"+{add_ft} ft HAT and +{add_m} m" if add_ft else f"+{add_m} m"
         res.steps.append(CalcStep("EQUIPMENT", f"{eq} {'not available' if eq == 'RVR' else 'inoperative'}"
                                                f"{' (possibly in force)' if state == 'possible' else ''}: {what} "
-                                               f"({note}; 'up to' applied in full - operator decision)", R_CAT1, h, v))
+                                               f"({note}; 'up to' applied in full - operator decision)", R_CAT1, h, v, eq=eq))
         if state == "possible":
             _flag(res, f"{eq} outage possibly in force - penalty applied, confirm the NOTAM.")
     if dh_added:
