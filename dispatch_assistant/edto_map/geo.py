@@ -69,6 +69,27 @@ def circle(lat: float, lon: float, radius_nm: float, n: int = 180) -> list[tuple
     return [destination(lat, lon, 360.0 * i / n, radius_nm) for i in range(n + 1)]
 
 
+def great_circle(lat1: float, lon1: float, lat2: float, lon2: float, step_nm: float = 60.0
+                 ) -> list[tuple[float, float]]:
+    """Points along the great circle from (lat1, lon1) to (lat2, lon2), about every ``step_nm``."""
+    d = distance_nm(lat1, lon1, lat2, lon2)
+    n = max(1, int(d // step_nm))
+    p1, l1, p2, l2 = map(math.radians, (lat1, lon1, lat2, lon2))
+    delta = d / EARTH_NM
+    if delta < 1e-9:
+        return [(lat1, lon1), (lat2, lon2)]
+    out = []
+    for i in range(n + 1):
+        f = i / n
+        a = math.sin((1 - f) * delta) / math.sin(delta)
+        b = math.sin(f * delta) / math.sin(delta)
+        x = a * math.cos(p1) * math.cos(l1) + b * math.cos(p2) * math.cos(l2)
+        y = a * math.cos(p1) * math.sin(l1) + b * math.cos(p2) * math.sin(l2)
+        z = a * math.sin(p1) + b * math.sin(p2)
+        out.append((math.degrees(math.atan2(z, math.hypot(x, y))), math.degrees(math.atan2(y, x))))
+    return out
+
+
 class AzimuthalEquidistant:
     """Azimuthal equidistant projection; x/y in NM from the centre (x east, y north)."""
 

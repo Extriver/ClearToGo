@@ -275,6 +275,16 @@ See git history and `docs/ARCHITECTURE.md`.
   Also not relevant (operator 2026-11-17): taxiway / apron / stand / ramp NOTAMs and lights that are not landing-minima
   equipment (status, guard, lead-on/off lights, windcone); ALS / HIRL / REIL / RCL / TDZL / markers / RVR and PAPI / VASI stay.
 
+### Done in stage 16 (flight plan route on the EDTO map - operator 2026-11-18)
+- EDTO Map: paste the **ATC flight plan (FPL)** and press Draw. The route is drawn along great circles over the
+  60 / 120 min circles; RALT airports get 120 min circles automatically; the aircraft type is taken from the FPL.
+- Point positions (nothing guessed): coordinates written in the route (60N020W, 5930N03000W...), bundled airports,
+  bundled OurAirports navaids (VOR/NDB; the candidate along the route when an ident repeats), and waypoints learned
+  automatically from EFB package flight plans (ARINC 633) in Downloads (`data/waypoints.json`). Unknown points are
+  listed and bridged with a dashed line. Airways are drawn straight between entry and exit.
+- Coverage grows with every EFB package downloaded; a full waypoint database (licensed, e.g. Navigraph / company
+  flight-planning export) would place every point.
+
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.
 - **Airport data:** 238 authorised airports have no runway/approach/RFF data in the database yet.

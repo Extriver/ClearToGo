@@ -18,6 +18,8 @@ authentication._
 | Worldwide NOTAM / airport data | **ICAO API Data Service** | Paid subscription | Official ICAO channel. |
 | Airport / runway / navaids | State **AIPs** (eAIP) | Public documents, per State | Authoritative but not machine-friendly. |
 | Airport / runway (reference) | OurAirports open data | Public domain | Not authoritative. Use only for bootstrapping, never as the operational source. |
+| Radio navaids (EDTO map route) | OurAirports open data, `resources/navaids.csv` (downloaded once 2026-11-18) | Public domain | Map picture only. VOR/NDB positions to draw a pasted flight plan; not for navigation. |
+| Route waypoints (EDTO map route) | Learned from the dispatcher's EFB package flight plans (ARINC 633 XML) in the Downloads folder, cached in `data/waypoints.json` (git-ignored) | Operator data, local only | Map picture only. Names without a known position are listed and bridged, never guessed. |
 | All of the above | Commercial providers (e.g. Jeppesen, Lufthansa Systems Lido, NAVBLUE) | Contract | Likely what the airline already licenses. Ask Ops Control. |
 
 ## Integration design

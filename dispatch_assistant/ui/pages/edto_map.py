@@ -3,6 +3,10 @@
 Input:  IA: LLBG LGAV EDDB      (intermediate airports - 60 min circles)
         EA: LLBG LGAV EDDB      (extended airports - 120 min circles, drawn on top)
 
+Route (operator 2026-11-18): paste the ATC flight plan (FPL). Points are placed from coordinates in the route,
+the bundled airport / navaid lists and waypoints learned from EFB package flight plans; unknown points are listed and
+bridged with a dashed line (edto_map/route.py). RALT airports get 120 min circles.
+
 Radii (still air, ISA, OEI diversion speed):
   120 min - OM-A 10.5.2.3.4 Table 3 (rule OMA-10.5.2-01)
    60 min - FCOM maximum diversion distance table at the OM-A reference weight/speed (rules FCOM-<type>-LIM-01)
@@ -27,7 +31,8 @@ from PySide6.QtWidgets import (
 )
 
 from ...data.geodata import airport_position, coastlines
-from ...edto_map.geo import AzimuthalEquidistant, CIRCLE_TYPES, centre_of, circle, parse_spec
+from ...edto_map.geo import AzimuthalEquidistant, CIRCLE_TYPES, centre_of, circle, great_circle, parse_spec
+from ...edto_map.route import RoutePoint, WaypointStore, aircraft_family, parse_fpl, resolve
 from ...palette import c as pal
 from ..widgets import hbox, page_header
 
@@ -45,15 +50,17 @@ class MapCanvas(QWidget):
         self.setMinimumSize(300, 300)
         self.circles: list[dict] = []  # {kind, icao, lat, lon, radius_nm}
         self.airports: list[dict] = []  # {icao, lat, lon}
+        self.route: list[RoutePoint] = []  # flight route (FPL), placed and unplaced points
         self.proj: Optional[AzimuthalEquidistant] = None
         self.bounds = QRectF(-1000, -1000, 2000, 2000)
         self.zoom = 1.0
         self.pan = QPointF(0, 0)
         self._drag: Optional[QPointF] = None
 
-    def set_data(self, circles: list[dict], airports: list[dict]) -> None:
-        self.circles, self.airports = circles, airports
-        pts = [(a["lat"], a["lon"]) for a in airports]
+    def set_data(self, circles: list[dict], airports: list[dict], route: Optional[list[RoutePoint]] = None) -> None:
+        self.circles, self.airports, self.route = circles, airports, list(route or [])
+        placed = [r for r in self.route if r.placed]
+        pts = [(a["lat"], a["lon"]) for a in airports] + [(r.lat, r.lon) for r in placed]
         self.proj = AzimuthalEquidistant(*centre_of(pts)) if pts else None
         xs, ys = [], []
         if self.proj:
@@ -63,10 +70,11 @@ class MapCanvas(QWidget):
                     if p:
                         xs.append(p[0])
                         ys.append(p[1])
-            for a in airports:
-                p = self.proj.project(a["lat"], a["lon"])
-                xs.append(p[0])
-                ys.append(p[1])
+            for lat, lon in pts:
+                p = self.proj.project(lat, lon)
+                if p:
+                    xs.append(p[0])
+                    ys.append(p[1])
         if xs:
             pad = 150.0
             self.bounds = QRectF(min(xs) - pad, min(ys) - pad, max(xs) - min(xs) + 2 * pad,
@@ -119,7 +127,7 @@ class MapCanvas(QWidget):
         if not self.proj:
             p.setPen(QColor(pal("muted")))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
-                       "Enter IA: / EA: lines with ICAO codes and press Draw")
+                       "Paste the flight plan (FPL) or enter IA: / EA: lines, then press Draw")
             return
         # graticule
         p.setPen(QPen(QColor(pal("map_grid")), 1))
@@ -142,6 +150,7 @@ class MapCanvas(QWidget):
                 p.setPen(pen)
                 p.setBrush(QBrush(st["fill"]))
                 p.drawPath(path)
+        self._paint_route(p)
         # airports
         p.setBrush(QBrush(QColor(pal("map_marker"))))
         f = QFont(self.font())
@@ -164,6 +173,31 @@ class MapCanvas(QWidget):
             p.drawLine(QPointF(16, y), QPointF(16 + bar, y))
             p.drawText(QPointF(16, y - 6), "500 NM")
         p.end()
+
+    def _paint_route(self, p: QPainter) -> None:
+        """Great-circle legs between placed points; dashed where unknown points are bridged."""
+        placed = [(i, r) for i, r in enumerate(self.route) if r.placed]
+        if len(placed) < 2:
+            return
+        col = QColor(pal("map_route"))
+        solid, dashed = QPen(col, 2.2), QPen(col, 1.6, Qt.PenStyle.DashLine)
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for (i, a), (j, b) in zip(placed, placed[1:]):
+            p.setPen(solid if j == i + 1 else dashed)
+            p.drawPath(self._path(great_circle(a.lat, a.lon, b.lat, b.lon)))
+        f = QFont(self.font())
+        f.setPointSizeF(max(7.0, f.pointSizeF() - 1.5))
+        p.setFont(f)
+        names = {a["icao"] for a in self.airports}
+        for _, r in placed:
+            q = self._geo(r.lat, r.lon)
+            if q is None or r.name in names:
+                continue
+            p.setPen(QPen(col, 1))
+            p.setBrush(QBrush(QColor(pal("map_bg"))))
+            p.drawRect(QRectF(q.x() - 2.5, q.y() - 2.5, 5, 5))
+            p.setPen(QColor(pal("muted")))
+            p.drawText(q + QPointF(5, 11), r.name)
 
     # ---------------------------------------------------------------- interaction
 
@@ -206,7 +240,11 @@ class EdtoMapPage(QWidget):
                                               "double-click = fit."))
         self.input = QPlainTextEdit()
         self.input.setPlaceholderText("IA: LLBG LGAV EDDB\nEA: LLBG LGAV EDDB")
-        self.input.setMaximumHeight(80)
+        self.input.setMaximumHeight(96)
+        self.fpl = QPlainTextEdit()
+        self.fpl.setPlaceholderText("Paste the ATC flight plan here - (FPL-ISR971-IS -A332/H ... -LLBG2230 -N0459F340 "
+                                    "DAFNA ... -KJFK1139 KBOS -... RALT/BIKF CYYT)")
+        self.fpl.setMaximumHeight(96)
         self.type = QComboBox()
         self.type.addItems(["A320", "A330"])
         draw = QPushButton("Draw")
@@ -218,8 +256,10 @@ class EdtoMapPage(QWidget):
         fit = QPushButton("Fit")
         export = QPushButton("Export PNG…")
         export.clicked.connect(self._export)
-        lay.addWidget(self.input)
-        lay.addLayout(hbox(QLabel("Aircraft"), self.type, draw, from_flight, None, fit, export))
+        clear_route = QPushButton("Clear route")
+        clear_route.clicked.connect(lambda: (self.fpl.clear(), self.draw()))
+        lay.addLayout(hbox(self.input, self.fpl))
+        lay.addLayout(hbox(QLabel("Aircraft"), self.type, draw, from_flight, clear_route, None, fit, export))
         self.info = QLabel("")
         self.info.setObjectName("Muted")
         self.info.setWordWrap(True)
@@ -234,8 +274,39 @@ class EdtoMapPage(QWidget):
         r120 = ((rules.param("OMA-10.5.2-01", "max_diversion_distance_nm") or {}).get(fam) or {}).get("120")
         return {"IA": r60, "EA": r120}
 
+    def _route(self) -> tuple[list[RoutePoint], list[str], list[str]]:
+        """Route points from the pasted FPL, extra EA airports (RALT) and messages."""
+        text = self.fpl.toPlainText().strip()
+        if not text:
+            return [], [], []
+        fpl = parse_fpl(text)
+        if fpl.errors:
+            return [], [], fpl.errors
+        fam = aircraft_family(fpl.aircraft)
+        if fam:
+            self.type.setCurrentText(fam)
+        from ...config import data_dir
+        store = WaypointStore(data_dir() / "waypoints.json")
+        folder = Path.home() / "Downloads"
+        store.scan_folder(folder)
+        pts = resolve(fpl, lambda c: airport_position(c, self.services.repo), store)
+        missing = [r.name for r in pts if not r.placed]
+        placed = len(pts) - len(missing)
+        msg = [f"Route {fpl.callsign} {fpl.departure}-{fpl.destination} ({fpl.aircraft}): {placed} of {len(pts)} "
+               "points placed."]
+        if missing:
+            msg.append("Not placed (no position known): " + ", ".join(missing) + ". Bridged with a dashed line. "
+                       f"Positions come from coordinates in the route, the airport / navaid lists and "
+                       f"{len(store.points)} waypoints learned from EFB packages in {folder}.")
+        msg.append("Airways drawn straight between their entry and exit points.")
+        return pts, fpl.enroute_alternates, msg
+
     def draw(self) -> list[str]:
+        route, ralt, route_msgs = self._route()
         spec = parse_spec(self.input.toPlainText())
+        for icao in ralt:  # en-route alternates from the flight plan -> 120 min circles
+            if icao not in spec.kinds["EA"]:
+                spec.kinds["EA"].append(icao)
         fam = self.type.currentText()
         radii = self.radii(fam)
         msgs = list(spec.errors)
@@ -254,10 +325,16 @@ class EdtoMapPage(QWidget):
                     seen[icao] = pos
                     airports.append({"icao": icao, "lat": pos[0], "lon": pos[1]})
                 circles.append({"kind": kind, "icao": icao, "lat": pos[0], "lon": pos[1], "radius_nm": radii[kind]})
-        self.canvas.set_data(circles, airports)
+        for r in (route[:1] + route[-1:]) if route else []:  # departure / destination markers
+            if r.placed and r.name not in seen:
+                seen[r.name] = (r.lat, r.lon)
+                airports.append({"icao": r.name, "lat": r.lat, "lon": r.lon})
+        self.canvas.set_data(circles, airports, route)
         legend = [f"{fam}: IA 60 min = {radii['IA'] or '?'} NM (FCOM, OM-A reference weight/speed); "
                   f"EA 120 min = {radii['EA'] or '?'} NM (OM-A 10.5.2.3.4). Still air, ISA - planning reference only."]
-        self.info.setText("  ".join(legend + msgs))
+        if ralt:
+            legend.append("EA circles include the flight plan en-route alternates (RALT): " + " ".join(ralt) + ".")
+        self.info.setText("  ".join(route_msgs + legend + msgs))
         return msgs
 
     def _from_flight(self) -> None:
