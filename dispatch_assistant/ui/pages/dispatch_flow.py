@@ -62,6 +62,21 @@ def _hhmm_after(text: str, ref: datetime) -> Optional[datetime]:
     return d if d >= ref else d + timedelta(days=1)
 
 
+def window_times(start: str, end: str, etd: datetime) -> tuple[Optional[datetime], Optional[datetime]]:
+    """WX window HHMM-HHMM -> UTC times. Normally the first occurrence at / after the departure (a window can cross
+    midnight). A window that starts BEFORE the departure but is still open at departure is taken on the same day
+    (e.g. departure 1010Z, departure-area EDTO alternate 0825-1437Z)."""
+    t = start.strip().replace(":", "")
+    if len(t) == 4 and t.isdigit() and int(t[:2]) <= 23 and int(t[2:]) <= 59:
+        same = etd.replace(hour=int(t[:2]), minute=int(t[2:]), second=0, microsecond=0)
+        if same < etd:
+            e_same = _hhmm_after(end, same)
+            if e_same and e_same > etd:
+                return same, e_same
+    s = _hhmm_after(start, etd)
+    return s, (_hhmm_after(end, s) if s else None)
+
+
 def _dt_edit(h: int) -> QDateTimeEdit:
     w = QDateTimeEdit(QDateTime(QDate.currentDate(), QTime(h, 0)))
     w.setDisplayFormat("dd MMM HH:mm 'Z'")
@@ -890,8 +905,7 @@ class DispatchFlowPage(QWidget):
                 continue
             alts, wins = (edto_alts, windows) if kind == "EDTO" else (enr_alts, enr_windows)
             alts.append(icao)
-            s = _hhmm_after(f, etd)
-            e = _hhmm_after(t, s) if s else None
+            s, e = window_times(f, t, etd)
             if s and e and e > s:
                 wins[icao] = [int((s - etd).total_seconds() // 60), int((e - etd).total_seconds() // 60)]
             else:

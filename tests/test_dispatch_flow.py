@@ -1007,3 +1007,18 @@ def test_not_suitable_reasons_cannot_be_ticked():
     row = FlowRow("KBOS", "ALTN", "-", status=Status.INVALID, why=["TAF BASE: visibility below required"],
                   conditions=[])
     assert row.why and not row.conditions  # only 'to check' (CONDITIONAL) items get a 'Checked' box
+
+
+def test_window_open_at_departure_is_same_day():
+    from datetime import datetime, timezone
+    from dispatch_assistant.ui.pages.dispatch_flow import window_times
+    etd = datetime(2026, 11, 19, 10, 10, tzinfo=timezone.utc)
+    s, e = window_times("0825", "1437", etd)  # departure-area EDTO alternate: open at departure -> today
+    assert (s, e) == (datetime(2026, 11, 19, 8, 25, tzinfo=timezone.utc), datetime(2026, 11, 19, 14, 37, tzinfo=timezone.utc))
+    s, e = window_times("1159", "1437", etd)  # later today
+    assert s.day == 19 and s.hour == 11 and e.hour == 14
+    s, e = window_times("0500", "0800", etd)  # closed before departure -> tomorrow
+    assert s.day == 20 and e.day == 20
+    etd2 = datetime(2026, 11, 16, 22, 0, tzinfo=timezone.utc)
+    s, e = window_times("2330", "0115", etd2)  # crosses midnight
+    assert (s.day, s.hour, e.day, e.hour) == (16, 23, 17, 1)
