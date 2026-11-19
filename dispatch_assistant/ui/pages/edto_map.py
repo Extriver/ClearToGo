@@ -17,7 +17,7 @@ from __future__ import annotations
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QPointF, QRectF, Qt
+from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QComboBox,
@@ -32,7 +32,8 @@ from PySide6.QtWidgets import (
 
 from ...data.geodata import airport_position, coastlines
 from ...edto_map.geo import AzimuthalEquidistant, CIRCLE_TYPES, centre_of, circle, great_circle, parse_spec
-from ...edto_map.route import RoutePoint, WaypointStore, aircraft_family, fir_eets, fmt_eet, parse_fpl, resolve
+from ...edto_map.route import (RoutePoint, WaypointStore, aircraft_family, fir_eets, fmt_eet, is_fpl, parse_fpl,
+                               parse_route_only, resolve)
 from ...palette import c as pal
 from ..widgets import hbox, page_header
 
@@ -262,9 +263,16 @@ class EdtoMapPage(QWidget):
         self.input.setPlaceholderText("IA: LLBG LGAV EDDB\nEA: LLBG LGAV EDDB")
         self.input.setMaximumHeight(96)
         self.fpl = QPlainTextEdit()
-        self.fpl.setPlaceholderText("Paste the ATC flight plan here - (FPL-ISR971-IS -A332/H ... -LLBG2230 -N0459F340 "
-                                    "DAFNA ... -KJFK1139 KBOS -... RALT/BIKF CYYT)")
+        self.fpl.setPlaceholderText("Paste the ATC flight plan - (FPL-ISR971-IS -A332/H ... -LLBG2230 -N0459F340 "
+                                    "DAFNA ... -KJFK1139 KBOS -... RALT/BIKF CYYT) - or only the route "
+                                    "(SUVAS DCT TEZAK N128 ...). Drawn automatically.")
         self.fpl.setMaximumHeight(96)
+        # redraw shortly after pasting / typing (operator 2026-11-20: "I pasted it and it doesn't draw the route")
+        self._redraw = QTimer(self)
+        self._redraw.setSingleShot(True)
+        self._redraw.setInterval(700)
+        self._redraw.timeout.connect(self.draw)
+        self.fpl.textChanged.connect(self._redraw.start)
         self.type = QComboBox()
         self.type.addItems(["A320", "A330"])
         draw = QPushButton("Draw")
@@ -299,7 +307,12 @@ class EdtoMapPage(QWidget):
         text = self.fpl.toPlainText().strip()
         if not text:
             return [], [], []
-        fpl = parse_fpl(text)
+        route_only = not is_fpl(text)
+        if route_only:
+            dep, dest = self._flight_ends()
+            fpl = parse_route_only(text, dep, dest)
+        else:
+            fpl = parse_fpl(text)
         if fpl.errors:
             return [], [], fpl.errors
         fam = aircraft_family(fpl.aircraft)
@@ -314,8 +327,15 @@ class EdtoMapPage(QWidget):
         pts = resolve(fpl, lambda c: airport_position(c, self.services.repo), store, nav)
         missing = [r.name for r in pts if not r.placed]
         placed = len(pts) - len(missing)
-        msg = [f"Route {fpl.callsign} {fpl.departure}-{fpl.destination} ({fpl.aircraft}): {placed} of {len(pts)} "
-               "points placed."]
+        if route_only:
+            ends = f"{fpl.departure or '?'}-{fpl.destination or '?'}"
+            msg = [f"Route only ({ends}): {placed} of {len(pts)} points placed."]
+            if not (fpl.departure and fpl.destination):
+                msg.append("Departure / destination unknown - write them at the start / end of the route "
+                           "(LLBG ... KJFK), enter them in Dispatch Flow, or paste the whole flight plan.")
+        else:
+            msg = [f"Route {fpl.callsign} {fpl.departure}-{fpl.destination} ({fpl.aircraft}): {placed} of {len(pts)} "
+                   "points placed."]
         msg.append(f"Navigation data: {nav.label()}." if nav else
                    "No navigation database installed (data/navdata) - named waypoints only from EFB packages.")
         if missing:
@@ -330,7 +350,21 @@ class EdtoMapPage(QWidget):
                        + (f"; FIR boundaries: {', '.join(firs)}." if firs else "."))
         return pts, fpl.enroute_alternates, msg
 
+    def _flight_ends(self) -> tuple[str, str]:
+        """Departure / destination of the flight open in Dispatch Flow (for a route pasted without the FPL)."""
+        flow = self.main.page("Dispatch Flow") if hasattr(self.main, "page") else None
+        if flow is None or not hasattr(flow, "dep"):
+            return "", ""
+        return flow.dep.text().strip().upper(), flow.dest.text().strip().upper()
+
+    def refresh(self) -> None:
+        """Opening the page draws what is pasted (e.g. the route sent from Dispatch Flow 'Paste AFP')."""
+        self._redraw.stop()
+        if self.fpl.toPlainText().strip() or self.input.toPlainText().strip():
+            self.draw()
+
     def draw(self) -> list[str]:
+        self._redraw.stop()
         route, ralt, route_msgs = self._route()
         spec = parse_spec(self.input.toPlainText())
         for icao in ralt:  # en-route alternates from the flight plan -> 120 min circles

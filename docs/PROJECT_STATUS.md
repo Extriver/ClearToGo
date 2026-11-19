@@ -339,6 +339,18 @@ See git history and `docs/ARCHITECTURE.md`.
   the time, can be unticked and are saved with the flight. Reasons for NOT SUITABLE / INSUFFICIENT DATA can never
   be ticked (`flow_row(..., ack)`, `flow_summary(fa, acks)`).
 
+### Done in stage 12g (Explanation popup, WX window date)
+- "How the minimum was built" has an "Explanation" link: popup in plain words - 1 chart, 2 company minimum, 3 NOTAM
+  penalties, 4 planning minimum for the role (what each OM-A table does + the arithmetic, incl. EDTO + Canada / USA
+  stacked), 5 result vs the worst forecast (`engine/explain.py`, built only from the calculation record).
+- A WX window open at departure (starts before ETD, ends after it) is taken on the same day.
+- The AFP stays with the flight when it is edited / reopened.
+- EDTO Map: draws a route pasted without the '(FPL-' message (item 15 only, `route.parse_route_only`); departure /
+  destination from the start / end of the text or from the Dispatch Flow flight. The map redraws automatically after
+  pasting and when the page is opened (it used to need the Draw button).
+- Dispatch Flow: TAFs and NOTAMs can be imported from .txt or .pdf files (`parsers/pdf_text.py`, PDF text layer
+  only; a scanned PDF is refused - no OCR, nothing guessed). The text lands in the box for checking.
+
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.
 - **Airport data:** 238 authorised airports have no runway/approach/RFF data in the database yet.

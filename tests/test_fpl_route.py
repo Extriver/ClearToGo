@@ -183,3 +183,49 @@ def test_fpl_times_from_items_13_16_and_dof():
     no_eet = parse_fpl(FPL.replace("-KJFK1139 KBOS", "-KJFK KBOS"))
     off, arr, note = fpl_times(no_eet)
     assert off is not None and arr is None and "enter STA" in note
+
+
+# ------------------------------------------------------------------ route only (no '(FPL-' message), operator 2026-11-20
+
+def test_route_only_text_is_parsed():
+    from dispatch_assistant.edto_map.route import is_fpl, parse_route_only
+    txt = "TSTAA/N0470F340 DCT TSTBB UL619 TSTCC DCT 57N020W/M080F380 DCT 5530N04000W DCT TSTFF DCT"
+    assert not is_fpl(txt) and is_fpl(FPL)
+    r = parse_route_only(txt)
+    assert not r.errors and r.departure == "" and r.destination == ""
+    assert [i.name for i in r.items] == ["TSTAA", "TSTBB", "TSTCC", "57N020W", "5530N04000W", "TSTFF"]
+    assert r.items[2].via == "UL619"
+    given = parse_route_only(txt, "LLBG", "KJFK")  # e.g. from the Dispatch Flow flight
+    assert [i.name for i in given.items][0] == "LLBG" and given.items[-1].name == "KJFK"
+    written = parse_route_only("LLBG2230 " + txt + " KJFK", "XAAA", "XBBB")  # written in the text wins
+    assert (written.departure, written.eobt, written.destination) == ("LLBG", "2230", "KJFK")
+    assert parse_route_only("   ").errors and parse_route_only("DCT").errors
+
+
+def test_edto_map_draws_route_only_paste_automatically(tmp_path, monkeypatch):
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])  # noqa: F841
+    from pathlib import Path
+    import dispatch_assistant.config as config
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    (tmp_path / "Downloads").mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(config, "data_dir", lambda: tmp_path / "data")
+    win = MainWindow(Services(tmp_path / "map.db"))
+    flow = win.page("Dispatch Flow")
+    flow.dep.setText("LLBG")
+    flow.dest.setText("KJFK")
+    page = win.page("EDTO Map")
+    page.fpl.setPlainText("TSTAA DCT 57N020W DCT 57N030W DCT 5530N04000W DCT TSTFF DCT")
+    assert page._redraw.isActive()  # pasting starts the automatic redraw
+    page._redraw.timeout.emit()
+    names = [r.name for r in page.canvas.route]
+    assert names[0] == "LLBG" and names[-1] == "KJFK" and "57N030W" in names
+    assert sum(r.placed for r in page.canvas.route) >= 5  # airports + coordinates
+    assert "Route only (LLBG-KJFK)" in page.info.text()
+    page.canvas.set_data([], [], [])
+    page.refresh()  # opening the page draws it again
+    assert page.canvas.route
+    win.close()

@@ -493,14 +493,22 @@ class DispatchFlowPage(QWidget):
                                    "understood. METARs (SA) are ignored - only the TAF is used.")
         self.wx.setMinimumHeight(110)
         v4.addWidget(self.wx)
+        imp_taf = QPushButton("Import TAFs from .txt / .pdf file...")
+        imp_taf.setToolTip("Load a text or PDF file with the TAFs (several airports). Added below what is already in "
+                           "the box. Scanned PDFs (images) cannot be read.")
+        imp_taf.clicked.connect(self._import_tafs)
+        clr_taf = QPushButton("Clear TAFs")
+        clr_taf.clicked.connect(self.wx.clear)
+        v4.addLayout(self._hl(imp_taf, clr_taf))
         v4.addWidget(QLabel("NOTAM"))
         self.notam_box = QPlainTextEdit()
         self.notam_box.setPlaceholderText("NOTAMs - several airports, any order (assigned by their A) location). "
                                           "Leave empty if not checked; type NIL only if checked and none exist.")
         self.notam_box.setMinimumHeight(90)
         v4.addWidget(self.notam_box)
-        imp = QPushButton("Import NOTAMs from .txt file...")
-        imp.setToolTip("Load a text file with the NOTAMs (several airports). Added below what is already in the box.")
+        imp = QPushButton("Import NOTAMs from .txt / .pdf file...")
+        imp.setToolTip("Load a text or PDF file with the NOTAMs (several airports). Added below what is already in the "
+                       "box. Scanned PDFs (images) cannot be read.")
         imp.clicked.connect(self._import_notams)
         clr = QPushButton("Clear NOTAMs")
         clr.clicked.connect(self.notam_box.clear)
@@ -630,10 +638,43 @@ class DispatchFlowPage(QWidget):
                 continue
         return raw.decode("latin-1", errors="replace")
 
+    @classmethod
+    def read_import_file(cls, path: str) -> str:
+        """Text of an imported briefing file: PDF (text layer only) or text file. Raises OSError / PdfTextError."""
+        if str(path).lower().endswith(".pdf"):
+            from ...parsers.pdf_text import pdf_text
+            return pdf_text(path)
+        return cls.read_text_file(path)
+
+    def import_taf_file(self, path: str) -> int:
+        """Add the file's text to the TAF box. Returns the number of TAFs recognised in the file."""
+        from ...parsers.briefing import _blocks, normalize_briefing
+        text = self.read_import_file(path).strip()
+        if not text:
+            return 0
+        cur = self.wx.toPlainText().strip()
+        self.wx.setPlainText(f"{cur}\n\n{text}" if cur else text)
+        return sum(1 for k, _ in _blocks(normalize_briefing(text)) if k == "TAF")
+
+    def _import_tafs(self) -> None:
+        from ...parsers.pdf_text import PdfTextError
+        path, _ = QFileDialog.getOpenFileName(self, "Import TAFs", "", "TAF files (*.txt *.pdf);;All files (*)")
+        if not path:
+            return
+        try:
+            n = self.import_taf_file(path)
+        except (OSError, PdfTextError) as exc:
+            QMessageBox.warning(self, "Import TAFs", f"Could not read the file:\n{exc}")
+            return
+        self.main.status(f"TAFs imported from {path}: {n} TAF(s) recognised.")
+        if n == 0:
+            QMessageBox.information(self, "Import TAFs", "The file was added to the TAF box, but no TAF was "
+                                    "recognised - check the text.")
+
     def import_notam_file(self, path: str) -> int:
         """Add the file's text to the NOTAM box. Returns the number of NOTAMs recognised in the file."""
         from ...parsers.briefing import _blocks
-        text = self.read_text_file(path).strip()
+        text = self.read_import_file(path).strip()
         if not text:
             return 0
         from ...parsers.briefing import convert_pilot_briefing, is_pilot_briefing
@@ -644,12 +685,13 @@ class DispatchFlowPage(QWidget):
         return sum(1 for k, _ in _blocks(text) if k == "NOTAM")
 
     def _import_notams(self) -> None:
-        path, _ = QFileDialog.getOpenFileName(self, "Import NOTAMs", "", "Text files (*.txt);;All files (*)")
+        from ...parsers.pdf_text import PdfTextError
+        path, _ = QFileDialog.getOpenFileName(self, "Import NOTAMs", "", "NOTAM files (*.txt *.pdf);;All files (*)")
         if not path:
             return
         try:
             n = self.import_notam_file(path)
-        except OSError as exc:
+        except (OSError, PdfTextError) as exc:
             QMessageBox.warning(self, "Import NOTAMs", f"Could not read the file:\n{exc}")
             return
         self.main.status(f"NOTAMs imported from {path}: {n} NOTAM(s) recognised.")
@@ -741,7 +783,7 @@ class DispatchFlowPage(QWidget):
         self._refresh_airports()
         edto_map = self.main.page("EDTO Map") if hasattr(self.main, "page") else None
         if edto_map is not None and hasattr(edto_map, "fpl"):
-            edto_map.fpl.setPlainText(text)  # the route is drawn when the EDTO Map is opened / Draw is pressed
+            edto_map.fpl.setPlainText(text)  # drawn automatically (and again when the EDTO Map is opened)
         todo = (["STD"] if off is None else []) + (["STA"] if arr is None else []) +             (["EDTO WX windows"] if fpl.enroute_alternates else [])
         times = (f", STD {off:%d %H%MZ}" if off else "") + (f", STA {arr:%d %H%MZ}" if arr else "")
         self.afp_note.setText(
@@ -985,6 +1027,7 @@ class DispatchFlowPage(QWidget):
             "sta": _from_qdt(self.sta.dateTime()).isoformat(), "inexperienced": self.inexp.isChecked(),
             "alternates": self._alternates(), "enroute": [list(e) for e in self._edto_rows()],
             "briefing": self.wx.toPlainText(), "notams": self.notam_box.toPlainText(),
+            "afp": self.afp.toPlainText(),
             "acks": {k: dict(v) for k, v in self.acks.items() if v},
             "approaches": {self.ap_table.item(r, 0).text() + self.ap_table.item(r, 1).text():
                            self.ap_table.cellWidget(r, 2).currentData() for r in range(self.ap_table.rowCount())},
@@ -1040,6 +1083,10 @@ class DispatchFlowPage(QWidget):
         self.edto_table.blockSignals(False)
         self.wx.setPlainText(st.get("briefing", ""))
         self.notam_box.setPlainText(st.get("notams", ""))
+        self.afp.setPlainText(st.get("afp", ""))  # the pasted ATC flight plan stays with the flight
+        edto_map = self.main.page("EDTO Map") if hasattr(self.main, "page") else None
+        if st.get("afp") and edto_map is not None and hasattr(edto_map, "fpl"):
+            edto_map.fpl.setPlainText(st["afp"])
         self.acks = {k: dict(v) for k, v in (st.get("acks") or {}).items()}
         self._restore = dict(st.get("approaches", {}))
         self._refresh_airports()
@@ -1075,7 +1122,7 @@ class DispatchFlowPage(QWidget):
     def _has_flight(self) -> bool:
         return bool(self.last or self.dep.text().strip() or self.dest.text().strip() or self.alt_list.count()
                     or self.edto_table.rowCount() or self.wx.toPlainText().strip()
-                    or self.notam_box.toPlainText().strip())
+                    or self.notam_box.toPlainText().strip() or self.afp.toPlainText().strip())
 
     def new_flight(self, confirm: bool = True, open_drawer: bool = True) -> None:
         """Clear every input and result and open the flight entry. Saved approaches / airports are kept."""
@@ -1202,6 +1249,8 @@ class DispatchFlowPage(QWidget):
             html = ("<p><a href='#summary'>&larr; Back to the summary</a></p>" + _minima_section(row.assessment))
         else:
             html = minima_summary(row.assessment) or _minima_section(row.assessment)
+            html = (f"<p align='right'><a href='#explain' style='color:{pal('accent')}; text-decoration:none;'>"
+                    "&#9432; Explanation</a></p>" + html)
             html += "<p><a href='#full'>Show full calculation (every step, for audit)</a></p>"
         self.detail.setHtml(html)
 
@@ -1235,9 +1284,34 @@ class DispatchFlowPage(QWidget):
             find = (parse_qs(url.query()).get("find") or [""])[0]
             self._source_dialog = open_rule_source(self, self.services.repo, url.path(), find)
             return
+        if url.fragment() == "explain":
+            self._show_explanation()
+            return
         self.full_calc = url.fragment() == "full"
         if 0 <= self.sel < len(self.rows) and self.rows[self.sel].role != "DEP":
             self._show_calc(self.rows[self.sel])
+
+    def _show_explanation(self) -> None:
+        """'Explanation' popup: how the minimum of the selected airport was obtained, in plain words."""
+        from ...engine.explain import explain_minimum
+        if not (0 <= self.sel < len(self.rows)) or self.rows[self.sel].assessment is None:
+            return
+        row = self.rows[self.sel]
+        parts = [f"<h2>{escape(row.icao)} - {escape(ROLE_LONG.get(row.role, row.role))}</h2>"]
+        for title, lines in explain_minimum(row.assessment):
+            parts.append(f"<h3>{escape(title)}</h3><ul>" + "".join(f"<li>{escape(x)}</li>" for x in lines) + "</ul>")
+        dlg = QDialog(self)
+        dlg.setWindowTitle(f"Explanation - {row.icao}")
+        dlg.resize(760, 560)
+        lay = QVBoxLayout(dlg)
+        view = QTextBrowser()
+        view.setHtml(resolve("".join(parts)))
+        lay.addWidget(view)
+        close = QPushButton("Close")
+        close.clicked.connect(dlg.accept)
+        lay.addWidget(close, 0, Qt.AlignmentFlag.AlignRight)
+        self._explain_dialog = dlg  # for tests
+        dlg.show()
 
     def _check_items(self, row) -> tuple[list[str], list[str]]:
         return [escape(x) for x in row.why], [escape(x) for x in row.conditions]

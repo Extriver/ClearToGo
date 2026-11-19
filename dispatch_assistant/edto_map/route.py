@@ -141,6 +141,39 @@ def parse_fpl(text: str) -> FplRoute:
     return r
 
 
+def is_fpl(text: str) -> bool:
+    return "FPL-" in (text or "").upper()
+
+
+def parse_route_only(text: str, departure: str = "", destination: str = "") -> FplRoute:
+    """Route text only (ICAO item 15, without the '(FPL-' message), operator 2026-11-20. A 4-letter airport written
+    first / last in the text ('LLBG SUVAS ... PARCH KJFK') is taken as departure / destination; otherwise the given
+    departure / destination (e.g. from the Dispatch Flow flight) is used, and with neither only the route is drawn."""
+    r = FplRoute()
+    toks = " ".join((text or "").upper().split()).split()
+    if not toks:
+        r.errors.append("No route found.")
+        return r
+    # 4 letters = an airport (fixes have 5 letters, navaids 2-3): 'LLBG' or 'LLBG2230'
+    ad = re.compile(r"^([A-Z]{4})(\d{4})?$")
+    dep = ad.match(toks[0]) if len(toks) > 1 else None
+    if dep:
+        r.departure, r.eobt, toks = dep.group(1), dep.group(2) or "", toks[1:]
+    des = ad.match(toks[-1]) if len(toks) > 1 else None
+    if des:
+        r.destination, r.total_eet, toks = des.group(1), des.group(2) or "", toks[:-1]
+    r.route_text = " ".join(toks)
+    r.departure = r.departure or (departure or "").strip().upper()
+    r.destination = r.destination or (destination or "").strip().upper()
+    items = _route_items(r.route_text)
+    if not items:
+        r.errors.append("No route points found in the pasted text.")
+        return r
+    r.items = (([RouteItem(r.departure)] if r.departure else []) + items
+               + ([RouteItem(r.destination, "DCT")] if r.destination else []))
+    return r
+
+
 def _route_items(route: str) -> list[RouteItem]:
     items: list[RouteItem] = []
     via = "DCT"

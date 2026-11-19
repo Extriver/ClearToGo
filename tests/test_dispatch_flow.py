@@ -1022,3 +1022,116 @@ def test_window_open_at_departure_is_same_day():
     etd2 = datetime(2026, 11, 16, 22, 0, tzinfo=timezone.utc)
     s, e = window_times("2330", "0115", etd2)  # crosses midnight
     assert (s.day, s.hour, e.day, e.hour) == (16, 23, 17, 1)
+
+
+def test_explanation_popup(qapp, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+    from PySide6.QtCore import QUrl
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.engine.explain import explain_minimum
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    services = Services(tmp_path / "exp.db")
+    services.repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
+    services.repo.save_chart(_chart("KBOS", "04R", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG")
+    p.dest.setText("LCLK")
+    p.alt_in.setText("KBOS")
+    p._add_alt()
+    now = datetime.now(timezone.utc)
+    p.wx.setPlainText(f"TAF KBOS {now - timedelta(hours=1):%d%H%M}Z {now - timedelta(hours=1):%d%H}/"
+                      f"{now + timedelta(hours=23):%d%H} 04008KT P6SM BKN030=")
+    p.run()
+    i = next(n for n, r in enumerate(p.rows) if r.icao == "KBOS")
+    p.select_airport(i)
+    assert "Explanation" in p.detail.toPlainText()
+    sections = dict(explain_minimum(p.rows[i].assessment))
+    assert "the chart gives DH 200 ft, 1/2 SM" in sections["1. Chart"][0]
+    plan = " ".join(sections["4. Planning minimum for the destination alternate"])
+    assert "USA alternate table" in plan and "600 ft" in plan  # 200 + 400 ft (one facility)
+    assert sections["5. Result"][0].startswith("The TAF must show at least: ceiling 600 ft")
+    p._detail_link(QUrl("#explain"))
+    text = p._explain_dialog.findChild(df.QTextBrowser).toPlainText()
+    assert "1. Chart" in text and "4. Planning minimum" in text and "5. Result" in text
+    win.close()
+
+
+def test_afp_kept_with_the_flight(qapp, tmp_path, monkeypatch):
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    win = MainWindow(Services(tmp_path / "afp.db"))
+    p = win.page("Dispatch Flow")
+    afp = "(FPL-TST001-IS -A332/H-SDE3FGHIJ1RWXY/LB1D1 -LLBG2230 -N0459F340 DCT -LCLK0100 LCPH)"
+    p.afp.setPlainText(afp)
+    p.dep.setText("LLBG")
+    p.dest.setText("LCLK")
+    p.run()
+    fid = p.flow_id
+    p.open_drawer()  # 'Edit flight' does not touch the AFP
+    assert p.afp.toPlainText() == afp
+    p.close_drawer()
+    p.new_flight(confirm=False, open_drawer=False)
+    assert p.afp.toPlainText() == ""
+    p.load_flow(fid, calculate=False)  # reopened from the Dashboard: AFP restored
+    assert p.afp.toPlainText() == afp
+    win.close()
+
+
+def _make_pdf(path, pages):
+    """Small PDF with one text page per entry (fictional data); None = a page with an image only (scan)."""
+    import pymupdf
+    doc = pymupdf.open()
+    for text in pages:
+        page = doc.new_page()
+        if text is None:
+            pix = pymupdf.Pixmap(pymupdf.csRGB, pymupdf.IRect(0, 0, 40, 40), False)
+            pix.clear_with(200)
+            page.insert_image(pymupdf.Rect(50, 50, 300, 300), pixmap=pix)
+        else:
+            page.insert_text((40, 60), text, fontname="cour", fontsize=9)
+    doc.save(str(path))
+    doc.close()
+
+
+def test_import_tafs_and_notams_from_pdf(qapp, tmp_path, monkeypatch):
+    pytest.importorskip("pymupdf")
+    from dispatch_assistant.parsers.pdf_text import PdfTextError
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+
+    taf = tmp_path / "tafs.pdf"
+    _make_pdf(taf, ["TAF KJFK 191720Z 1918/2024 22012KT P6SM FEW040\n  TEMPO 1920/1924 4SM -SHRA BKN020=",
+                    "TAF CYYT 191700Z 1918/2018 24015KT P6SM SCT030="])
+    notam = tmp_path / "notams.pdf"
+    _make_pdf(notam, ["C0003/26 NOTAMN\nA) KJFK B) 2611160000 C) PERM\nE) RWY 13L/31R CLSD"])
+    scan = tmp_path / "scan.pdf"
+    _make_pdf(scan, [None])
+    win = MainWindow(Services(tmp_path / "pdf.db"))
+    p = win.page("Dispatch Flow")
+    assert p.import_taf_file(str(taf)) == 2  # both pages
+    assert "TAF CYYT 191700Z" in p.wx.toPlainText() and "TEMPO 1920/1924" in p.wx.toPlainText()
+    assert p.import_notam_file(str(notam)) == 1
+    assert "RWY 13L/31R CLSD" in p.notam_box.toPlainText()
+    with pytest.raises(PdfTextError):  # scanned PDF: refused, never guessed
+        p.import_taf_file(str(scan))
+    # button path: the error is shown, the box is unchanged
+    before = p.wx.toPlainText()
+    shown = []
+    monkeypatch.setattr(df.QFileDialog, "getOpenFileName", lambda *a, **k: (str(scan), ""))
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+    p._import_tafs()
+    assert shown and "no text" in shown[0] and p.wx.toPlainText() == before
+    # the imported TAFs and NOTAMs reach their airports
+    p.dep.setText("LLBG")
+    p.dest.setText("KJFK")
+    fl, _ = p.build_flight()
+    inp = p.build_inputs(fl)["KJFK"]
+    assert "RWY 13L/31R CLSD" in inp.notam_raw
+    win.close()
