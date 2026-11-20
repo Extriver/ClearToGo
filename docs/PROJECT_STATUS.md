@@ -354,6 +354,9 @@ See git history and `docs/ARCHITECTURE.md`.
   (`widgets.WheelGuard`, whole app). Values change by typing, arrow keys, the field buttons or the drop-down.
   The wheel never selects (focuses) a widget, and the editable text boxes (AFP, TAF, NOTAM) scroll their own text
   only after they were clicked; otherwise the wheel scrolls the page.
+- Application icon (original design: airliner on a route + green check; `tools/make_icon.py` ->
+  `resources/app.ico`), shown in the window and the Windows taskbar (own AppUserModelID). Desktop shortcut
+  "Dispatch Assistant" with the icon.
 - A pasted AFP in Dispatch Flow is sent to the EDTO Map and drawn at once (route + RALT circles); the flight fields
   are still filled only by 'Fill from AFP'.
 

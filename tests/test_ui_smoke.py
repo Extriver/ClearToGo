@@ -213,3 +213,15 @@ def test_several_tafs_in_one_box_are_redistributed(qapp, tmp_path, monkeypatch):
     w.decode()
     assert "2 reports decoded" in w.output.toPlainText()
     win.close()
+
+
+def test_application_icon():
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])  # noqa: F841
+    from dispatch_assistant.ui.app import ICON, app_icon
+    assert ICON.exists()
+    icon = app_icon()
+    assert not icon.isNull()
+    sizes = {s.width() for s in icon.availableSizes()}
+    assert {16, 32, 48, 256} <= sizes
