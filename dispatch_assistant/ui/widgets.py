@@ -5,7 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-from PySide6.QtCore import QEvent, Qt
+from PySide6.QtCore import QEvent, QObject, Qt
 from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (
     QCheckBox,
@@ -16,10 +16,14 @@ from PySide6.QtWidgets import (
     QFrame,
     QHBoxLayout,
     QLabel,
+    QAbstractScrollArea,
+    QAbstractSpinBox,
+    QApplication,
     QLineEdit,
     QMessageBox,
     QPlainTextEdit,
     QScrollArea,
+    QSlider,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -28,6 +32,39 @@ from PySide6.QtWidgets import (
 
 from ..palette import c as pal
 from .theme import status_color
+
+
+class WheelGuard(QObject):
+    """The mouse wheel changes a time / number / list / slider only after it was clicked (has the focus); otherwise
+    the wheel scrolls the page (operator 2026-11-20: scrolling over a time field changed the time by accident)."""
+
+    GUARDED = (QAbstractSpinBox, QComboBox, QSlider)  # QAbstractSpinBox includes the date / time edits
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt API
+        if event.type() != QEvent.Type.Wheel or not isinstance(obj, self.GUARDED):
+            return False
+        focus = QApplication.focusWidget()
+        if focus is not None and (focus is obj or obj.isAncestorOf(focus)):
+            return False  # clicked first: the wheel changes the value
+        area = obj.parentWidget()
+        while area is not None and not isinstance(area, QAbstractScrollArea):
+            area = area.parentWidget()
+        if area is not None:
+            QApplication.sendEvent(area.viewport(), event)  # scroll the page instead
+        return True
+
+
+_WHEEL_GUARD: Optional[WheelGuard] = None
+
+
+def install_wheel_guard() -> None:
+    """Install the wheel guard once for the whole application."""
+    global _WHEEL_GUARD
+    app = QApplication.instance()
+    if app is None or _WHEEL_GUARD is not None:
+        return
+    _WHEEL_GUARD = WheelGuard(app)
+    app.installEventFilter(_WHEEL_GUARD)
 
 
 class FormScrollArea(QScrollArea):

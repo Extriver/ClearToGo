@@ -350,6 +350,10 @@ See git history and `docs/ARCHITECTURE.md`.
   pasting and when the page is opened (it used to need the Draw button).
 - Dispatch Flow: TAFs and NOTAMs can be imported from .txt or .pdf files (`parsers/pdf_text.py`, PDF text layer
   only; a scanned PDF is refused - no OCR, nothing guessed). The text lands in the box for checking.
+- Mouse wheel changes a time / number / list only after the field was clicked; otherwise it scrolls the page
+  (`widgets.WheelGuard`, whole app).
+- A pasted AFP in Dispatch Flow is sent to the EDTO Map and drawn at once (route + RALT circles); the flight fields
+  are still filled only by 'Fill from AFP'.
 
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.

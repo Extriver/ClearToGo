@@ -1135,3 +1135,57 @@ def test_import_tafs_and_notams_from_pdf(qapp, tmp_path, monkeypatch):
     inp = p.build_inputs(fl)["KJFK"]
     assert "RWY 13L/31R CLSD" in inp.notam_raw
     win.close()
+
+
+def test_mouse_wheel_changes_time_only_after_click(qapp, tmp_path):
+    """Scrolling the page over a time field must not change it (operator 2026-11-20)."""
+    from PySide6.QtCore import QPoint, QPointF, Qt
+    from PySide6.QtGui import QWheelEvent
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    win = MainWindow(Services(tmp_path / "wheel.db"))
+    win.resize(1200, 700)
+    win.show()
+    p = win.page("Dispatch Flow")
+    win.nav.setCurrentRow(next(i for i in range(win.nav.count()) if win.nav.item(i).text() == "Dispatch Flow"))
+    qapp.processEvents()
+
+    def wheel(w):
+        pos = QPointF(w.rect().center())
+        ev = QWheelEvent(pos, QPointF(w.mapToGlobal(pos.toPoint())), QPoint(0, 0), QPoint(0, -120),
+                         Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier, Qt.ScrollPhase.NoScrollPhase, False)
+        QtWidgets.QApplication.sendEvent(w, ev)
+        qapp.processEvents()
+
+    before = p.std.dateTime()
+    win.nav.setFocus()
+    wheel(p.std)
+    assert p.std.dateTime() == before  # not clicked: the time stays
+    p.std.setFocus()
+    qapp.processEvents()
+    wheel(p.std)
+    assert p.std.dateTime() != before  # clicked: the wheel changes it
+    win.close()
+
+
+def test_pasted_afp_is_drawn_on_edto_map(qapp, tmp_path, monkeypatch):
+    from pathlib import Path
+    import dispatch_assistant.config as config
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    (tmp_path / "Downloads").mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))  # never scan the real Downloads
+    monkeypatch.setattr(config, "data_dir", lambda: tmp_path / "data")
+    win = MainWindow(Services(tmp_path / "afpmap.db"))
+    p, m = win.page("Dispatch Flow"), win.page("EDTO Map")
+    afp = ("(FPL-TST001-IS -A332/H-SDE3FGHIJ1RWXY/LB1D1 -LLBG2230 -N0470F340 DCT 57N020W DCT 5530N04000W DCT "
+           "-KJFK1158 KBOS -DOF/261119 RALT/BIKF CYYT)")
+    p.afp.setPlainText(afp)
+    assert p._afp_timer.isActive()  # pasting starts the transfer
+    p._afp_timer.timeout.emit()
+    assert m.fpl.toPlainText() == afp
+    names = [r.name for r in m.canvas.route]
+    assert names[0] == "LLBG" and names[-1] == "KJFK" and "57N020W" in names
+    assert {c["icao"] for c in m.canvas.circles if c["kind"] == "EA"} == {"BIKF", "CYYT"}
+    assert p.dep.text() == ""  # only 'Fill from AFP' fills the flight
+    win.close()

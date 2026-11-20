@@ -13,7 +13,7 @@ from datetime import datetime, timedelta, timezone
 from html import escape
 from typing import Optional
 
-from PySide6.QtCore import QDate, QDateTime, Qt, QTime
+from PySide6.QtCore import QDate, QDateTime, Qt, QTime, QTimer
 from PySide6.QtWidgets import (
     QFileDialog,
     QCheckBox,
@@ -398,8 +398,14 @@ class DispatchFlowPage(QWidget):
         v0 = QVBoxLayout(g0)
         self.afp = QPlainTextEdit()
         self.afp.setPlaceholderText("(FPL-ISR971-IS -A332/H-... -LLBG2230 -N0459F340 DAFNA ... -KJFK1139 KBOS "
-                                    "-... REG/4XBAK RALT/BIKF CYYT)")
+                                    "-... REG/4XBAK RALT/BIKF CYYT) - drawn on the EDTO Map as soon as it is pasted.")
         self.afp.setMaximumHeight(90)
+        # a pasted AFP goes to the EDTO Map and is drawn there at once (operator 2026-11-20)
+        self._afp_timer = QTimer(self)
+        self._afp_timer.setSingleShot(True)
+        self._afp_timer.setInterval(700)
+        self._afp_timer.timeout.connect(self.send_afp_to_map)
+        self.afp.textChanged.connect(self._afp_timer.start)
         fill = QPushButton("Fill from AFP")
         fill.setToolTip("Fills flight number, departure, destination, STD (off-blocks, item 13 + DOF) and STA "
                         "(STD + EET, no taxi time), registration (aircraft type), destination alternates and RALT "
@@ -741,6 +747,18 @@ class DispatchFlowPage(QWidget):
             w.clear()
         self._refresh_airports()
 
+    def send_afp_to_map(self) -> bool:
+        """Copy the pasted AFP to the EDTO Map and draw it (the flight fields are filled only by 'Fill from AFP')."""
+        self._afp_timer.stop()
+        text = self.afp.toPlainText().strip()
+        edto_map = self.main.page("EDTO Map") if hasattr(self.main, "page") else None
+        if not text or edto_map is None or not hasattr(edto_map, "fpl"):
+            return False
+        if edto_map.fpl.toPlainText().strip() != text:
+            edto_map.fpl.setPlainText(text)
+        edto_map.draw()
+        return True
+
     def fill_from_afp(self) -> list[str]:
         """Fill the flight from the pasted ATC flight plan (operator 2026-11-18). STD = off-blocks time (item 13, DOF
         date); STA = STD + total EET (item 16) - airborne time, no taxi time. Returns the problems found."""
@@ -783,7 +801,8 @@ class DispatchFlowPage(QWidget):
         self._refresh_airports()
         edto_map = self.main.page("EDTO Map") if hasattr(self.main, "page") else None
         if edto_map is not None and hasattr(edto_map, "fpl"):
-            edto_map.fpl.setPlainText(text)  # drawn automatically (and again when the EDTO Map is opened)
+            edto_map.fpl.setPlainText(text)
+            edto_map.draw()
         todo = (["STD"] if off is None else []) + (["STA"] if arr is None else []) +             (["EDTO WX windows"] if fpl.enroute_alternates else [])
         times = (f", STD {off:%d %H%MZ}" if off else "") + (f", STA {arr:%d %H%MZ}" if arr else "")
         self.afp_note.setText(

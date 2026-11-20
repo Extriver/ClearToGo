@@ -32,6 +32,7 @@ from .pages.rules import RulesPage
 from .pages.settings import SettingsPage
 from .pages.weather import WeatherPage
 from .services import Services
+from .widgets import install_wheel_guard
 
 NAV = [
     ("Dashboard", DashboardPage),
@@ -54,6 +55,7 @@ class MainWindow(QMainWindow):
     def __init__(self, services: Services):
         super().__init__()
         self.services = services
+        install_wheel_guard()  # wheel changes fields only after a click; otherwise it scrolls the page
         self.setWindowTitle(f"{APP_NAME} v{__version__}")
         self._fit_to_screen()
 
