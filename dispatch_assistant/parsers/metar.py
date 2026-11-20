@@ -76,8 +76,12 @@ class Metar:
 
     @property
     def ceiling(self) -> tuple[Optional[int], bool]:
-        if self.cavok:
+        if self.cavok or (self.no_cloud_code and not self.clouds):
             return None, True
+        if not self.clouds:
+            # no cloud group, or '//////' (AUTO: cloud not observed): the ceiling is UNKNOWN, never 'no ceiling'
+            # (SYS-001; audit 2026-11-20)
+            return None, False
         return ceiling_from_clouds(self.clouds)
 
     @property

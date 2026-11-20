@@ -72,6 +72,10 @@ def normalize_briefing(text: str, default_station: Optional[str] = None) -> str:
     return "\n".join(out)
 
 
+_TAF_CHANGE = re.compile(r"^(FM\d{6}|BECMG\b|TEMPO\b|PROB\d{2}\b)")
+_REPORT_HEAD = re.compile(r"\b(TAF|METAR|SPECI)\s+(?:(?:AMD|COR|RTD)\s+)*[A-Z][A-Z0-9]{3}\s+\d{6}Z")
+
+
 def _blocks(text: str) -> list[tuple[str, str]]:
     """Split into (kind, raw) blocks: METAR, TAF, NOTAM or TEXT."""
     lines = normalize_briefing(text).replace("\r\n", "\n").split("\n")
@@ -79,8 +83,8 @@ def _blocks(text: str) -> list[tuple[str, str]]:
     for line in lines:
         s = line.strip()
         if not s:
-            if out and out[-1][0] in ("METAR", "TAF"):  # blank line ends a weather report
-                out[-1][2] = True
+            if out and out[-1][0] in ("METAR", "TAF") and out[-1][2] is not True:  # blank line ends a report
+                out[-1][2] = "blank"  # ... unless a TAF change group follows (FM / BECMG / TEMPO / PROB)
             continue
         kind = None
         if s.startswith("RUNWAYS "):
@@ -101,13 +105,27 @@ def _blocks(text: str) -> list[tuple[str, str]]:
             kind = "METAR"  # bare 'XXXX DDHHMMZ' inside a NOTAM text is treated as NOTAM text
         if kind:
             out.append([kind, [s], s.endswith("=")])
+        elif out and out[-1][0] == "TAF" and out[-1][2] == "blank" and _TAF_CHANGE.match(s):
+            # a TAF change group after a blank line still belongs to the TAF (audit 2026-11-20: was dropped)
+            out[-1][1].append(s)
+            out[-1][2] = s.endswith("=")
         elif out and not out[-1][2]:
             out[-1][1].append(s)
             if s.endswith("=") and out[-1][0] != "NOTAM":
                 out[-1][2] = True
         else:
             out.append(["TEXT", [s], True])
-    return [(k, "\n".join(ls) if k == "NOTAM" else " ".join(ls)) for k, ls, _ in out]
+    blocks: list[tuple[str, str]] = []
+    for k, ls, _ in out:
+        if k == "NOTAM":
+            blocks.append((k, "\n".join(ls)))
+            continue
+        raw = " ".join(ls)
+        # two reports run together ('TAF XAAA ... TAF XAAA ...'): split them, never merge (audit 2026-11-20)
+        cuts = [m.start() for m in _REPORT_HEAD.finditer(raw) if m.start() > 0] if k in ("TAF", "METAR") else []
+        for a, b in zip([0] + cuts, cuts + [len(raw)]):
+            blocks.append((k, raw[a:b].strip()))
+    return blocks
 
 
 def _station(raw: str) -> str:
@@ -159,7 +177,8 @@ def split_briefing(text: str, airports: list[str], reference: Optional[datetime]
         if not known:
             res.notes.append(f"{icao}: {len(items)} {label}s without readable time - the last one pasted is used.")
             return items[-1][1]
-        best = max(known, key=lambda x: x[0])
+        # same time: a correction / amendment wins over the original (audit 2026-11-20)
+        best = max(known, key=lambda x: (x[0], bool(re.search(r"\b(COR|AMD)\b", x[1]))))
         res.notes.append(f"{icao}: {len(items)} {label}s pasted - latest ({best[0]:%d %H:%MZ}) used, "
                          f"{len(items) - 1} older not used.")
         return best[1]

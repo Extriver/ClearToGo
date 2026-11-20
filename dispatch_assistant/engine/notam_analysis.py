@@ -86,8 +86,9 @@ def _add(d: dict[str, list[Notam]], key: str, n: Notam) -> None:
 
 
 _OUT_WORDS = re.compile(r"\b(U/S|UNSERVICEABLE|OUT OF SERVICE|OTS|NOT AVBL|NOT AVAILABLE|INOP|INOPERATIVE|WITHDRAWN|"
-                        r"OUT OF SERVICE)\b")
-_RESTORED = re.compile(r"\b(RESTORED|RESUMED|OPERATIONAL|AVBL AGAIN|BACK IN SERVICE)\b")
+                        r"NOT OPERATIONAL|NOT OPR|UNAVBL|UNAVAILABLE|UNUSABLE|NOT USABLE|NOT IN SERVICE)\b")
+# 'OPERATIONAL' alone means restored - but not in 'NOT OPERATIONAL' / 'NON OPERATIONAL' (audit 2026-11-20)
+_RESTORED = re.compile(r"\b(RESTORED|RESUMED|(?<!NOT )(?<!NON )(?<!NON-)OPERATIONAL|AVBL AGAIN|BACK IN SERVICE)\b")
 EQUIPMENT_PATTERNS = {
     "ALS": (("LA",), re.compile(r"\b(ALS|APCH\s+LGT\w*|APPROACH\s+LIGHT\w*|SSALSR|SSALR|MALSR|MALSF|MALS|ALSF\d?|"
                                  r"SALS|SALSF|ODALS|CALVERT|HIALS)\b")),
@@ -229,7 +230,8 @@ def analyze_notams(notams: list[Notam], icao: str, start: datetime, end: datetim
                 eff.equipment_notams.setdefault(k, []).append(n)
             handled = "Approach availability (OM-A landing-minima equipment penalties)"
         if n.requires_manual_review:
-            status = Status.CONDITIONAL
+            # not handled automatically (e.g. no runway recognised): it must reach the dispatcher (SYS-002)
+            status, handled = Status.CONDITIONAL, ""
             note = "MANUAL REVIEW REQUIRED: " + "; ".join(n.review_reasons)
         elif handled:
             status = Status.VALID

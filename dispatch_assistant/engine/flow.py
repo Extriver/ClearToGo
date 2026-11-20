@@ -95,6 +95,18 @@ def flow_row(a: AirportAssessment, ack: Optional[set] = None) -> FlowRow:
 
     block(a.check(CheckCategory.AVAILABILITY), "Airport")
     block(a.check(CheckCategory.RUNWAY), "Runway")
+    # wind not assessable (no wind in the forecast, limit or runway headings unknown): the runways are then NOT
+    # filtered for crosswind / tailwind, so the result cannot be SUITABLE (audit 2026-11-20, SYS-001)
+    wc, rc = a.check(CheckCategory.WIND), a.check(CheckCategory.RUNWAY)
+    if wc and wc.status == Status.UNKNOWN:
+        if rc and rc.status == Status.INVALID:
+            pass  # no runway usable: already NOT SUITABLE (runway check)
+        elif rc and rc.status == Status.UNKNOWN and any("No runway data" in x for x in rc.reasons):
+            # no runway records (approach database only): like the approaches, a review item (operator design)
+            other(Status.CONDITIONAL, "Wind not checked - no runway data for this airport: check crosswind / "
+                                      "tailwind for the runway of the approach.", why=False)
+        else:
+            other(Status.UNKNOWN, "Wind not assessed: " + (wc.reasons[0] if wc.reasons else "wind data missing"))
     notam = a.check(CheckCategory.NOTAM)
     if notam and notam.status == Status.UNKNOWN and not a.notam_items:
         other(Status.CONDITIONAL, "NOTAMs not provided (closures / equipment outages not checked).", why=False)
@@ -111,11 +123,11 @@ def flow_row(a: AirportAssessment, ack: Optional[set] = None) -> FlowRow:
         row.final_minima = (to.details[0].split(";")[0].replace("Applied: ", "") if to and to.details else "-")
         if to:
             if to.status == Status.CONDITIONAL:
-                conditional_wx(to.reasons[:2])
+                conditional_wx(list(dict.fromkeys(to.reasons)))  # every item must be seen and ticked (audit)
             else:
                 wx_st.append(to.status)
                 if to.status in (Status.INVALID, Status.UNKNOWN):
-                    row.wx_why.extend(to.reasons[:2])
+                    row.wx_why.extend(to.reasons)
     else:
         wx, apc = a.check(CheckCategory.WEATHER), a.check(CheckCategory.APPROACH)
         pm = a.flags.get("planning_min") or {}

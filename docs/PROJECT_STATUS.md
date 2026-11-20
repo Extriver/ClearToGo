@@ -360,6 +360,17 @@ See git history and `docs/ARCHITECTURE.md`.
 - A pasted AFP in Dispatch Flow is sent to the EDTO Map and drawn at once (route + RALT circles); the flight fields
   are still filled only by 'Fill from AFP'.
 
+### Done in stage 13 (safety audit 2026-11-20 - see docs/AUDIT_2026-11-20.md)
+- Independent review (weather parsing / minima-penalty-status engine), OM-A tables re-checked on the pages,
+  46 hand-calculated expected-result tests (`tests/test_audit_independent.py`), one regression test per defect
+  (`tests/test_audit_regressions.py`).
+- 18 defects fixed, among them: no cloud group read as 'no ceiling'; manual-review NOTAMs hidden from the flow;
+  'ALS NOT OPERATIONAL' read as restored; wind not assessable still SUITABLE; CAT II/III used outside EDTO without
+  approval / wind limits; EDTO alternate without country skipping the USA/Canada table; only 2 take-off items shown;
+  M1/4SM; COR at equal time; blank line inside a TAF; METAR TREND ignored; Canada 1/2+1/2 SM rounding.
+- Open operator questions Q33-Q40 added to the register. Not an operational approval.
+- 2026-11-21: Q33 applied (full lights by default also for the VIS/RVR conversion, unless NOTAM / entered); Q37 applied (captain is a required choice in the Dispatch Flow).
+
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.
 - **Airport data:** 238 authorised airports have no runway/approach/RFF data in the database yet.

@@ -111,7 +111,8 @@ _OUTAGE_CONDITIONS = {"AS", "AU", "AW", "LC"}
 KEYWORD_RULES: list[tuple[re.Pattern, NotamCategory]] = [
     (re.compile(r"\b(AD|AERODROME|AIRPORT)\s+(IS\s+)?CLSD\b"), NotamCategory.AERODROME_CLOSURE),
     (re.compile(r"\b(DE-?ICING|ANTI-?ICING)\b"), NotamCategory.DEICING),
-    (re.compile(r"\bRWY\s*\d{2}[LCR]?(/\d{2}[LCR]?)?\s+(IS\s+)?CLSD\b"), NotamCategory.RUNWAY_CLOSURE),
+    (re.compile(r"\b(RWY|RUNWAY)\s*\d{2}[LCR]?(/\d{2}[LCR]?)?\s+(IS\s+)?(CLSD|CLOSED)\b"),
+     NotamCategory.RUNWAY_CLOSURE),
     (re.compile(r"\b(TORA|TODA|ASDA|LDA|DECLARED\s+DIST)"), NotamCategory.DECLARED_DISTANCES),
     # marker beacons / RVR equipment before the ILS rule: 'ILS RWY 26 OM U/S' is not an ILS outage
     (re.compile(r"\b(OM|MM|OUTER\s+MARKER|MIDDLE\s+MARKER|INNER\s+MARKER|RVR)\b.*"
@@ -135,7 +136,7 @@ KEYWORD_RULES: list[tuple[re.Pattern, NotamCategory]] = [
     (re.compile(r"\bRWY\b"), NotamCategory.RUNWAY_OTHER),
 ]
 
-RWY_RE = re.compile(r"\bRWY\s*(\d{2}[LCR]?(?:/\d{2}[LCR]?)?)")
+RWY_RE = re.compile(r"\b(?:RWY|RUNWAY)\s*(\d{2}[LCR]?(?:/\d{2}[LCR]?)?)")
 NAVAID_IDENT_RE = re.compile(r"\b(?:VOR/DME|VORTAC|VOR|DME|NDB|TACAN)\s+(?:'|\")?([A-Z]{2,3})(?:'|\")?\b")
 RFF_CAT_RE = re.compile(r"\bCAT(?:EGORY)?\s*(\d{1,2})\b")
 NOTAM_ID_RE = re.compile(r"^(?P<id>[A-Z]\d{4}/\d{2})\s+NOTAM(?P<type>[NRC])(?:\s+(?P<ref>[A-Z]\d{4}/\d{2}))?")

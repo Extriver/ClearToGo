@@ -436,7 +436,13 @@ class DispatchFlowPage(QWidget):
         self.sta = _dt_edit(14)
         self.std.setToolTip("Departure time used (ETD if known, otherwise STD), UTC.")
         self.sta.setToolTip("Arrival time used (ETA if known, otherwise STA), UTC. Destination alternates: +/- 1 h.")
-        self.inexp = QCheckBox("Inexperienced captain (OM-A 6.1.4)")
+        # captain: an explicit choice, no default (operator 2026-11-21, Q37 - a forgotten tick gave the lower minima)
+        self.captain = QComboBox()
+        self.captain.addItem("- select -", "")
+        self.captain.addItem("Experienced", "EXPERIENCED")
+        self.captain.addItem("Inexperienced (OM-A 6.1.4)", "INEXPERIENCED")
+        self.captain.setToolTip("Required. Inexperienced captain (OM-A 6.1.4): higher minima, crosswind 25 kt, "
+                                "no CAT II/III and no VIS/RVR conversion (OM-A 10.1.5.2.10).")
         self.flight_no = QLineEdit()
         self.flight_no.setMaxLength(12)
         self.flight_no.setPlaceholderText("e.g. 6H123 (optional)")
@@ -446,7 +452,7 @@ class DispatchFlowPage(QWidget):
         f1.addRow("Aircraft / reg", self._hb(self.aircraft, self.reg))
         f1.addRow("STD / ETD", self.std)
         f1.addRow("STA / ETA", self.sta)
-        f1.addRow("", self.inexp)
+        f1.addRow("Captain", self.captain)
         fl.addWidget(g1)
         # 2 destination alternates
         g2 = QGroupBox("2  Destination alternates (window = arrival +/- 1 h)")
@@ -960,6 +966,8 @@ class DispatchFlowPage(QWidget):
         etd, eta = _from_qdt(self.std.dateTime()), _from_qdt(self.sta.dateTime())
         if eta <= etd:
             problems.append("STA / ETA must be after STD / ETD.")
+        if not self.captain.currentData():
+            problems.append("Choose the captain: Experienced or Inexperienced (OM-A 6.1.4) - it changes the minima.")
         windows, edto_alts, enr_windows, enr_alts = {}, [], {}, []
         for icao, kind, f, t in self._edto_rows():
             if len(icao) != 4:
@@ -987,7 +995,7 @@ class DispatchFlowPage(QWidget):
                     destination=self.dest.text().strip().upper(), alternates=self._alternates(),
                     registration=self.reg.text().strip().upper(), aircraft_type=self.aircraft.currentData() or "",
                     etd=etd, eta=eta, std=etd, sta=eta, times_basis="STD/STA",
-                    commander_category="INEXPERIENCED" if self.inexp.isChecked() else "EXPERIENCED",
+                    commander_category=self.captain.currentData() or "",
                     edto=bool(edto_alts), edto_alternates=edto_alts, edto_alternate_windows=windows,
                     enroute_alternates=enr_alts, enroute_alternate_windows=enr_windows,
                     planned_approaches=planned, forecast_only=True)
@@ -1024,7 +1032,9 @@ class DispatchFlowPage(QWidget):
         fl, problems = self.build_flight()
         if problems:
             QMessageBox.warning(self, "Dispatch Flow", "\n".join(problems))
-            if not fl.departure or not fl.destination:
+            if not fl.departure or not fl.destination or not fl.commander_category:
+                if not fl.commander_category:  # no calculation without the captain (Q37)
+                    self.open_drawer(self.captain)
                 return
         repo = self.services.repo
         aircraft = repo.get_aircraft(fl.aircraft_type)
@@ -1043,7 +1053,7 @@ class DispatchFlowPage(QWidget):
             "flight_no": self.flight_no.text().strip().upper(), "dep": self.dep.text().strip().upper(),
             "dest": self.dest.text().strip().upper(), "aircraft": self.aircraft.currentData() or "",
             "reg": self.reg.text().strip().upper(), "std": _from_qdt(self.std.dateTime()).isoformat(),
-            "sta": _from_qdt(self.sta.dateTime()).isoformat(), "inexperienced": self.inexp.isChecked(),
+            "sta": _from_qdt(self.sta.dateTime()).isoformat(), "captain": self.captain.currentData() or "",
             "alternates": self._alternates(), "enroute": [list(e) for e in self._edto_rows()],
             "briefing": self.wx.toPlainText(), "notams": self.notam_box.toPlainText(),
             "afp": self.afp.toPlainText(),
@@ -1087,7 +1097,9 @@ class DispatchFlowPage(QWidget):
             if st.get(key):
                 d = datetime.fromisoformat(st[key])
                 w.setDateTime(QDateTime(QDate(d.year, d.month, d.day), QTime(d.hour, d.minute)))
-        self.inexp.setChecked(bool(st.get("inexperienced")))
+        # older saved flights kept only a tick box: ticked = inexperienced; unticked is ambiguous -> choose again
+        cap = st.get("captain") or ("INEXPERIENCED" if st.get("inexperienced") else "")
+        self.captain.setCurrentIndex(max(self.captain.findData(cap), 0))
         for a in st.get("alternates", []):
             self.alt_list.addItem(a)
         self.edto_table.blockSignals(True)
@@ -1112,7 +1124,13 @@ class DispatchFlowPage(QWidget):
         self._restore = {}
         self.flow_id = flow_id
         if calculate and self.dep.text() and self.dest.text():
-            self.run()
+            if not self.captain.currentData():  # not recalculated before the captain is chosen (Q37)
+                self.rows, self.last = [], None
+                self._show_rows()
+                self.open_drawer(self.captain)
+                self.main.status("Choose the captain (Experienced / Inexperienced) and press Calculate.")
+            else:
+                self.run()
         return True
 
     # ------------------------------------------------------------------ drawer
@@ -1159,7 +1177,7 @@ class DispatchFlowPage(QWidget):
         self.notam_box.clear()
         self.afp.clear()
         self.afp_note.setText("")
-        self.inexp.setChecked(False)
+        self.captain.setCurrentIndex(0)
         self.alt_list.clear()
         self.edto_table.setRowCount(0)
         self.ap_table.setRowCount(0)
