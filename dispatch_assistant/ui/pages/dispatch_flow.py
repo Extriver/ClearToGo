@@ -452,7 +452,10 @@ class DispatchFlowPage(QWidget):
         f1.addRow("Aircraft / reg", self._hb(self.aircraft, self.reg))
         f1.addRow("STD / ETD", self.std)
         f1.addRow("STA / ETA", self.sta)
-        f1.addRow("Captain", self.captain)
+        self.captain_lbl = QLabel("Captain")
+        f1.addRow(self.captain_lbl, self.captain)
+        self.captain.currentIndexChanged.connect(self._style_captain)
+        self._style_captain()
         fl.addWidget(g1)
         # 2 destination alternates
         g2 = QGroupBox("2  Destination alternates (window = arrival +/- 1 h)")
@@ -1633,8 +1636,22 @@ class DispatchFlowPage(QWidget):
             if idx is not None:
                 self.select_airport(idx)
 
+    def _style_captain(self, *_a) -> None:
+        """Captain not chosen: highlighted so it cannot be missed (operator 2026-11-21); normal once chosen."""
+        if self.captain.currentData():
+            self.captain.setStyleSheet("")
+            self.captain_lbl.setText("Captain")
+            self.captain_lbl.setStyleSheet("")
+            return
+        red, bg = pal("invalid"), pal("invalid_bg")
+        self.captain.setStyleSheet(f"QComboBox {{ border: 2px solid {red}; background: {bg}; color: {red}; "
+                                   "font-weight: bold; padding: 2px 6px; border-radius: 3px; }")
+        self.captain_lbl.setText("Captain – required")
+        self.captain_lbl.setStyleSheet(f"color: {red}; font-weight: bold;")
+
     def on_theme(self) -> None:
         """Day / Night switched: redraw the board."""
+        self._style_captain()
         for card in self.cards:
             card.restyle()
         if self.rows:

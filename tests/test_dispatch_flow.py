@@ -1247,11 +1247,13 @@ def test_captain_is_a_required_choice(qapp, tmp_path, monkeypatch):
     win = MainWindow(Services(tmp_path / "cap.db"))
     p = win.page("Dispatch Flow")
     assert p.captain.currentData() == ""
+    assert "required" in p.captain_lbl.text() and p.captain.styleSheet()  # highlighted until chosen
     p.dep.setText("LLBG")
     p.dest.setText("LCLK")
     p.run()
     assert p.last is None and shown and "captain" in shown[-1].lower()
     p.captain.setCurrentIndex(p.captain.findData("INEXPERIENCED"))
+    assert p.captain_lbl.text() == "Captain" and not p.captain.styleSheet()  # normal once chosen
     p.run()
     assert p.last is not None and p.last.flight.commander_category == "INEXPERIENCED"
     assert p.flow_state()["captain"] == "INEXPERIENCED"
