@@ -55,7 +55,7 @@ class MainWindow(QMainWindow):
     def __init__(self, services: Services):
         super().__init__()
         self.services = services
-        install_wheel_guard()  # wheel changes fields only after a click; otherwise it scrolls the page
+        install_wheel_guard()  # the mouse wheel never changes a field; it scrolls the page
         self.setWindowTitle(f"{APP_NAME} v{__version__}")
         self._fit_to_screen()
 

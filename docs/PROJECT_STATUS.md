@@ -350,8 +350,10 @@ See git history and `docs/ARCHITECTURE.md`.
   pasting and when the page is opened (it used to need the Draw button).
 - Dispatch Flow: TAFs and NOTAMs can be imported from .txt or .pdf files (`parsers/pdf_text.py`, PDF text layer
   only; a scanned PDF is refused - no OCR, nothing guessed). The text lands in the box for checking.
-- Mouse wheel changes a time / number / list only after the field was clicked; otherwise it scrolls the page
-  (`widgets.WheelGuard`, whole app).
+- The mouse wheel never changes a time / number / list / slider (not even after a click); it scrolls the page
+  (`widgets.WheelGuard`, whole app). Values change by typing, arrow keys, the field buttons or the drop-down.
+  The wheel never selects (focuses) a widget, and the editable text boxes (AFP, TAF, NOTAM) scroll their own text
+  only after they were clicked; otherwise the wheel scrolls the page.
 - A pasted AFP in Dispatch Flow is sent to the EDTO Map and drawn at once (route + RALT circles); the flight fields
   are still filled only by 'Fill from AFP'.
 

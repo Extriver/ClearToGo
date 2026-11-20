@@ -24,6 +24,7 @@ from PySide6.QtWidgets import (
     QPlainTextEdit,
     QScrollArea,
     QSlider,
+    QTextEdit,
     QTableWidget,
     QTableWidgetItem,
     QVBoxLayout,
@@ -35,23 +36,41 @@ from .theme import status_color
 
 
 class WheelGuard(QObject):
-    """The mouse wheel changes a time / number / list / slider only after it was clicked (has the focus); otherwise
-    the wheel scrolls the page (operator 2026-11-20: scrolling over a time field changed the time by accident)."""
+    """The mouse wheel ignores input fields completely - it always scrolls the page (operator 2026-11-20).
+      * time / number / list / slider: the wheel never changes the value, not even after a click;
+      * no widget is selected (focused) by the wheel - only by a click or the Tab key;
+      * an editable text box (AFP, TAF, NOTAM ...) scrolls its own text only after it was clicked; otherwise the
+        wheel scrolls the page around it.
+    Values change by typing, the arrow keys, the field's own buttons or its drop-down list."""
 
     GUARDED = (QAbstractSpinBox, QComboBox, QSlider)  # QAbstractSpinBox includes the date / time edits
 
-    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt API
-        if event.type() != QEvent.Type.Wheel or not isinstance(obj, self.GUARDED):
-            return False
-        focus = QApplication.focusWidget()
-        if focus is not None and (focus is obj or obj.isAncestorOf(focus)):
-            return False  # clicked first: the wheel changes the value
-        area = obj.parentWidget()
+    @staticmethod
+    def _scroll_page(start: Optional[QWidget], event) -> bool:
+        area = start
         while area is not None and not isinstance(area, QAbstractScrollArea):
             area = area.parentWidget()
-        if area is not None:
-            QApplication.sendEvent(area.viewport(), event)  # scroll the page instead
+        if area is None:
+            return False
+        QApplication.sendEvent(area.viewport(), event)
         return True
+
+    def eventFilter(self, obj, event) -> bool:  # noqa: N802 - Qt API
+        t = event.type()
+        if t == QEvent.Type.Polish and isinstance(obj, QWidget) and obj.focusPolicy() == Qt.FocusPolicy.WheelFocus:
+            obj.setFocusPolicy(Qt.FocusPolicy.StrongFocus)  # click / Tab still select it, the wheel does not
+            return False
+        if t != QEvent.Type.Wheel:
+            return False
+        if isinstance(obj, self.GUARDED):
+            self._scroll_page(obj.parentWidget(), event)
+            return True
+        # editable text box: the wheel arrives at its viewport
+        edit = obj.parentWidget() if isinstance(obj, QWidget) else None
+        if (isinstance(edit, (QPlainTextEdit, QTextEdit)) and obj is edit.viewport() and not edit.isReadOnly()
+                and not edit.hasFocus()):
+            return self._scroll_page(edit.parentWidget(), event)  # no page around it: the box scrolls itself
+        return False
 
 
 _WHEEL_GUARD: Optional[WheelGuard] = None

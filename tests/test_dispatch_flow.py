@@ -1137,7 +1137,7 @@ def test_import_tafs_and_notams_from_pdf(qapp, tmp_path, monkeypatch):
     win.close()
 
 
-def test_mouse_wheel_changes_time_only_after_click(qapp, tmp_path):
+def test_mouse_wheel_never_changes_a_time(qapp, tmp_path):
     """Scrolling the page over a time field must not change it (operator 2026-11-20)."""
     from PySide6.QtCore import QPoint, QPointF, Qt
     from PySide6.QtGui import QWheelEvent
@@ -1148,6 +1148,7 @@ def test_mouse_wheel_changes_time_only_after_click(qapp, tmp_path):
     win.show()
     p = win.page("Dispatch Flow")
     win.nav.setCurrentRow(next(i for i in range(win.nav.count()) if win.nav.item(i).text() == "Dispatch Flow"))
+    p.open_drawer()
     qapp.processEvents()
 
     def wheel(w):
@@ -1157,14 +1158,34 @@ def test_mouse_wheel_changes_time_only_after_click(qapp, tmp_path):
         QtWidgets.QApplication.sendEvent(w, ev)
         qapp.processEvents()
 
+    from PySide6.QtCore import QEvent
+    from PySide6.QtTest import QTest
+    from PySide6.QtTest import QTest
     before = p.std.dateTime()
     win.nav.setFocus()
-    wheel(p.std)
-    assert p.std.dateTime() == before  # not clicked: the time stays
-    p.std.setFocus()
+    wheel(p.std.lineEdit())  # a real wheel arrives at the field's inner text part
+    assert p.std.dateTime() == before  # hovering: the time stays
+    assert not p.std.hasFocus()  # and the field is not selected by the wheel
+    assert p.std.focusPolicy() == Qt.FocusPolicy.StrongFocus and p.wx.focusPolicy() != Qt.FocusPolicy.WheelFocus
+    # editable text box not clicked: the wheel scrolls the page around it, the box is not selected
+    p.wx.setPlainText(chr(10).join(f"TAF LINE {k}" for k in range(80)))
     qapp.processEvents()
+    win.nav.setFocus()
+    box_bar = p.wx.verticalScrollBar()
+    box_bar.setValue(0)
+    wheel(p.wx.viewport())
+    assert box_bar.value() == 0 and not p.wx.hasFocus()
+    p.wx.setFocus()  # clicked into the box: it scrolls its own text
+    qapp.processEvents()
+    wheel(p.wx.viewport())
+    assert box_bar.value() > 0
+    win.nav.setFocus()
+    le = p.std.lineEdit()  # even clicked on the day: the wheel does not change it
+    QTest.mouseClick(le, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(8, le.height() // 2))
     wheel(p.std)
-    assert p.std.dateTime() != before  # clicked: the wheel changes it
+    assert p.std.dateTime() == before
+    QTest.keyClick(le, Qt.Key.Key_Up)  # the keyboard still changes it
+    assert p.std.dateTime() != before
     win.close()
 
 
