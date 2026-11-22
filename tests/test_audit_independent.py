@@ -7,7 +7,8 @@ application. Boundaries are tested at the minimum (passes - 'at or above', OM-A 
 Hand calculations (OM-A Rev 41):
   10.1.5.2.8 (p.341) VIS->RVR factor, day: HI approach + runway lighting 1.5, other lighting 1.0, none 1.0.
   10.1.5.2.10 (p.342) inexperienced captain: destination DH = max(DH + 100, 300); vis = max(vis + 750, 1500);
-      alternates: planning minima but not below 300 ft / 1500 m; no VIS/RVR conversion.
+      alternates: planning minima but not below 300 ft / 1500 m; no VIS/RVR conversion. Operator 2026-11-23
+      (Q43): at EDTO and destination alternates + 100 ft / + 750 m ON TOP of the planning minimum (min 300 / 1500).
   10.1.5.4 CAAI table (p.343): CAT I alternate -> non-precision RVR, ceiling >= MDH; NPA -> RVR + 1000 m, MDH + 200 ft.
   10.1.5.4 USA (p.345): one facility + 400 ft / + 1 SM (1600 m); two facilities (different runway numbers) + 200 ft /
       + 1/2 SM (800 m) to the higher of the two.
@@ -76,8 +77,11 @@ CASES = [
     ("caai-cat1-1400", "ALT1", [ILSH, RNPH], "27008KT 1400 BKN005", {}, V, 500, 2000),
     ("caai-cat1-1300", "ALT1", [ILSH, RNPH], "27008KT 1300 BKN005", {}, I, 500, 2000),
     ("caai-cat1-bkn004", "ALT1", [ILSH, RNPH], "27008KT 1400 BKN004", {}, I, 500, 2000),
-    # same with an inexperienced captain: compared as visibility 2000 m -> 1400 fails (p.342 no conversion)
-    ("caai-cat1-inexp", "ALT1", [ILSH, RNPH], "27008KT 1400 BKN005", {"inexp": True}, I, 500, 2000),
+    # same with an inexperienced captain (operator 2026-11-23, Q43): + 100 ft / + 750 m on top -> 600 ft / 2750 m,
+    # compared as visibility (p.342 no conversion)
+    ("caai-cat1-inexp-2750", "ALT1", [ILSH, RNPH], "27008KT 2750 BKN006", {"inexp": True}, V, 600, 2750),
+    ("caai-cat1-inexp-2700", "ALT1", [ILSH, RNPH], "27008KT 2700 BKN006", {"inexp": True}, I, 600, 2750),
+    ("caai-cat1-inexp-bkn005", "ALT1", [ILSH, RNPH], "27008KT 2750 BKN005", {"inexp": True}, I, 600, 2750),
     # CAAI NPA: RVR 2000+1000 = 3000, MDH 500+200 = 700; HI: 2000 m = 3000 passes, 1900 = 2850 fails
     ("caai-npa-2000", "ALT1", [RNPH], "27008KT 2000 BKN007", {}, V, 700, 3000),
     ("caai-npa-1900", "ALT1", [RNPH], "27008KT 1900 BKN007", {}, I, 700, 3000),
@@ -92,8 +96,15 @@ CASES = [
     # EDTO NPA, chart VIS 2000: 900 ft / 3500 m
     ("edto-npa-3500", "ALT1", [RNPV], "27008KT 3500 BKN009", {"edto": True}, V, 900, 3500),
     ("edto-npa-3400", "ALT1", [RNPV], "27008KT 3400 BKN009", {"edto": True}, I, 900, 3500),
-    # EDTO + inexperienced: 550+800 = 1350 raised to the 1500 m floor, no conversion -> 1400 fails (p.342 alternates)
-    ("edto-inexp-1400", "ALT1", [ILS], "27008KT 1400 BKN004", {"edto": True, "inexp": True}, I, 400, 1500),
+    # EDTO + inexperienced (Q43): EDTO 400 ft / 550+800 = 1350 m, then + 100 ft / + 750 m = 500 ft / 2100 m (VIS)
+    ("edto-inexp-2100", "ALT1", [ILS], "27008KT 2100 BKN005", {"edto": True, "inexp": True}, V, 500, 2100),
+    ("edto-inexp-2000", "ALT1", [ILS], "27008KT 2000 BKN005", {"edto": True, "inexp": True}, I, 500, 2100),
+    ("edto-inexp-bkn004", "ALT1", [ILS], "27008KT 2100 BKN004", {"edto": True, "inexp": True}, I, 500, 2100),
+    # EDTO + Canada (two precision, separate runways) + inexperienced: 600 ft / 2410 m + 100 / + 750 = 700 / 3160
+    ("edto-can-inexp", "ALT1", [U27, C36], "36008KT 3SM BKN007",
+     {"country": "CA", "edto": True, "inexp": True, "rwys": R4}, V, 700, 3160),
+    ("edto-can-inexp-bkn006", "ALT1", [U27, C36], "36008KT 3SM BKN006",
+     {"country": "CA", "edto": True, "inexp": True, "rwys": R4}, I, 700, 3160),
     # USA one facility: 600 ft / 805+1600 = 2405 m; 1 1/2 SM (2414) passes, 1 1/4 SM (2012) fails
     ("usa-1fac-1.5sm", "ALT1", [U27], "27008KT 1 1/2SM OVC006", {"country": "US"}, V, 600, 2405),
     ("usa-1fac-1.25sm", "ALT1", [U27], "27008KT 1 1/4SM OVC006", {"country": "US"}, I, 600, 2405),

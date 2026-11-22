@@ -110,10 +110,15 @@ def oma_rules() -> list[Rule]:
              logic_ref="minima.select_minima / check_wind",
              parameters={"dest_height_add_ft": 100, "dest_height_floor_ft": 300, "dest_vis_add_m": 750,
                          "dest_vis_floor_m": 1500, "alt_height_floor_ft": 300, "alt_vis_floor_m": 1500,
+                         "alt_height_add_ft": 100, "alt_vis_add_m": 750,
+                         "add_on_top_roles": ["EDTO_ALTERNATE", "DESTINATION_ALTERNATE"],
                          "max_crosswind_kt": 25, "cat23_allowed": False, "vis_rvr_conversion_allowed": False},
              verification_status=V.DRAFT, severity=Sev.CRITICAL,
              notes="PDF p.342 (OM-A 10-54). 'Visibility / RVR conversion shall not be used' -> requirements are "
-                   "compared as visibility (no 10.1.5.2.8 credit)."),
+                   "compared as visibility (no 10.1.5.2.8 credit). Operator decision 2026-11-23 (Q43, confirmed, "
+                   "stricter than the OM-A text): at EDTO alternates and destination alternates + 100 ft / + 750 m "
+                   "are added ON TOP of the planning minimum after all penalties (EDTO margin, USA / Canada table, "
+                   "NOTAM), at least 300 ft / 1500 m. Take-off alternates: floor only."),
         Rule("OMA-10.1.5.2.3-01", "Non-precision landing minima - lowest values and equipment penalties",
              "Lowest MDH: LLZ only 250 ft, VOR 300 ft, VOR/DME 250 ft, NDB 300 ft (or OCH, whichever higher). "
              "Minimum values (MDH / visibility / TDZ RVR): Cat C basic 400 ft / 1600 m / 1600 m, intermediate 400 ft "

@@ -16,7 +16,7 @@ Rules used:
 
 from __future__ import annotations
 
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 from itertools import combinations
 from typing import Optional
 
@@ -306,9 +306,21 @@ def _inexperienced_alt(ctx: AirportContext, opt: MinimaOption, res: MinimaResult
     res.rule_refs.append(R_INEXP)
     hf = ctx.rules.param(R_INEXP, "alt_height_floor_ft", 300)
     vf = ctx.rules.param(R_INEXP, "alt_vis_floor_m", 1500)
+    roles = ctx.rules.param(R_INEXP, "add_on_top_roles") or []
+    ah, av = ctx.rules.param(R_INEXP, "alt_height_add_ft"), ctx.rules.param(R_INEXP, "alt_vis_add_m")
+    if ctx.role.name in roles and ah is not None and av is not None:
+        # operator 2026-11-23 (Q43, confirmed): EDTO / destination alternates - + 100 ft / + 750 m ON TOP of the
+        # planning minimum after all penalties (EDTO margin, USA / Canada table, NOTAM), not below the floor
+        c, v = max(opt.ceiling_ft + ah, hf), max(opt.vis_m + av, vf)
+        return replace(opt, ceiling_ft=c, vis_m=v, description=opt.description +
+                       f"; inexperienced captain on top: {opt.ceiling_ft} ft / {opt.vis_m} m +{ah} ft / +{av} m "
+                       f"(at least {hf} ft / {vf} m) = {c} ft / {v} m")
+    # other alternates (take-off alternate): OM-A 10.1.5.2.10 - the planning minima, not less than 300 ft / 1500 m
     if opt.ceiling_ft < hf or opt.vis_m < vf:
         opt = MinimaOption(max(opt.ceiling_ft, hf), max(opt.vis_m, vf),
                            opt.description + f"; inexperienced captain floor {hf} ft / {vf} m", opt.approaches)
+    else:  # checked, no change - recorded so the calculation shows the rule was applied (operator 2026-11-23)
+        opt.description += f"; inexperienced captain floor {hf} ft / {vf} m already met"
     return opt
 
 
