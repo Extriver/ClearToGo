@@ -85,3 +85,19 @@ def test_nil_and_errors():
     assert parse_taf("TAF XDMA 161040Z NIL", REF).nil
     t = parse_taf("TAF XDMA 161040Z 25010KT 9999", REF)
     assert t.has_errors
+
+
+def test_no_cloud_group_is_ceiling_unknown():
+    """Audit 2026-11-22 (SYS-001): a forecast with no cloud group at all (e.g. a cut-off paste) has an UNKNOWN
+    ceiling - it is never read as "no ceiling". NSC / SKC / CAVOK still mean no ceiling."""
+    ref = datetime(2026, 11, 22, 11, 0, tzinfo=timezone.utc)
+    cut = parse_taf("TAF XDMA 221100Z 2212/2318 22010KT 3000 BR", ref)
+    assert cut.groups[0].conditions.ceiling == (None, False)
+    for sky in ("NSC", "SKC", "CAVOK"):
+        body = "22010KT CAVOK" if sky == "CAVOK" else f"22010KT 9999 {sky}"
+        assert parse_taf(f"TAF XDMA 221100Z 2212/2318 {body}", ref).groups[0].conditions.ceiling == (None, True)
+    assert parse_taf("TAF XDMA 221100Z 2212/2318 22010KT 9999 FEW030", ref).groups[0].conditions.ceiling == (None, True)
+    # a TEMPO without clouds keeps the base clouds
+    w0, w1 = datetime(2026, 11, 22, 14, tzinfo=timezone.utc), datetime(2026, 11, 22, 16, tzinfo=timezone.utc)
+    t = parse_taf("TAF XDMA 221100Z 2212/2318 22010KT 9999 BKN004 TEMPO 2213/2217 3000 BR", ref)
+    assert all(p.conditions.ceiling == (400, True) for p in t.periods_overlapping(w0, w1))

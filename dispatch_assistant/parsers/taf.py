@@ -63,6 +63,8 @@ class ForecastConditions:
     def ceiling(self) -> tuple[Optional[int], bool]:
         if self.cavok or (self.no_cloud_code and not self.clouds):
             return None, True
+        if not self.clouds:
+            return None, False  # no cloud group at all (e.g. a cut-off paste): unknown, not "no ceiling" (SYS-001)
         return ceiling_from_clouds(self.clouds)
 
     def merged_with(self, change: "ForecastConditions") -> "ForecastConditions":

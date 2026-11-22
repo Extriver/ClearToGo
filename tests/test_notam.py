@@ -159,3 +159,64 @@ def test_chart_notes_are_not_equipment_outages():
     # real outages still detected
     assert kinds("ALS RWY 22L U/S") == {"ALS"}
     assert kinds("RWY 04R RVR NOT AVBL") == {"RVR"}
+
+
+# ------------------------------------------------------------------ audit 2026-11-22 (FICTIONAL airport XDMA)
+
+def _one(text, q=""):
+    raw = ("A0900/26 NOTAMN\n" + (f"Q) XDZZ/{q}/IV/NBO/A/000/999/\n" if q else "")
+           + f"A) XDMA B) 2611150000 C) 2611302359\nE) {text}")
+    ns = parse_notams(raw)
+    eff = analyze_notams(ns, "XDMA", datetime(2026, 11, 20, 10, tzinfo=UTC), datetime(2026, 11, 20, 12, tzinfo=UTC),
+                         operator_relevance={"non_minima_lights_not_relevant": True, "taxiway_apron_not_relevant": True,
+                                             "publication_contact_not_relevant": True})
+    return ns[0], eff, eff.items[0]
+
+
+def test_minima_lights_without_q_code_get_their_penalty():
+    """REIL / HIRL / RCLL / TDZL / MALSR outages without a Q-line (FAA style) are lighting NOTAMs with a penalty."""
+    for text, kind in (("RWY 22 REIL U/S", "REIL"), ("RWY 22 HIRL U/S", "HIRL"), ("RWY 22 RCLL OUT OF SERVICE", "RCL"),
+                       ("RWY 22 TDZL UNAVBL", "TDZL"), ("RWY 22 MALSR U/S", "ALS")):
+        n, eff, item = _one(text)
+        assert n.category == NotamCategory.LIGHTING, text
+        assert eff.equipment_out == {"22": {kind: "out"}}, text
+        assert item.status == Status.VALID and "penalties" in item.handled_by
+
+
+def test_minima_light_not_a_plain_outage_is_reviewed_not_hidden():
+    """A NOTAM naming ALS / HIRL / REIL / RCL / TDZL that is not a plain outage (shortened, dimmed) changes the
+    facility class - it is listed for review, never dropped as a light not used for landing minima."""
+    n, eff, item = _one("RWY 22 ALS LEN REDUCED TO 420M")
+    assert not item.not_relevant and item.status == Status.CONDITIONAL and not item.handled_by
+    assert eff.equipment_out == {}
+    _, _, guard = _one("RWY 22 GUARD LGT U/S")  # still not relevant
+    assert guard.not_relevant
+
+
+def test_ils_outage_without_runway_is_never_silent():
+    n, eff, item = _one("ILS U/S", q="QICAS")
+    assert n.category == NotamCategory.ILS_OUTAGE and eff.ils_unserviceable == {}
+    assert "*" in eff.ils_possibly_unserviceable
+    assert item.status == Status.CONDITIONAL and not item.handled_by  # listed for review
+    _, eff2, item2 = _one("ILS RWY 22 U/S", q="QICAS")
+    assert "22" in eff2.ils_unserviceable and item2.status == Status.VALID and item2.handled_by
+
+
+def test_navaid_outage_is_listed_for_review():
+    """Published approaches carry no navaid identifiers, so a VOR / DME / NDB outage cannot be matched to an
+    approach automatically: it must reach the dispatcher (SYS-002)."""
+    for text, q in (("VOR LCA U/S", ""), ("DVOR/DME LCA U/S", "QNMAS"), ("NDB XD NOT AVAILABLE", "")):
+        n, eff, item = _one(text, q)
+        assert n.category == NotamCategory.NAVAID_OUTAGE, text
+        assert item.status == Status.CONDITIONAL and not item.handled_by, text
+
+
+def test_glide_path_only_outage():
+    _, eff, _ = _one("ILS GP RWY 22 U/S")
+    assert "22" in eff.gp_unserviceable and eff.ils_unserviceable == {}
+    _, eff, _ = _one("ILS RWY 22 GP U/S", q="QIGAS")
+    assert "22" in eff.gp_unserviceable
+    _, eff, _ = _one("ILS LOC AND GP RWY 22 U/S")  # localizer too: the whole ILS
+    assert "22" in eff.ils_unserviceable and eff.gp_unserviceable == {}
+    _, eff, _ = _one("ILS GP RWY 22 U/S", q="QICAS")  # Q-code says the whole ILS: conservative
+    assert "22" in eff.ils_unserviceable and eff.gp_unserviceable == {}

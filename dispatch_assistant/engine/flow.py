@@ -170,6 +170,13 @@ def flow_row(a: AirportAssessment, ack: Optional[set] = None) -> FlowRow:
                       if dropped else " - " + wind[0] + " Enter an approach to a runway suitable for the wind." if wind
                       else " - choose or enter the approach for this airport.")
                       + (" Choose another approach in step 5 or correct the entry." if dropped else ""))
+        # temporary (TEMPO / PROB) wind above the limits on the runway used: the wind check allows it only with the
+        # OM-A 10.1.7.4 dual approval - shown as an item to check, like a temporary weather group
+        wc = a.check(CheckCategory.WIND)
+        used_rwys = {x["runway"] for x in a.approach_rows if x["approach"] in used}
+        for d in (wc.details if wc else []):
+            if "temporary conditions exceed limits" in d and d.split(":")[0].replace("RWY ", "") in used_rwys:
+                other(Status.CONDITIONAL, "Wind " + d, why=False)
         for c in calc:  # review flags of the landing-minima layer (penalties, OM-A cases not defined)
             if c["status"] == Status.UNKNOWN.value:
                 for x in c["reasons"]:

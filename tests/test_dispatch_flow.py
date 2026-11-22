@@ -1210,3 +1210,110 @@ def test_pasted_afp_is_drawn_on_edto_map(qapp, tmp_path, monkeypatch):
     assert {c["icao"] for c in m.canvas.circles if c["kind"] == "EA"} == {"BIKF", "CYYT"}
     assert p.dep.text() == ""  # only 'Fill from AFP' fills the flight
     win.close()
+
+
+def test_check_item_opens_the_notam_highlighted(qapp, tmp_path, monkeypatch):
+    """Operator 2026-11-22: a NOTAM in 'To check' links to that NOTAM in the NOTAMs tab, highlighted (FICTIONAL)."""
+    from PySide6.QtCore import QDate, QDateTime, QTime, QUrl
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    sv = Services(tmp_path / "chk.db")
+    sv.repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
+    sv.repo.save_chart(_chart("KBOS", "04R", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))
+    win = MainWindow(sv)
+    p = win.page("Dispatch Flow")
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    std, sta = now + timedelta(hours=2), now + timedelta(hours=10)
+    p.dep.setText("LLBG"); p.dest.setText("KBOS")
+    p.std.setDateTime(QDateTime(QDate(std.year, std.month, std.day), QTime(std.hour, 0)))
+    p.sta.setDateTime(QDateTime(QDate(sta.year, sta.month, sta.day), QTime(sta.hour, 0)))
+    p.reg.setText("4X-BAK"); p._reg_entered()
+    p._refresh_airports()
+    v0, v1 = now - timedelta(hours=1), now + timedelta(hours=27)
+    p.wx.setPlainText(f"TAF KBOS {v0:%d%H%M}Z {v0:%d%H}/{v1:%d%H} 04012KT P6SM BKN030=\n")
+    p.notam_box.setPlainText("A9998/26 NOTAMN\nQ) KZBW/QPIXX/I/NBO/A/000/999/\nA) KBOS B) 2601010000 C) PERM\n"
+                             "E) RNAV (RNP) Y RWY 16 APCH: TSTAA-TSTBB TRANSITION NOT AUTH")
+    p.run()
+    p.select_airport(next(i for i, r in enumerate(p.rows) if r.icao == "KBOS"))
+    row = p.rows[p.sel]
+    assert any(c.startswith("NOTAM A9998/26 to review") for c in row.conditions)
+    assert "gonotam:A9998%2F26" in p.checks_view.toHtml() and "show NOTAM" in p.checks_view.toPlainText()
+    p._check_link(QUrl("gonotam:A9998%2F26"))
+    assert p.info_tabs.currentWidget() is p.notam_view
+    assert "from Checks" in p.notam_view.toPlainText()
+    win.close()
+
+
+def test_audit_notam_and_taf_gaps_reach_the_result(qapp, tmp_path, monkeypatch):
+    """Audit 2026-11-22: outages that could not be applied automatically must show on the airport line, and a
+    glide-path-only outage leaves the LOC approach (FICTIONAL minima)."""
+    from PySide6.QtCore import QDate, QDateTime, QTime
+    from dispatch_assistant.core.enums import Status
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    sv = Services(tmp_path / "audit.db")
+    sv.repo.save_airport_header(AirportInfo("LCLK", "LCLK"))
+    sv.repo.save_chart(_chart("LCLK", "22", "ILS", "CAT I", 200, rvr_value="550", rvr_unit="M"))
+    sv.repo.save_chart(_chart("LCLK", "22", "LOC", "NPA", 400, vis_value="1200", vis_unit="M"))
+    sv.repo.save_chart(_chart("LCLK", "04", "VOR", "NPA", 500, vis_value="1500", vis_unit="M"))
+    win = MainWindow(sv)
+    p = win.page("Dispatch Flow")
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    std, sta = now + timedelta(hours=2), now + timedelta(hours=3)
+    p.dep.setText("LLBG"); p.dest.setText("LCLK")
+    p.std.setDateTime(QDateTime(QDate(std.year, std.month, std.day), QTime(std.hour, 0)))
+    p.sta.setDateTime(QDateTime(QDate(sta.year, sta.month, sta.day), QTime(sta.hour, 0)))
+    p.reg.setText("4X-ABI"); p._reg_entered()
+    p._refresh_airports()
+    v0, v1 = now - timedelta(hours=1), now + timedelta(hours=27)
+    head = f"TAF LCLK {v0:%d%H%M}Z {v0:%d%H}/{v1:%d%H} "
+    b, c = f"{now - timedelta(days=1):%y%m%d%H%M}", f"{now + timedelta(days=3):%y%m%d%H%M}"
+
+    def run(notam, taf="22010KT 9999 FEW030"):
+        p.wx.setPlainText(head + taf + "=")
+        p.notam_box.setPlainText(f"A7001/26 NOTAMN\nA) LCLK B) {b} C) {c}\nE) {notam}" if notam else "NIL")
+        p.run()
+        return next(r for r in p.rows if r.icao == "LCLK")
+
+    for text in ("ILS U/S", "VOR LCA U/S", "RWY 22 ALS LEN REDUCED TO 420M"):
+        row = run(text)
+        assert row.status == Status.CONDITIONAL, text
+        assert any(x.startswith("NOTAM A7001/26 to review") for x in row.conditions), text
+    # glide path only: ILS lost, LOC RWY 22 used (400 ft / 1200 m)
+    row = run("ILS GP RWY 22 U/S")
+    assert row.status == Status.VALID and row.approach.startswith("LOC RWY 22") and "400 ft" in row.final_minima
+    # REIL without a Q-code: + 400 m on the LOC approach (OM-A 10.1.5.2.3 note 3); the ILS is still the best
+    row = run("RWY 22 REIL U/S")
+    assert row.approach.startswith("ILS RWY 22") and row.status == Status.VALID
+    loc = next(c for c in row.assessment.flags["minima_calc"] if c["approach"].startswith("LOC"))
+    assert any("+400 m" in s["text"] for s in loc["steps"])
+    # cut-off TAF (no cloud group): the LOC ceiling requirement cannot be checked -> not SUITABLE on it
+    row = run("ILS RWY 22 U/S", taf="22010KT 3000 BR")
+    assert row.status == Status.UNKNOWN and any("ceiling height unknown" in w for w in row.why)
+    win.close()
+
+
+def test_same_package_in_both_boxes_uses_each_notam_once(qapp, tmp_path, monkeypatch):
+    """Audit 2026-11-22: the same text in the TAF box and the NOTAM box gives each NOTAM once."""
+    from dispatch_assistant.parsers.notam import parse_notams
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    win = MainWindow(Services(tmp_path / "dup.db"))
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG"); p.dest.setText("LCLK")
+    both = ("TAF LCLK 161100Z 1612/1718 04012KT 9999 BKN030=\n\n"
+            "A0001/26 NOTAMN\nA) LCLK B) 2611160000 C) PERM\nE) RWY 04/22 CLSD\n\n"
+            "A0002/26 NOTAMN\nA) LCLK B) 2611160000 C) PERM\nE) TWY B CLSD")
+    p.wx.setPlainText(both)
+    p.notam_box.setPlainText(both)
+    fl, _ = p.build_flight()
+    inp = p.build_inputs(fl)["LCLK"]
+    assert [n.notam_id for n in parse_notams(inp.notam_raw)] == ["A0001/26", "A0002/26"]
+    assert inp.taf_raw.startswith("TAF LCLK")
+    win.close()

@@ -360,6 +360,40 @@ See git history and `docs/ARCHITECTURE.md`.
 - A pasted AFP in Dispatch Flow is sent to the EDTO Map and drawn at once (route + RALT circles); the flight fields
   are still filled only by 'Fill from AFP'.
 
+### Checks -> NOTAM (operator 2026-11-22)
+- In the Checks tab, a 'NOTAM ... to review' item links to that NOTAM: the NOTAMs tab opens, scrolls to it and
+  highlights it ('from Checks'). The 'Checked' tick is unchanged.
+
+### Audit before release to colleagues (2026-11-22)
+- Rule values re-read on the rendered OM-A pages (p.323, 326-328, 331-332, 341-346, 355, 707-708): NPA and CAT I
+  lowest minima and penalties, CAAI / USA / Canada tables, EDTO additions, circling, VIS/RVR factors, inexperienced
+  captain, TAF table. No difference found.
+- Hand-calculated scenarios run through the Dispatch Flow page (limit and one-below-limit cases): USA destination and
+  alternate (one / two facilities), Canada (EDTO stacked, non-precision only), EDTO, CAAI, circling, CAT I and NPA
+  equipment penalties, note 4, closures, TAF change groups (TEMPO / PROB / BECMG / FM by role), crosswind and
+  tailwind limits. All results matched.
+- Fixed:
+  - **NOTAM, ILS outage without a runway** ("ILS U/S"): was accepted with no effect. Now listed to review and the
+    ILS / LOC approaches are marked "possibly U/S".
+  - **NOTAM, navaid outage** (VOR / DME / NDB): was marked as handled although published approaches carry no navaid
+    identifiers. Now always listed to review.
+  - **NOTAM about ALS / HIRL / REIL / RCL / TDZL that is not a plain outage** (e.g. ALS length reduced): was hidden
+    as "lights not used for landing minima". Now listed to review.
+  - **REIL / HIRL / RCLL / TDZL / MALSR outage without a Q-line** (FAA style): the OM-A penalty is now applied
+    (before: review only). "UNAVBL / UNAVAILABLE / NOT AVAILABLE / WITHDRAWN" count as outage words.
+  - **Glide path only U/S**: the ILS approach is lost, the LOC approach of the same runway stays usable (before:
+    both lost).
+  - **TAF without any cloud group** (cut-off paste): ceiling is UNKNOWN, not "no ceiling" (same for a METAR).
+  - **Temporary (TEMPO / PROB) wind above the limits** on the runway used: shown as an item to check in the flow.
+  - **Full briefing package** (weather pages + Official Pilot Briefing in one PDF): the TAFs were dropped. Now each
+    airport gets its latest TAF, runway line and NOTAMs; the page header repeated on every page is removed from the
+    NOTAM text; the same package imported into both boxes gives each NOTAM once.
+- Open, for the operator (register Q33-Q35): VIS/RVR conversion credit on EDTO / CAAI planning values; precipitation
+  (RWYCC) and runway-number headings are evaluated by the wind check but not shown in the flow.
+- Not on a colleague's PC (not in Git): the OM-A PDF (register it in OM-A Library), the Navigraph data (without it
+  the map places only airports, navaids and coordinates of the route) and the airport / approach database (each PC
+  has its own `data/dispatch.db`).
+
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.
 - **Airport data:** 238 authorised airports have no runway/approach/RFF data in the database yet.

@@ -118,15 +118,21 @@ def _station(raw: str) -> str:
 def split_briefing(text: str, airports: list[str], reference: Optional[datetime] = None) -> BriefingResult:
     reference = reference or datetime.now(timezone.utc)
     pb_notes = []
+    blocks = None
     if is_pilot_briefing(text):  # company pilot briefing: aerodrome NOTAMs -> ICAO-style, assigned by section
-        text, n = convert_pilot_briefing(text)
+        conv, n = convert_pilot_briefing(text)
         pb_notes.append(f"Pilot briefing: {n} aerodrome NOTAM(s) read (company / FIR / en-route items not used).")
+        # a full briefing package also holds the weather pages (METAR / TAF / runway lines) before the pilot
+        # briefing: they are kept. The rest of the package (flight plan, charts, FIR items) is not report text.
+        start = _PB_START.search(text).start()
+        blocks = ([b for b in _blocks(text[:start]) if b[0] in ("METAR", "TAF", "RUNWAYS")]
+                  + [b for b in _blocks(conv) if b[0] == "NOTAM"])
     codes = [a.upper() for a in airports if a]
     res = BriefingResult(per_airport={c: {"metar": "", "taf": "", "notam": "", "runways": ""} for c in codes})
     metars: dict[str, list[tuple[Optional[datetime], str]]] = {}
     tafs: dict[str, list[tuple[Optional[datetime], str]]] = {}
     notams: dict[str, list[str]] = {}
-    for kind, raw in _blocks(text):
+    for kind, raw in (blocks if blocks is not None else _blocks(text)):
         if kind == "RUNWAYS":
             st, _, rwys = raw.partition(" ")
             if st in codes:
@@ -212,6 +218,14 @@ _PB_AD = re.compile(r"^\s*([A-Z]{4}) / [A-Z0-9]{3,4}\s*$")
 _PB_HDR = re.compile(r"^\s*\*?([A-Z]{4})([A-Z]\d{4}/\d{2})\s*\((\d{2} [A-Z]{3} \d{2})\)\s*$")
 _PB_VAL = re.compile(r"^\s*\*(\d{2} [A-Z]{3} \d{4} \d{2}:\d{2})\s*-\s*(\d{2} [A-Z]{3} \d{4} \d{2}:\d{2}|PERM)"
                      r"\s*(EST)?\s*\*\s*$")
+# page header repeated on every page of the briefing - it is not NOTAM text and is removed:
+#                                                              Page 15
+#     Official Pilot Briefing                                Page 7/27
+#                                                     Trans ID: 163436
+#     ISR563 17JUN26 4XABY 32023N LLBG 0700 LGAV 0915   Creation Time: 17.06.2026 04:01UTC
+_PB_PAGE = re.compile(r"^\s*Page \d+\s*$|^\s*Official Pilot Briefing\b.*$|^\s*Trans ID:\s*\d+\s*$|"
+                      r"^\s*[A-Z0-9]{2,3}\d{1,4}[A-Z]?\s+\d{2}[A-Z]{3}\d{2}\s+[A-Z0-9]{4,7}\s+\S+\s+[A-Z]{4}\s+\d{4}\s+"
+                      r"[A-Z]{4}\s+\d{4}(\s+Creation Time:.*)?\s*$", re.I)
 
 
 def is_pilot_briefing(text: str) -> bool:
@@ -255,6 +269,8 @@ def convert_pilot_briefing(text: str) -> tuple[str, int]:
     for line in lines[i + 1:]:
         if _PB_END.match(line):
             break
+        if _PB_PAGE.match(line):
+            continue
         m = _PB_AD.match(line)
         if m:
             flush()

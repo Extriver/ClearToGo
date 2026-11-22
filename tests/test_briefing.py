@@ -172,3 +172,71 @@ def test_pilot_briefing_notams_assigned_by_aerodrome_section():
     assert tlv["A0895/26"].category == NotamCategory.RUNWAY_CLOSURE and tlv["A0895/26"].runways == ["08", "26"]
     # text that is not a pilot briefing is not touched
     assert convert_pilot_briefing("TAF KJFK 162030Z 1620/1724 30008KT P6SM FEW240=")[1] == 0
+
+
+# ------------------------------------------------------------------ audit 2026-11-22: full briefing package
+
+PACKAGE = """                                                                             Dispatch MET
+17NOV26 DMO563 XDMA - XDMB                                                        page 1/1
+
+XDMA -DMA - DEMO ALPHA
+09/27  9094
+SA 170350Z  15004KT 9999 BKN018 23/18 Q1013 NOSIG=
+FT 162313Z  1700/1724 VRB04KT 9999 SCT020
+TEMPO 1700/1707 BKN017=
+
+XDMB -DMB - DEMO BRAVO
+12/30  12467
+FT 162300Z  1700/1724 VRB03KT 9999 FEW025=
+
+XDMB -DMB - DEMO BRAVO
+12/30  12467
+FT 170500Z  1706/1806 05012KT 9999 FEW030=
+
+                                                                                        Page 9
+Official Pilot Briefing                                                               Page 1/2
+                                                                                         Trans ID: 163436
+DMO563 17NOV26 DMOAA 32023N XDMA 0700 XDMB 0915               Creation Time: 17.11.2026 04:01UTC
+
+AERODROME INFORMATION
+XDMA / DMA
+     *XDZZA0468/26 (10 NOV 26)
+*10 NOV 2026 06:47-30 NOV 2026 23:59*
+E)ILS RWY 09 ON TEST DUE TO FLIGHT CALIBRATION.
+
+
+                                                                                        Page 10
+Official Pilot Briefing                                                               Page 2/2
+                                                                                         Trans ID: 163436
+DMO563 17NOV26 DMOAA 32023N XDMA 0700 XDMB 0915               Creation Time: 17.11.2026 04:01UTC
+
+
+             ACTUAL PERIOD TO BE PROVIDED BY ATC.
+XDMB / DMB
+     *XDZZA0500/26 (10 NOV 26)
+*10 NOV 2026 06:47-30 NOV 2026 23:59*
+E)RWY 12/30 CLSD
+ENROUTE INFORMATION
+     *XDZZA0999/26 (10 NOV 26)
+*10 NOV 2026 06:47-30 NOV 2026 23:59*
+E)AIRSPACE RESERVATION
+"""
+
+
+def test_full_briefing_package_keeps_weather_and_notams():
+    """A package with the weather pages AND the pilot briefing: each airport gets its latest TAF, its runway line
+    and its aerodrome NOTAMs; the page header repeated on every page is not NOTAM text (FICTIONAL airports)."""
+    from dispatch_assistant.parsers.notam import parse_notams
+    ref = datetime(2026, 11, 17, 6, 0, tzinfo=timezone.utc)
+    res = split_briefing(PACKAGE, ["XDMA", "XDMB"], ref)
+    a, b = res.per_airport["XDMA"], res.per_airport["XDMB"]
+    assert a["taf"].startswith("TAF XDMA 162313Z") and "TEMPO 1700/1707 BKN017" in a["taf"]
+    assert b["taf"].startswith("TAF XDMB 170500Z")  # the later of the two
+    assert any("XDMB: 2 TAFs" in n for n in res.notes)
+    assert a["runways"] == "09/27 9094" and b["runways"] == "12/30 12467"
+    na, nb = parse_notams(a["notam"]), parse_notams(b["notam"])
+    assert [n.notam_id for n in na] == ["A0468/26"] and [n.notam_id for n in nb] == ["A0500/26"]
+    text = " ".join(na[0].text.split())
+    assert text == "ILS RWY 09 ON TEST DUE TO FLIGHT CALIBRATION. ACTUAL PERIOD TO BE PROVIDED BY ATC."
+    assert "TRANS ID" not in a["notam"].upper() and "PILOT BRIEFING" not in a["notam"].upper()
+    assert not res.unassigned  # flight plan / header text of the package is not reported line by line

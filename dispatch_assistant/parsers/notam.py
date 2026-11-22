@@ -107,6 +107,17 @@ Q_CONDITION = {
 }
 _OUTAGE_CONDITIONS = {"AS", "AU", "AW", "LC"}
 
+# words that report an outage (shared with engine/notam_analysis.py)
+OUT_WORDS = (r"(U/S|UNSERVICEABLE|OUT OF SERVICE|OTS|NOT AVBL|NOT AVAILABLE|UNAVBL|UNAVAILABLE|INOP|INOPERATIVE|"
+             r"WITHDRAWN)")
+# facility outages: without INOP / INOPERATIVE, which FAA chart notes use ('FOR INOPERATIVE MALSR, INCREASE ...')
+FACILITY_OUT = r"(U/S|UNSERVICEABLE|OUT OF SERVICE|OTS|NOT AVBL|NOT AVAILABLE|UNAVBL|UNAVAILABLE|WITHDRAWN)"
+# lights that the OM-A landing minima depend on (10.1.5.2.3 / 10.1.5.2.4): a NOTAM naming one is a lighting NOTAM
+MINIMA_LIGHTS = (r"(ALS|ALSF\d?|SSALSR|SSALR|MALSR|MALSF|MALS|SALS|SALSF|ODALS|HIALS|CALVERT|APCH\s+LGT\w*|"
+                 r"APPROACH\s+LIGHT\w*|HIRL|MIRL|REIL|RCLL?|TDZL|TDZ\s+LGT\w*|TOUCHDOWN\s+ZONE\s+LI?G\w*|"
+                 r"CENTRE\s?LINE\s+LI?G\w*|CENTER\s?LINE\s+LI?G\w*|RUNWAY\s+EDGE\s+LIGHT\w*|"
+                 r"RWY\s+END\s+ID\w*|RUNWAY\s+END\s+IDENTIFIER\w*)")
+
 # keyword fallback (ordered - first match wins)
 KEYWORD_RULES: list[tuple[re.Pattern, NotamCategory]] = [
     (re.compile(r"\b(AD|AERODROME|AIRPORT)\s+(IS\s+)?CLSD\b"), NotamCategory.AERODROME_CLOSURE),
@@ -114,13 +125,12 @@ KEYWORD_RULES: list[tuple[re.Pattern, NotamCategory]] = [
     (re.compile(r"\bRWY\s*\d{2}[LCR]?(/\d{2}[LCR]?)?\s+(IS\s+)?CLSD\b"), NotamCategory.RUNWAY_CLOSURE),
     (re.compile(r"\b(TORA|TODA|ASDA|LDA|DECLARED\s+DIST)"), NotamCategory.DECLARED_DISTANCES),
     # marker beacons / RVR equipment before the ILS rule: 'ILS RWY 26 OM U/S' is not an ILS outage
-    (re.compile(r"\b(OM|MM|OUTER\s+MARKER|MIDDLE\s+MARKER|INNER\s+MARKER|RVR)\b.*"
-                r"\b(U/S|UNSERVICEABLE|OUT OF SERVICE|OTS|NOT AVBL|NOT AVAILABLE|INOP)\b"), NotamCategory.APPROACH_AID),
-    (re.compile(r"\b(ILS|LOC|LLZ|GP|GLIDE\s?PATH)\b.*\b(U/S|UNSERVICEABLE|OUT OF SERVICE|OTS|NOT AVBL)\b"),
+    (re.compile(r"\b(OM|MM|OUTER\s+MARKER|MIDDLE\s+MARKER|INNER\s+MARKER|RVR)\b.*\b" + OUT_WORDS + r"\b"),
+     NotamCategory.APPROACH_AID),
+    (re.compile(r"\b(ILS|LOC|LLZ|LOCALI[SZ]ER|GP|GS|GLIDE\s?PATH|GLIDE\s?SLOPE)\b.*\b" + FACILITY_OUT + r"\b"),
      NotamCategory.ILS_OUTAGE),
-    (re.compile(r"\b(VOR|DME|NDB|TACAN|VORTAC)\b.*\b(U/S|UNSERVICEABLE|OUT OF SERVICE|OTS|NOT AVBL)\b"),
-     NotamCategory.NAVAID_OUTAGE),
-    (re.compile(r"\b(PAPI|VASI|VASIS|ALS|APCH\s+LGT|RWY\s+LGT|EDGE\s+LGT|CL\s+LGT|LIGHTING|LGT)\b"),
+    (re.compile(r"\b(VOR|DME|NDB|TACAN|VORTAC)\b.*\b" + FACILITY_OUT + r"\b"), NotamCategory.NAVAID_OUTAGE),
+    (re.compile(r"\b(PAPI|VASI|VASIS|RWY\s+LGT|EDGE\s+LGT|CL\s+LGT|LIGHTING|LGT)\b|\b" + MINIMA_LIGHTS + r"\b"),
      NotamCategory.LIGHTING),
     (re.compile(r"\b(RFF|RESCUE|FIRE\s?FIGHTING)\b"), NotamCategory.RFF),
     (re.compile(r"\b(FUEL|JET\s?A-?1?|AVTUR)\b"), NotamCategory.FUEL),

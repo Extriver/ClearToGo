@@ -1006,8 +1006,13 @@ class DispatchFlowPage(QWidget):
         out = {}
         for c in codes:
             w, n = wx.per_airport.get(c, {}), nt.per_airport.get(c, {})
-            # NOTAMs come from the NOTAM box; one pasted into the TAF box by mistake is still used
-            notams = "\n\n".join(x for x in (n.get("notam", ""), w.get("notam", "")) if x) or ("NIL" if nil else "")
+            # NOTAMs come from the NOTAM box; one pasted into the TAF box by mistake is still used. The same
+            # briefing package imported into both boxes gives every NOTAM twice - each is used once.
+            from ...parsers.notam import split_notams
+            seen: dict[str, str] = {}
+            for chunk in split_notams("\n\n".join(x for x in (n.get("notam", ""), w.get("notam", "")) if x)):
+                seen.setdefault(" ".join(chunk.split()), chunk)
+            notams = "\n\n".join(seen.values()) or ("NIL" if nil else "")
             taf = w.get("taf", "")
             if taf or notams or w.get("runways"):
                 out[c] = AirportDataInput(c, metar_raw="", taf_raw=taf,  # TAF only - METARs ignored
@@ -1356,6 +1361,28 @@ class DispatchFlowPage(QWidget):
     def _ack_sets(self) -> dict:
         return {k: set(v) for k, v in self.acks.items()}
 
+    @staticmethod
+    def _check_text(item: str) -> str:
+        """A 'NOTAM <id> to review: ...' item links to that NOTAM in the NOTAMs tab (operator 2026-11-22)."""
+        import re
+        from urllib.parse import quote
+        m = re.match(r"^NOTAM (\S+) to review", item)
+        if not m:
+            return escape(item)
+        link = f"gonotam:{quote(m.group(1), safe='')}"
+        return (f"<a href='{link}' style='color:{pal('text')}; text-decoration:none;'>{escape(item)}</a>"
+                f" &nbsp;<a href='{link}' style='color:{pal('accent')}; text-decoration:none;'>show NOTAM &#9656;</a>")
+
+    def show_notam(self, notam_id: str) -> None:
+        """Open the NOTAMs tab at ``notam_id`` and highlight it."""
+        from ...reports.html_report import notam_anchor, notam_section
+        row = getattr(self, "_checks_row", None)
+        if row is None or row.assessment is None:
+            return
+        self.notam_view.setHtml(resolve(notam_section(row.assessment, highlight=notam_id)))
+        self.info_tabs.setCurrentWidget(self.notam_view)
+        self.notam_view.scrollToAnchor(notam_anchor(notam_id))
+
     def _check_link(self, url) -> None:
         """Checks tab: tick / untick 'Checked' on a 'to check' item, then re-decide the results."""
         row = getattr(self, "_checks_row", None)
@@ -1363,6 +1390,10 @@ class DispatchFlowPage(QWidget):
         if row is None or ":" not in txt:
             return
         kind, _, k = txt.partition(":")
+        if kind == "gonotam":
+            from urllib.parse import unquote
+            self.show_notam(unquote(k))
+            return
         key = f"{row.icao}|{row.role}"
         if kind == "ack" and int(k) < len(row.conditions):
             self.acks.setdefault(key, {})[row.conditions[int(k)]] = datetime.now(UTC).strftime("%d %H%MZ")
@@ -1413,7 +1444,7 @@ class DispatchFlowPage(QWidget):
         if row.conditions:
             items = "".join(
                 f"<tr><td width='16%' valign='top'><a href='ack:{k}' style='color:{pal('accent')}; "
-                f"text-decoration:none;'>&#9744; Checked</a></td><td>{escape(x)}</td></tr>"
+                f"text-decoration:none;'>&#9744; Checked</a></td><td>{self._check_text(x)}</td></tr>"
                 for k, x in enumerate(row.conditions))
             html.append(f"<h3 style='color:{pal('cond')};'>To check</h3><p style='color:{pal('muted')}; "
                         "font-size:small;'>Tick 'Checked' when you have reviewed an item - it then no longer counts "
@@ -1423,7 +1454,7 @@ class DispatchFlowPage(QWidget):
             times = self.acks.get(f"{row.icao}|{row.role}", {})
             items = "".join(
                 f"<tr><td width='16%' valign='top'><a href='unack:{k}' style='color:{pal('valid')}; "
-                f"text-decoration:none;'>&#9745; Checked</a></td><td style='color:{pal('muted')};'>{escape(x)}"
+                f"text-decoration:none;'>&#9745; Checked</a></td><td style='color:{pal('muted')};'>{self._check_text(x)}"
                 f"{(' - checked ' + escape(times[x])) if x in times else ''}</td></tr>"
                 for k, x in enumerate(row.acknowledged))
             html.append(f"<h3 style='color:{pal('valid')};'>Checked by you ({len(row.acknowledged)})</h3>"

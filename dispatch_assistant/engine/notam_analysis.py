@@ -9,17 +9,18 @@ from datetime import datetime
 from typing import Optional
 
 from ..core.enums import Status
-from ..parsers.notam import Activity, Notam, NotamCategory
+from ..parsers.notam import MINIMA_LIGHTS, OUT_WORDS, Activity, Notam, NotamCategory
 
 # categories whose effect is evaluated by a dedicated check
 HANDLED_BY = {
     NotamCategory.AERODROME_CLOSURE: "Airport availability / hours",
     NotamCategory.AERODROME_HOURS: "Airport availability / hours",
     NotamCategory.RUNWAY_CLOSURE: "Runway availability",
-    NotamCategory.ILS_OUTAGE: "Approach availability",
-    NotamCategory.NAVAID_OUTAGE: "Approach availability",
+    NotamCategory.ILS_OUTAGE: "Approach availability",  # only when the NOTAM names the runway (see analyze_notams)
     NotamCategory.RFF: "Rescue & firefighting",
 }
+# A navaid outage (VOR / DME / NDB) is NOT in this list: published approaches are entered without their navaid
+# identifiers, so the outage cannot be matched to an approach automatically - it is listed for review (SYS-002).
 
 
 @dataclass
@@ -64,7 +65,10 @@ class NotamEffects:
     closed_runways: dict[str, list[Notam]] = field(default_factory=dict)
     possibly_closed_runways: dict[str, list[Notam]] = field(default_factory=dict)
     ils_unserviceable: dict[str, list[Notam]] = field(default_factory=dict)
-    ils_possibly_unserviceable: dict[str, list[Notam]] = field(default_factory=dict)
+    ils_possibly_unserviceable: dict[str, list[Notam]] = field(default_factory=dict)  # '*' = runway not stated
+    # glide path only (localizer still radiating): ILS approaches not usable, LOC approaches remain
+    gp_unserviceable: dict[str, list[Notam]] = field(default_factory=dict)
+    gp_possibly_unserviceable: dict[str, list[Notam]] = field(default_factory=dict)
     navaids_unserviceable: dict[str, list[Notam]] = field(default_factory=dict)
     navaids_possibly_unserviceable: dict[str, list[Notam]] = field(default_factory=dict)
     approach_procedure_notams: list[Notam] = field(default_factory=list)
@@ -85,8 +89,26 @@ def _add(d: dict[str, list[Notam]], key: str, n: Notam) -> None:
     d.setdefault(key, []).append(n)
 
 
-_OUT_WORDS = re.compile(r"\b(U/S|UNSERVICEABLE|OUT OF SERVICE|OTS|NOT AVBL|NOT AVAILABLE|INOP|INOPERATIVE|WITHDRAWN|"
-                        r"OUT OF SERVICE)\b")
+_OUT_WORDS = re.compile(r"\b" + OUT_WORDS + r"\b")
+_MINIMA_LIGHTS = re.compile(r"\b" + MINIMA_LIGHTS + r"\b")
+_GP = re.compile(r"\b(GP|GS|GLIDE\s?PATH|GLIDE\s?SLOPE)\b")
+_LOC = re.compile(r"\b(LOC|LLZ|LOCALI[SZ]ER)\b")
+
+
+def glide_path_only(n: Notam) -> bool:
+    """ILS NOTAM about the glide path only: Q-code subject IG, or (without a Q-code) the text names the glide path
+    and not the localizer. With any other ILS Q-code the whole ILS is taken as unserviceable (conservative)."""
+    subj = n.q_code[1:3].upper() if len(n.q_code) >= 3 else ""
+    if subj:
+        return subj == "IG"
+    text = (n.text or n.raw).upper()
+    return bool(_GP.search(text)) and not _LOC.search(text)
+
+
+def names_minima_light(n: Notam) -> bool:
+    """The NOTAM is about a light the OM-A landing minima depend on (ALS / HIRL / REIL / RCL / TDZL)."""
+    subj = n.q_code[1:3].upper() if len(n.q_code) >= 3 else ""
+    return subj in ("LA", "LH", "LE", "LI", "LC", "LZ") or bool(_MINIMA_LIGHTS.search((n.text or n.raw).upper()))
 _RESTORED = re.compile(r"\b(RESTORED|RESUMED|OPERATIONAL|AVBL AGAIN|BACK IN SERVICE)\b")
 EQUIPMENT_PATTERNS = {
     "ALS": (("LA",), re.compile(r"\b(ALS|APCH\s+LGT\w*|APPROACH\s+LIGHT\w*|SSALSR|SSALR|MALSR|MALSF|MALS|ALSF\d?|"
@@ -124,7 +146,7 @@ def operator_not_relevant(n: Notam, cfg: Optional[dict]) -> str:
     if cfg.get("taxiway_apron_not_relevant") and (n.category == NotamCategory.TAXIWAY or _MOVEMENT.match(text)):
         return "taxiway / apron / stand"
     if (cfg.get("non_minima_lights_not_relevant") and n.category == NotamCategory.LIGHTING
-            and not equipment_outages(n) and not _PAPI.search(text)):
+            and not equipment_outages(n) and not _PAPI.search(text) and not names_minima_light(n)):
         return "lights not used for landing minima"
     if cfg.get("publication_contact_not_relevant") and not _OPERATIONAL.search(text):
         if _AMEND_PUB.search(text):
@@ -204,8 +226,14 @@ def analyze_notams(notams: list[Notam], icao: str, start: datetime, end: datetim
             for r in n.runways:
                 _add(eff.possibly_closed_runways if possible else eff.closed_runways, r, n)
         elif cat == NotamCategory.ILS_OUTAGE:
-            for r in n.runways:
-                _add(eff.ils_possibly_unserviceable if possible else eff.ils_unserviceable, r, n)
+            if glide_path_only(n):
+                for r in (n.runways or ["*"]):
+                    _add(eff.gp_possibly_unserviceable if (possible or r == "*") else eff.gp_unserviceable, r, n)
+            elif n.runways:
+                for r in n.runways:
+                    _add(eff.ils_possibly_unserviceable if possible else eff.ils_unserviceable, r, n)
+            else:  # runway not stated: every ILS / LOC approach is possibly affected
+                _add(eff.ils_possibly_unserviceable, "*", n)
         elif cat == NotamCategory.NAVAID_OUTAGE:
             for ident in n.navaids:
                 _add(eff.navaids_possibly_unserviceable if possible else eff.navaids_unserviceable, ident, n)
@@ -218,6 +246,8 @@ def analyze_notams(notams: list[Notam], icao: str, start: datetime, end: datetim
             eff.approach_procedure_notams.append(n)
 
         handled = HANDLED_BY.get(cat, "")
+        if cat == NotamCategory.ILS_OUTAGE and not n.runways:
+            handled = ""  # no runway stated: not decided automatically - listed for review (SYS-002)
         kinds = equipment_outages(n) if cat in (NotamCategory.LIGHTING, NotamCategory.APPROACH_AID) else set()
         if kinds:
             for rwy in (n.runways or ["*"]):
@@ -237,6 +267,13 @@ def analyze_notams(notams: list[Notam], icao: str, start: datetime, end: datetim
         elif cat.name in info_cats:
             status = Status.VALID
             note = "Informational (category configured as informational in DEMO-NOTAM-001)."
+        elif cat == NotamCategory.NAVAID_OUTAGE:
+            status = Status.CONDITIONAL
+            note = ("Navaid outage: not matched to an approach automatically - check that the planned approach "
+                    "does not need this navaid.")
+        elif cat == NotamCategory.ILS_OUTAGE:
+            status = Status.CONDITIONAL
+            note = "ILS outage without a runway: check which approach is affected."
         else:
             status = Status.CONDITIONAL
             note = "Active restriction without a dedicated automatic check - review operational impact."

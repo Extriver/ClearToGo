@@ -753,9 +753,21 @@ def check_approaches(ctx: AirportContext) -> CheckResult:
             if is_ils and ap.runway in eff.ils_unserviceable:
                 st = Status.INVALID
                 row["remarks"].append("ILS U/S (NOTAM " + ", ".join(n.notam_id for n in eff.ils_unserviceable[ap.runway]) + ")")
-            elif is_ils and ap.runway in eff.ils_possibly_unserviceable:
+            elif is_ils and (ap.runway in eff.ils_possibly_unserviceable or "*" in eff.ils_possibly_unserviceable):
                 st = combine_status([st, Status.CONDITIONAL])
-                row["remarks"].append("ILS possibly U/S")
+                ns = eff.ils_possibly_unserviceable.get(ap.runway) or eff.ils_possibly_unserviceable.get("*") or []
+                row["remarks"].append("ILS possibly U/S (NOTAM " + ", ".join(n.notam_id for n in ns) +
+                                      (", runway not stated" if ap.runway not in eff.ils_possibly_unserviceable
+                                       else "") + ") - check")
+            # glide path only: the ILS approach is lost, the LOC approach (its own chart entry) remains
+            elif ap.category in ("CAT I", "CAT II", "CAT III") and is_ils and ap.runway in eff.gp_unserviceable:
+                st = Status.INVALID
+                row["remarks"].append("ILS U/S - glide path (NOTAM " +
+                                      ", ".join(n.notam_id for n in eff.gp_unserviceable[ap.runway]) + ")")
+            elif ap.category in ("CAT I", "CAT II", "CAT III") and is_ils and (
+                    ap.runway in eff.gp_possibly_unserviceable or "*" in eff.gp_possibly_unserviceable):
+                st = combine_status([st, Status.CONDITIONAL])
+                row["remarks"].append("ILS glide path possibly U/S - check")
             for nav in ap.required_navaids:
                 if nav in eff.navaids_unserviceable:
                     st = Status.INVALID

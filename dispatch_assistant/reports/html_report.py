@@ -158,7 +158,13 @@ def _pen_text(p_: dict) -> str:
     return t.strip(" .")
 
 
-def _notam_rows(entries: list, edge: str, show_why: bool) -> str:
+def notam_anchor(notam_id: str) -> str:
+    """Anchor name of a NOTAM row (ids contain '/')."""
+    import re
+    return "notam-" + re.sub(r"[^A-Za-z0-9]", "_", notam_id or "")
+
+
+def _notam_rows(entries: list, edge: str, show_why: bool, highlight: str = "") -> str:
     rows = []
     for it in entries:
         tag = " (possibly in force)" if it["possible"] else ""
@@ -174,17 +180,24 @@ def _notam_rows(entries: list, edge: str, show_why: bool) -> str:
         label = (f"<span style='background:var(--cond_bg); color:var(--cond); font-weight:bold;'>&nbsp;PENALTY&nbsp;"
                  f"</span><br>{escape(it['label'])}" if pens else escape(it["label"]))
         bg = " style='background:var(--cond_bg);'" if any(p_.get("used") for p_ in pens) else ""
+        mark = ""
+        if highlight and it["id"] == highlight:  # opened from the Checks tab: show which NOTAM it is
+            bg = " style='background:var(--sel);'"
+            mark = " &nbsp;<b style='color:var(--accent);'>&#9664; from Checks</b>"
         from urllib.parse import quote
         more = (f" &nbsp;<a href='notam:{quote(it['id'], safe='')}'>Read more - full NOTAM</a>"
                 if it.get("cut") else "")  # short NOTAMs are already shown in full
-        rows.append(f"<tr{bg}><td width='24%' style='color:{edge}; font-weight:bold;'>{label}</td>"
-                    f"<td><b>{escape(it['id'])}</b> <span style='color:var(--muted);'>{escape(it['validity'])}"
+        # the anchor sits in the label cell: placed before the id, Qt splits the bold id text in two
+        rows.append(f"<tr{bg}><td width='24%' style='color:{edge}; font-weight:bold;'>"
+                    f"<a name='{notam_anchor(it['id'])}'></a>{label}</td>"
+                    f"<td><b>{escape(it['id'])}</b>{mark} "
+                    f"<span style='color:var(--muted);'>{escape(it['validity'])}"
                     f"{escape(tag)}</span><br><span style='font-family:Consolas,monospace;'>"
                     f"{escape(it['text'])}</span>{more}{pen}{why}</td></tr>")
     return "<table width='100%' cellspacing='0' cellpadding='4' border='0'>" + "".join(rows) + "</table>"
 
 
-def notam_section(a: AirportAssessment) -> str:
+def notam_section(a: AirportAssessment, highlight: str = "") -> str:
     """NOTAMs under the TAF: first those needing a manual review (full text, why), then the other NOTAMs relevant
     for dispatch in the airport's window (closures, runways, approaches, equipment, RFF, fuel)."""
     from ..engine.notam_view import relevant_notams
@@ -195,10 +208,10 @@ def notam_section(a: AirportAssessment) -> str:
     if v["review"]:
         parts.append(f"<h3 style='color:var(--review);'>NOTAMs to review ({len(v['review'])}) "
                      "<span style='font-size:small; color:var(--muted);'>in force during the window, no automatic "
-                     "check - read and decide</span></h3>" + _notam_rows(v["review"], "var(--review)", True))
+                     "check - read and decide</span></h3>" + _notam_rows(v["review"], "var(--review)", True, highlight))
     parts.append("<h3>NOTAMs <span style='font-size:small; color:var(--muted);'>relevant for dispatch, in force "
                  "during the window</span></h3>")
-    parts.append(_notam_rows(v["items"], "var(--accent)", False) if v["items"] else
+    parts.append(_notam_rows(v["items"], "var(--accent)", False, highlight) if v["items"] else
                  "<p style='color:var(--muted);'>No other dispatch-relevant NOTAM in force during the window.</p>")
     if v["hidden"]:
         parts.append(f"<p style='color:var(--muted); font-size:small;'>{v['hidden']} other NOTAM(s) not shown "
