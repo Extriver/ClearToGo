@@ -360,6 +360,17 @@ See git history and `docs/ARCHITECTURE.md`.
 - A pasted AFP in Dispatch Flow is sent to the EDTO Map and drawn at once (route + RALT circles); the flight fields
   are still filled only by 'Fill from AFP'.
 
+### Done in stage 13 (safety audit 2026-11-20 - see docs/AUDIT_2026-11-20.md)
+- Independent review (weather parsing / minima-penalty-status engine), OM-A tables re-checked on the pages,
+  46 hand-calculated expected-result tests (`tests/test_audit_independent.py`), one regression test per defect
+  (`tests/test_audit_regressions.py`).
+- 18 defects fixed, among them: no cloud group read as 'no ceiling'; manual-review NOTAMs hidden from the flow;
+  'ALS NOT OPERATIONAL' read as restored; wind not assessable still SUITABLE; CAT II/III used outside EDTO without
+  approval / wind limits; EDTO alternate without country skipping the USA/Canada table; only 2 take-off items shown;
+  M1/4SM; COR at equal time; blank line inside a TAF; METAR TREND ignored; Canada 1/2+1/2 SM rounding.
+- Open operator questions Q33-Q40 added to the register. Not an operational approval.
+- 2026-11-21: Q33 applied (full lights by default also for the VIS/RVR conversion, unless NOTAM / entered); Q37 applied (captain is a required choice in the Dispatch Flow).
+
 ### Checks -> NOTAM (operator 2026-11-22)
 - In the Checks tab, a 'NOTAM ... to review' item links to that NOTAM: the NOTAMs tab opens, scrolls to it and
   highlights it ('from Checks'). The 'Checked' tick is unchanged.
@@ -388,8 +399,8 @@ See git history and `docs/ARCHITECTURE.md`.
   - **Full briefing package** (weather pages + Official Pilot Briefing in one PDF): the TAFs were dropped. Now each
     airport gets its latest TAF, runway line and NOTAMs; the page header repeated on every page is removed from the
     NOTAM text; the same package imported into both boxes gives each NOTAM once.
-- Open, for the operator (register Q33-Q35): VIS/RVR conversion credit on EDTO / CAAI planning values; precipitation
-  (RWYCC) and runway-number headings are evaluated by the wind check but not shown in the flow.
+- Open, for the operator: VIS/RVR conversion credit on EDTO / CAAI planning values (register Q41); precipitation
+  (RWYCC) is evaluated by the wind check but not shown in the flow (Q42); runway-number headings likewise (Q36).
 - Not on a colleague's PC (not in Git): the OM-A PDF (register it in OM-A Library), the Navigraph data (without it
   the map places only airports, navaids and coordinates of the route) and the airport / approach database (each PC
   has its own `data/dispatch.db`).

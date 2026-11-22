@@ -53,6 +53,13 @@ def edto_airport(flight: Flight, icao: str, airport: Optional[AirportInfo],
         return airport, notes
     from ..parsers.briefing import parse_runway_line
     a = replace(airport) if airport else AirportInfo(icao=icao.upper(), name="(not in database)", reference_stub=True)
+    if not a.country.strip():
+        # country from the bundled reference list (as for database records) - it selects the OM-A 'USA only' /
+        # 'Canada only' tables; without it a US / Canadian EDTO airport would silently get none (audit 2026-11-20)
+        from ..data.geodata import US_TERRITORIES, airport_reference
+        ref = airport_reference(a.icao)
+        if ref and ref[0] and ref[0] not in US_TERRITORIES:
+            a.country, a.country_source = ref[0], "reference list (OurAirports, ISO code)"
     if rwy_line and not a.runways:
         rw = []
         for e1, e2, ft in parse_runway_line(rwy_line):

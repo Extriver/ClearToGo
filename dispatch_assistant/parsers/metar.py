@@ -79,7 +79,9 @@ class Metar:
         if self.cavok or (self.no_cloud_code and not self.clouds):
             return None, True
         if not self.clouds:
-            return None, False  # no cloud group at all: unknown, not "no ceiling" (SYS-001)
+            # no cloud group, or '//////' (AUTO: cloud not observed): the ceiling is UNKNOWN, never 'no ceiling'
+            # (SYS-001; audit 2026-11-20)
+            return None, False
         return ceiling_from_clouds(self.clouds)
 
     @property

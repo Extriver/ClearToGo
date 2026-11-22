@@ -460,8 +460,8 @@ def oma_rules() -> list[Rule]:
              verification_status=V.DRAFT, severity=Sev.RESTRICTIVE,
              notes="PDF p.341 (OM-A 10-53), table verified on page image. Operator decision 2026-11-16: the table is "
                    "applied to FORECAST (TAF) visibility for planning. The DAY factor is always used for planning "
-                   "(lower = conservative); unknown lighting -> 'no lighting' factor 1.0. A reported RVR takes "
-                   "precedence; no conversion for CAT II/III (RVR forecast needed -> UNKNOWN)."),
+                   "(lower = conservative); unknown lighting -> OPR-LGT-001 default (HI, operator 2026-11-21, "
+                   "Q33; NOTAM ALS / runway lights out -> other lighting). A reported RVR takes precedence; no conversion for CAT II/III (RVR forecast needed -> UNKNOWN)."),
         Rule("OMA-10.5.1.7-01", "EDTO en-route alternate: dispatch weather minima and period of validity",
              "EDTO en-route alternate = adequate airport meeting the EDTO dispatch weather minima for ceiling and "
              "visibility throughout the period of validity: CAT I or CAT II & III approach - DH/DA + 200 ft, "

@@ -150,7 +150,7 @@ TWO_RWY_ILS = dict(
 
 def test_persistent_tempo_destination_note1_checked():
     # below the best destination option (ILS CAT I: RVR 550 m, no ceiling requirement outside USA/Canada)
-    g = tempo_group(ETA - timedelta(hours=1), ETA + timedelta(hours=2), "0400 FG VV001")
+    g = tempo_group(ETA - timedelta(hours=1), ETA + timedelta(hours=2), "0300 FG VV001")  # 300 x 1.5 < 550
     # filed alternate with ONE physical runway -> note 1(b) not met -> deterioration applies
     w = chk(_tempo_case("DEST", g), "DEST", CheckCategory.WEATHER)
     assert w.status == Status.INVALID and any("note 1(b) NOT MET" in r for r in w.reasons)
@@ -207,8 +207,8 @@ def _alt_min_case(apps, vis, ceil, region_country="Testland"):
 
 
 def test_caai_npa_row():
-    apps = [Approach("27", "RNP", "RNP 27", 400, 1200, [], False, "NPA")]
-    # required: ceiling 600 ft, RVR 2200 m
+    apps = [Approach("27", "RNP", "RNP 27", 400, 1200, [], False, "NPA", lighting_class="NONE")]
+    # required: ceiling 600 ft, RVR 2200 m (lighting 'none' -> factor 1.0, so the TAF value is compared as is)
     assert _alt_min_case(apps, 2200, 600).status == Status.VALID
     assert _alt_min_case(apps, 2100, 600).status == Status.INVALID
     assert _alt_min_case(apps, 2200, 500).status == Status.INVALID
@@ -236,7 +236,7 @@ def test_alternate_minima_not_authorised_excluded():
 
 
 def test_circling_policy():
-    apps = [Approach("27", "VOR", "VOR-A circling", 700, 2400, [], False, "CIRCLING")]
+    apps = [Approach("27", "VOR", "VOR-A circling", 700, 2400, [], False, "CIRCLING", lighting_class="NONE")]
     # MDH raised to 1000 ft -> ceiling 1500 ft, visibility 5000 m
     assert _alt_min_case(apps, 5000, 1500).status == Status.VALID
     assert _alt_min_case(apps, 4900, 1500).status == Status.INVALID
@@ -388,7 +388,7 @@ def test_company_max_windspeed():
 
 
 def test_a330_has_no_cat23_credit():
-    apps = [Approach("27", "ILS", "ILS 27 CAT I", 200, 550, [], True, "CAT I"),
+    apps = [Approach("27", "ILS", "ILS 27 CAT I", 200, 550, [], True, "CAT I", lighting_class="NONE"),
             Approach("27", "ILS", "ILS 27 CAT II", 100, 300, [], True, "CAT II", vis_kind="VIS")]
     # (CAT II minimum given as visibility here: an RVR minimum cannot be checked against a TAF - no conversion
     # for CAT II/III, OM-A 10.1.5.2.8 - which is tested in test_approach_minima.py)
@@ -444,7 +444,7 @@ def test_edto_diversion_time_exceeds_approval():
 
 
 def test_edto_alternate_weather_minima():
-    apps = [Approach("27", "ILS", "ILS 27", 200, 550, [], True, "CAT I")]
+    apps = [Approach("27", "ILS", "ILS 27", 200, 550, [], True, "CAT I", lighting_class="NONE")]  # factor 1.0
     # EDTO precision: DH+200 = 400 ft, vis 550+800 = 1350 m
     fa = _edto_run(apps=apps, edto_taf="27008KT 1400 BR BKN004")
     assert chk(fa, "EDT1", CheckCategory.WEATHER, AirportRole.EDTO_ALTERNATE).status == Status.VALID

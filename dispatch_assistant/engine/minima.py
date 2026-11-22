@@ -22,6 +22,7 @@ from typing import Optional
 
 from ..core.enums import AirportRole
 from ..core.models import Approach
+from ..core.units import M_PER_SM, parse_number, to_metres
 from .context import AirportContext
 
 R_DEST = "OMA-10.1.5.4-02"
@@ -34,6 +35,7 @@ R_OPSPEC = "OMA-2.3.1-01"
 R_TW = "OMA-10.3.18.3.4.4-02"
 R_EDTO = "OMA-10.5.1.7-01"
 R_CONV = "OMA-10.1.5.2.8-01"
+R_LGT = "OPR-LGT-001"  # lights serviceable unless NOTAM (operator 2026-11-18 / 2026-11-21)
 
 
 @dataclass
@@ -144,6 +146,14 @@ def _planning_options(ctx: AirportContext) -> MinimaResult:
     role = ctx.role
     if role in (AirportRole.DESTINATION, AirportRole.DEPARTURE):
         return _landing_options(ctx)
+    if ctx.airport is not None and not ctx.airport.country.strip():
+        # the OM-A gives separate USA / Canada alternate tables, keyed on the airport country (SYS-001);
+        # also for EDTO alternates, where the USA / Canada table is stacked on the EDTO minima (audit 2026-11-20)
+        res = MinimaResult("ALTERNATE", "OM-A 10.1.5.4 alternate weather minima", rule_refs=[R_ALT, R_USA, R_CAN])
+        res.problems.append(f"{ctx.icao}: country not recorded - the alternate minima table (CAAI / USA / Canada, "
+                            "OM-A 10.1.5.4) cannot be selected. Enter the country in the airport record"
+                            + (f" ({ctx.airport.country_source})." if ctx.airport.country_source else "."))
+        return res
     if role == AirportRole.EDTO_ALTERNATE:
         if ctx.airport is not None and ctx.airport.region == "USA":
             # operator 2026-11-17: EDTO penalties at every EDTO airport; a US airport also gets the USA table
@@ -160,13 +170,6 @@ def _planning_options(ctx: AirportContext) -> MinimaResult:
                                    "(10.5.1.7.2) first, then the Canada table (10.1.5.4) on top - operator 2026-11-17.")
             return res
         return _edto_options(ctx)
-    if ctx.airport is not None and not ctx.airport.country.strip():
-        # the OM-A gives separate USA / Canada alternate tables, keyed on the airport country (SYS-001)
-        res = MinimaResult("ALTERNATE", "OM-A 10.1.5.4 alternate weather minima", rule_refs=[R_ALT, R_USA, R_CAN])
-        res.problems.append(f"{ctx.icao}: country not recorded - the alternate minima table (CAAI / USA / Canada, "
-                            "OM-A 10.1.5.4) cannot be selected. Enter the country in the airport record"
-                            + (f" ({ctx.airport.country_source})." if ctx.airport.country_source else "."))
-        return res
     if role == AirportRole.ENROUTE_ALTERNATE and ctx.airport is not None and ctx.airport.region == "":
         # operator 2026-11-17 (Q30): a 60-min en-route airport outside the USA / Canada is planned on its PUBLISHED
         # minima (landing minima: chart -> OM-A floors -> NOTAM penalties), with no alternate-table additions
@@ -196,8 +199,13 @@ def _alternate_table(ctx: AirportContext) -> MinimaResult:
     return _caai_alternate(ctx)
 
 
-def conversion_factor(rules, category: str, lighting_class: str) -> tuple[Optional[float], str]:
-    """OM-A 10.1.5.2.8 VIS -> RVR factor for planning (day factor), or None if conversion is not allowed."""
+def conversion_factor(rules, category: str, lighting_class: str,
+                      outages: Optional[dict] = None) -> tuple[Optional[float], str]:
+    """OM-A 10.1.5.2.8 VIS -> RVR factor for planning (day factor), or None if conversion is not allowed.
+
+    Lighting row (operator 2026-11-21, Q33): the class entered on the chart; if none, the OPR-LGT-001 default
+    (full lights = HI approach + runway lighting). A NOTAM outage of the approach or runway lights on that runway
+    ('out' or 'possible') removes the HI row."""
     p = lambda k, d=None: rules.param(R_CONV, k, d)  # noqa: E731
     if category in (p("not_for_categories") or ["CAT II", "CAT III"]):
         return None, f"no VIS/RVR conversion for {category} (OM-A 10.1.5.2.8) - an RVR is required"
@@ -206,8 +214,15 @@ def conversion_factor(rules, category: str, lighting_class: str) -> tuple[Option
     cls = (lighting_class or "").upper()
     note = ""
     if cls not in ("HI", "OTHER", "NONE"):
-        cls = p("unknown_lighting_class", "NONE")
-        note = " (approach lighting not entered - 'no lighting' factor used)"
+        default = rules.param(R_LGT, "unknown_conversion_class")
+        if default in ("HI", "OTHER", "NONE"):
+            cls, note = default, " (lighting not entered - lights assumed serviceable, OPR-LGT-001)"
+        else:
+            cls = p("unknown_lighting_class", "NONE")
+            note = " (approach lighting not entered - 'no lighting' factor used)"
+    out = [k for k in ("ALS", "HIRL") if (outages or {}).get(k)]
+    if cls == "HI" and out:
+        cls, note = "OTHER", f" (NOTAM: {' / '.join(out)} out or possibly out - HI row not used)"
     period = p("planning_period", "day")
     f = ((p("factors") or {}).get(cls) or {}).get(period)
     if f is None:
@@ -237,7 +252,9 @@ def apply_vis_kind(ctx: AirportContext, res: MinimaResult) -> None:
         kinds = {ap.vis_kind for ap in aps}
         if "RVR" in kinds:
             opt.vis_kind = "RVR"
-            factors = [conversion_factor(ctx.rules, ap.category, ap.lighting_class) for ap in aps
+            factors = [conversion_factor(ctx.rules, ap.category, ap.lighting_class,
+                                         ctx.notam_effects.outages_for(ap.runway) if ctx.notam_effects else None)
+                       for ap in aps
                        if ap.vis_kind == "RVR"]
             if any(f is None for f, _ in factors):
                 opt.rvr_factor, opt.vis_note = None, next(n for f, n in factors if f is None)
@@ -496,9 +513,11 @@ def _usa_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
         for cat, row, dflt in (("CAT II", c2, (300, 1200, 1200)), ("CAT III", c3, (200, 800, 550))):
             c, v, rv = row.get("ceiling_ft", dflt[0]), row.get("vis_m", dflt[1]), row.get("rvr_m", dflt[2])
             if not edto:
-                if any(ap.category == cat for ap in cands):
+                # the CAT II / III wind limits apply here too, not only with EDTO (audit 2026-11-20)
+                usable = [ap for ap in cands if ap.category == cat and _cat23_wind_ok(ctx, ap, res)]
+                if usable:
                     res.options.append(MinimaOption(c, v, f"usable {cat} ILS: {c} ft / visibility {v} m or reported "
-                                                    f"RVR {rv} m", vis_kind="VIS", rvr_alt_m=rv))
+                                                    f"RVR {rv} m", [usable[0].label], vis_kind="VIS", rvr_alt_m=rv))
                 continue
             for ap in (x for x in cands if x.category == cat):
                 if not _cat23_wind_ok(ctx, ap, res):
@@ -535,18 +554,18 @@ def _canada_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
     else:
         res = MinimaResult("ALTERNATE", "OM-A 10.1.5.4 Canada alternate planning minima", rule_refs=[R_CAN, R_DEST])
     cands = [ap for ap in _candidates(ctx, res) if ap.alternate_minima_authorized]
-    if edto:
-        cat23 = _cat23_allowed(ctx, res)
-        usable = []
-        for ap in cands:
-            if ap.category in ("CAT II", "CAT III"):
-                if not cat23:
-                    res.problems.append(f"{ap.label}: {ap.category} not used (LVO approval / crew qualification).")
-                    continue
-                if not _cat23_wind_ok(ctx, ap, res):
-                    continue
-            usable.append(ap)
-        cands = usable
+    # CAT II / III need the LVO approval, crew qualification and their wind limits - with or without EDTO
+    cat23 = _cat23_allowed(ctx, res)  # (audit 2026-11-20: was checked for EDTO only)
+    usable = []
+    for ap in cands:
+        if ap.category in ("CAT II", "CAT III"):
+            if not cat23:
+                res.problems.append(f"{ap.label}: {ap.category} not used (LVO approval / crew qualification).")
+                continue
+            if not _cat23_wind_ok(ctx, ap, res):
+                continue
+        usable.append(ap)
+    cands = usable
     rwy_phys = {rw.designator: rw.physical_id for rw in (ctx.airport.runways if ctx.airport else [])}
     prec = [ap for ap in cands if ap.category in ("CAT I", "CAT II", "CAT III")]
     npa = [ap for ap in cands if ap.category in ("NPA", "CIRCLING")]
@@ -573,7 +592,14 @@ def _canada_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
             h, v, txt = circling_policy(h, v, ctx.rules)
             first = f"{txt}; then Canada "
         c = max(row["base_ceiling_ft"], h + row["add_ft"])
-        vis = max(row["base_vis_m"], v + row["add_m"])
+        sm = _published_sm(ap) if not first else None
+        if sm is not None:
+            # chart printed in statute miles and the table adds statute miles: add in SM, convert once - two rounded
+            # halves (805 + 805 m) would require 1610 m for 1 SM = 1609 m (audit 2026-11-20)
+            add_sm = round(row["add_m"] / M_PER_SM * 16) / 16
+            vis = max(row["base_vis_m"], to_metres(sm + add_sm, "SM") or v + row["add_m"])
+        else:
+            vis = max(row["base_vis_m"], v + row["add_m"])
         return MinimaOption(c, vis, f"{ap.label}: {first}{label}: greater of {row['base_ceiling_ft']} ft / "
                             f"{row['base_vis_m']} m and {h}+{row['add_ft']} ft / {v}+{row['add_m']} m = {c} ft / {vis} m "
                             "(ground visibility)", [ap.label], vis_kind="VIS")
@@ -593,6 +619,14 @@ def _canada_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
         for ap in npa:
             add(p("npa_only"), ap, "non-precision only")
     return res
+
+
+def _published_sm(ap: Approach) -> Optional[float]:
+    """Published visibility in statute miles when the chart value was entered in SM ('1/2 SM'), else None."""
+    t = (ap.vis_text or "").strip().upper()
+    if ap.vis_kind != "VIS" or not t.endswith("SM"):
+        return None
+    return parse_number(t[:-2].strip())
 
 
 def best_lowest_minimum(ctx: AirportContext) -> Optional[tuple[int, int, bool]]:

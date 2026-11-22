@@ -205,6 +205,8 @@ def parse_visibility_sm(tok: str) -> Optional[int]:
     meters = int(round(value * M_PER_SM))
     if m.group("p") == "P" and value >= 6:
         return VISIBILITY_10KM_OR_MORE
+    if m.group("p") == "M":  # 'less than' (M1/4SM): true value unknown below it - treated as below every minimum
+        return 0
     return meters
 
 
@@ -242,6 +244,8 @@ def parse_rvr(tok: str) -> Optional[Rvr]:
         return None
     factor = M_PER_FT if m.group("ft") else 1.0
     val = int(round(int(m.group("val")) * factor))
+    if m.group("pfx") == "M":  # 'less than' (e.g. M0050): strictly below the value
+        val = max(val - 1, 0)
     vmax = int(round(int(m.group("vmax")) * factor)) if m.group("vmax") else None
     return Rvr(raw=tok, runway=m.group("rwy"), value_m=val, prefix=m.group("pfx") or "",
                variable_max_m=vmax, trend=m.group("trend") or "")

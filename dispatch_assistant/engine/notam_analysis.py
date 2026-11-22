@@ -109,7 +109,10 @@ def names_minima_light(n: Notam) -> bool:
     """The NOTAM is about a light the OM-A landing minima depend on (ALS / HIRL / REIL / RCL / TDZL)."""
     subj = n.q_code[1:3].upper() if len(n.q_code) >= 3 else ""
     return subj in ("LA", "LH", "LE", "LI", "LC", "LZ") or bool(_MINIMA_LIGHTS.search((n.text or n.raw).upper()))
-_RESTORED = re.compile(r"\b(RESTORED|RESUMED|OPERATIONAL|AVBL AGAIN|BACK IN SERVICE)\b")
+
+
+# 'OPERATIONAL' alone means restored - but not in 'NOT OPERATIONAL' / 'NON OPERATIONAL' (audit 2026-11-20)
+_RESTORED = re.compile(r"\b(RESTORED|RESUMED|(?<!NOT )(?<!NON )(?<!NON-)OPERATIONAL|AVBL AGAIN|BACK IN SERVICE)\b")
 EQUIPMENT_PATTERNS = {
     "ALS": (("LA",), re.compile(r"\b(ALS|APCH\s+LGT\w*|APPROACH\s+LIGHT\w*|SSALSR|SSALR|MALSR|MALSF|MALS|ALSF\d?|"
                                  r"SALS|SALSF|ODALS|CALVERT|HIALS)\b")),
@@ -259,7 +262,8 @@ def analyze_notams(notams: list[Notam], icao: str, start: datetime, end: datetim
                 eff.equipment_notams.setdefault(k, []).append(n)
             handled = "Approach availability (OM-A landing-minima equipment penalties)"
         if n.requires_manual_review:
-            status = Status.CONDITIONAL
+            # not handled automatically (e.g. no runway recognised): it must reach the dispatcher (SYS-002)
+            status, handled = Status.CONDITIONAL, ""
             note = "MANUAL REVIEW REQUIRED: " + "; ".join(n.review_reasons)
         elif handled:
             status = Status.VALID

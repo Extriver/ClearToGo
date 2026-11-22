@@ -18,6 +18,22 @@ def qapp():
     return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
 
 
+@pytest.fixture(autouse=True)
+def captain_chosen(request, monkeypatch):
+    """The captain is a required choice (Q37). In these tests the dispatcher picks 'Experienced' whenever the form
+    is empty, except in the test that checks the choice itself (marker 'captain_not_chosen')."""
+    if request.node.get_closest_marker("captain_not_chosen"):
+        return
+    from dispatch_assistant.ui.pages.dispatch_flow import DispatchFlowPage
+    orig = DispatchFlowPage.build_flight
+
+    def build(self):
+        if not self.captain.currentData():
+            self.captain.setCurrentIndex(self.captain.findData("EXPERIENCED"))
+        return orig(self)
+    monkeypatch.setattr(DispatchFlowPage, "build_flight", build)
+
+
 def _chart(icao, rwy, typ, oma, h, vis_value="", vis_unit="", rvr_value="", rvr_unit="", lights="FULL", hi="HI"):
     from dispatch_assistant.core.models import ApproachChart, ChartMinima
     prec = oma in ("CAT I", "CAT II", "CAT III")
@@ -976,18 +992,25 @@ def test_tick_checked_clears_item_and_updates_status(qapp, tmp_path, monkeypatch
                       f"{now + timedelta(hours=23):%d%H} 04008KT P6SM BKN030=")
     p.notam_box.setPlainText(f"A0777/26 NOTAMN\nA) KBOS B) {now - timedelta(days=1):%y%m%d%H%M} "
                              f"C) {now + timedelta(days=3):%y%m%d%H%M}\nE) SOMETHING UNUSUAL ABOUT SIGNS")
+    from PySide6.QtCore import QDate, QDateTime, QTime
+    for w, t in ((p.std, now + timedelta(hours=1)), (p.sta, now + timedelta(hours=3))):  # inside the TAF (audit:
+        w.setDateTime(QDateTime(QDate(t.year, t.month, t.day), QTime(t.hour, 0)))      # was wall-clock dependent)
     p.run()
 
     def kbos():
         return next(r for r in p.rows if r.icao == "KBOS")
 
     p.select_airport(p.rows.index(kbos()))
-    assert kbos().status == Status.CONDITIONAL and len(kbos().conditions) == 1
+    # two items: the NOTAM, and (audit 2026-11-20) 'wind not checked' - KBOS has no runway records in this test
+    assert kbos().status == Status.CONDITIONAL and len(kbos().conditions) == 2, (kbos().why, kbos().conditions)
     assert "Checked" in p.checks_view.toPlainText()
-    p._check_link(QUrl("ack:0"))  # tick 'Checked'
-    assert kbos().status == Status.VALID and kbos().conditions == []
+    k = next(i for i, x in enumerate(kbos().conditions) if x.startswith("NOTAM A0777/26"))
+    p._check_link(QUrl(f"ack:{k}"))  # tick 'Checked' on the NOTAM
+    assert kbos().status == Status.CONDITIONAL and len(kbos().conditions) == 1  # the wind item is still open
     assert kbos().acknowledged[0].startswith("NOTAM A0777/26")
-    assert "Checked by you (1)" in p.checks_view.toPlainText()
+    p._check_link(QUrl("ack:0"))  # tick the wind item too
+    assert kbos().status == Status.VALID and kbos().conditions == []
+    assert "Checked by you (2)" in p.checks_view.toPlainText()
     assert p.info_tabs.currentWidget() is p.checks_view
     # saved with the flight and restored when reopened
     fid = p.flow_id
@@ -997,7 +1020,7 @@ def test_tick_checked_clears_item_and_updates_status(qapp, tmp_path, monkeypatch
     # untick -> the item counts again
     p.select_airport(p.rows.index(kbos()))
     p._check_link(QUrl("unack:0"))
-    assert kbos().status == Status.CONDITIONAL and len(kbos().conditions) == 1
+    assert kbos().status == Status.CONDITIONAL and len(kbos().conditions) == 1, (kbos().why, kbos().conditions)
     win.close()
 
 
@@ -1281,16 +1304,22 @@ def test_audit_notam_and_taf_gaps_reach_the_result(qapp, tmp_path, monkeypatch):
         p.run()
         return next(r for r in p.rows if r.icao == "LCLK")
 
+    def only_wind_item(row):
+        """No runway records in this test (approach database only): since the 2026-11-20 audit the wind is then an
+        item to check. Nothing else may be open."""
+        return (row.status == Status.CONDITIONAL and len(row.conditions) == 1
+                and row.conditions[0].startswith("Wind not checked"))
+
     for text in ("ILS U/S", "VOR LCA U/S", "RWY 22 ALS LEN REDUCED TO 420M"):
         row = run(text)
         assert row.status == Status.CONDITIONAL, text
         assert any(x.startswith("NOTAM A7001/26 to review") for x in row.conditions), text
     # glide path only: ILS lost, LOC RWY 22 used (400 ft / 1200 m)
     row = run("ILS GP RWY 22 U/S")
-    assert row.status == Status.VALID and row.approach.startswith("LOC RWY 22") and "400 ft" in row.final_minima
+    assert only_wind_item(row) and row.approach.startswith("LOC RWY 22") and "400 ft" in row.final_minima
     # REIL without a Q-code: + 400 m on the LOC approach (OM-A 10.1.5.2.3 note 3); the ILS is still the best
     row = run("RWY 22 REIL U/S")
-    assert row.approach.startswith("ILS RWY 22") and row.status == Status.VALID
+    assert row.approach.startswith("ILS RWY 22") and only_wind_item(row)
     loc = next(c for c in row.assessment.flags["minima_calc"] if c["approach"].startswith("LOC"))
     assert any("+400 m" in s["text"] for s in loc["steps"])
     # cut-off TAF (no cloud group): the LOC ceiling requirement cannot be checked -> not SUITABLE on it
@@ -1316,4 +1345,38 @@ def test_same_package_in_both_boxes_uses_each_notam_once(qapp, tmp_path, monkeyp
     inp = p.build_inputs(fl)["LCLK"]
     assert [n.notam_id for n in parse_notams(inp.notam_raw)] == ["A0001/26", "A0002/26"]
     assert inp.taf_raw.startswith("TAF LCLK")
+    win.close()
+
+
+@pytest.mark.captain_not_chosen
+def test_captain_is_a_required_choice(qapp, tmp_path, monkeypatch):
+    """Q37 (operator 2026-11-21): no default captain - Calculate refuses until Experienced / Inexperienced is chosen;
+    an old saved flight with the tick box unticked is reopened without a choice and is not recalculated."""
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    shown = []
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+    win = MainWindow(Services(tmp_path / "cap.db"))
+    p = win.page("Dispatch Flow")
+    assert p.captain.currentData() == ""
+    assert "required" in p.captain_lbl.text() and p.captain.styleSheet()  # highlighted until chosen
+    p.dep.setText("LLBG")
+    p.dest.setText("LCLK")
+    p.run()
+    assert p.last is None and shown and "captain" in shown[-1].lower()
+    p.captain.setCurrentIndex(p.captain.findData("INEXPERIENCED"))
+    assert p.captain_lbl.text() == "Captain" and not p.captain.styleSheet()  # normal once chosen
+    p.run()
+    assert p.last is not None and p.last.flight.commander_category == "INEXPERIENCED"
+    assert p.flow_state()["captain"] == "INEXPERIENCED"
+    # old saved state: tick box unticked -> ambiguous -> no captain, no recalculation
+    st = p.flow_state()
+    st.pop("captain")
+    st["inexperienced"] = False
+    fid = p.services.repo.save_flow(None, st, {})
+    p.load_flow(fid)
+    assert p.captain.currentData() == "" and p.last is None and p.rows == []
+    p.new_flight(confirm=False, open_drawer=False)
+    assert p.captain.currentData() == ""
     win.close()

@@ -107,11 +107,14 @@ def test_rvr_minimum_vs_forecast_visibility_uses_conversion_table():
     assert w.status == Status.INVALID and any("RVR 1350 m" in r for r in w.reasons)
 
 
-def test_unknown_lighting_uses_conservative_factor():
+def test_unknown_lighting_assumes_full_lights():
+    # operator 2026-11-21 (Q33): lighting not entered -> lights serviceable (OPR-LGT-001) -> HI row, factor 1.5
+    # (before: 'no lighting' factor 1.0)
     c = ils([ChartMinima("C", dh_ft=200, rvr_value="550", rvr_unit="M")], lighting="")
-    w = _wx(_edto(c, "27008KT 1300 BR BKN010"))  # 1300 x 1.0 < 1350
-    assert w.status == Status.INVALID
-    assert any("no lighting" in r or "not entered" in r for r in w.reasons)
+    w = _wx(_edto(c, "27008KT 0900 BR BKN010"))  # 900 x 1.5 = 1350 >= 1350 (EDTO 550 + 800)
+    assert w.status == Status.VALID
+    assert any("OPR-LGT-001" in d for d in w.details + w.reasons)
+    assert _wx(_edto(c, "27008KT 0800 BR BKN010")).status == Status.INVALID  # 800 x 1.5 = 1200 < 1350
 
 
 def test_visibility_minimum_compared_with_visibility_in_sm():

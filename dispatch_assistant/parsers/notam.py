@@ -109,7 +109,7 @@ _OUTAGE_CONDITIONS = {"AS", "AU", "AW", "LC"}
 
 # words that report an outage (shared with engine/notam_analysis.py)
 OUT_WORDS = (r"(U/S|UNSERVICEABLE|OUT OF SERVICE|OTS|NOT AVBL|NOT AVAILABLE|UNAVBL|UNAVAILABLE|INOP|INOPERATIVE|"
-             r"WITHDRAWN)")
+             r"WITHDRAWN|NOT OPERATIONAL|NOT OPR|UNUSABLE|NOT USABLE|NOT IN SERVICE)")
 # facility outages: without INOP / INOPERATIVE, which FAA chart notes use ('FOR INOPERATIVE MALSR, INCREASE ...')
 FACILITY_OUT = r"(U/S|UNSERVICEABLE|OUT OF SERVICE|OTS|NOT AVBL|NOT AVAILABLE|UNAVBL|UNAVAILABLE|WITHDRAWN)"
 # lights that the OM-A landing minima depend on (10.1.5.2.3 / 10.1.5.2.4): a NOTAM naming one is a lighting NOTAM
@@ -122,7 +122,8 @@ MINIMA_LIGHTS = (r"(ALS|ALSF\d?|SSALSR|SSALR|MALSR|MALSF|MALS|SALS|SALSF|ODALS|H
 KEYWORD_RULES: list[tuple[re.Pattern, NotamCategory]] = [
     (re.compile(r"\b(AD|AERODROME|AIRPORT)\s+(IS\s+)?CLSD\b"), NotamCategory.AERODROME_CLOSURE),
     (re.compile(r"\b(DE-?ICING|ANTI-?ICING)\b"), NotamCategory.DEICING),
-    (re.compile(r"\bRWY\s*\d{2}[LCR]?(/\d{2}[LCR]?)?\s+(IS\s+)?CLSD\b"), NotamCategory.RUNWAY_CLOSURE),
+    (re.compile(r"\b(RWY|RUNWAY)\s*\d{2}[LCR]?(/\d{2}[LCR]?)?\s+(IS\s+)?(CLSD|CLOSED)\b"),
+     NotamCategory.RUNWAY_CLOSURE),
     (re.compile(r"\b(TORA|TODA|ASDA|LDA|DECLARED\s+DIST)"), NotamCategory.DECLARED_DISTANCES),
     # marker beacons / RVR equipment before the ILS rule: 'ILS RWY 26 OM U/S' is not an ILS outage
     (re.compile(r"\b(OM|MM|OUTER\s+MARKER|MIDDLE\s+MARKER|INNER\s+MARKER|RVR)\b.*\b" + OUT_WORDS + r"\b"),
@@ -145,7 +146,7 @@ KEYWORD_RULES: list[tuple[re.Pattern, NotamCategory]] = [
     (re.compile(r"\bRWY\b"), NotamCategory.RUNWAY_OTHER),
 ]
 
-RWY_RE = re.compile(r"\bRWY\s*(\d{2}[LCR]?(?:/\d{2}[LCR]?)?)")
+RWY_RE = re.compile(r"\b(?:RWY|RUNWAY)\s*(\d{2}[LCR]?(?:/\d{2}[LCR]?)?)")
 NAVAID_IDENT_RE = re.compile(r"\b(?:VOR/DME|VORTAC|VOR|DME|NDB|TACAN)\s+(?:'|\")?([A-Z]{2,3})(?:'|\")?\b")
 RFF_CAT_RE = re.compile(r"\bCAT(?:EGORY)?\s*(\d{1,2})\b")
 NOTAM_ID_RE = re.compile(r"^(?P<id>[A-Z]\d{4}/\d{2})\s+NOTAM(?P<type>[NRC])(?:\s+(?P<ref>[A-Z]\d{4}/\d{2}))?")

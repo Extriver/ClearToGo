@@ -64,7 +64,9 @@ class ForecastConditions:
         if self.cavok or (self.no_cloud_code and not self.clouds):
             return None, True
         if not self.clouds:
-            return None, False  # no cloud group at all (e.g. a cut-off paste): unknown, not "no ceiling" (SYS-001)
+            # no cloud group at all (and no CAVOK / NSC / NCD / SKC): cloud is a required TAF element - the ceiling
+            # is UNKNOWN, never 'no ceiling' (SYS-001; audit 2026-11-20)
+            return None, False
         return ceiling_from_clouds(self.clouds)
 
     def merged_with(self, change: "ForecastConditions") -> "ForecastConditions":

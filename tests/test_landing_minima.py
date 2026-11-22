@@ -104,7 +104,12 @@ def test_notam_triggers_penalty_end_to_end():
     calc = dest.flags["minima_calc"][0]
     assert any(s["layer"] == "EQUIPMENT" and "ALS inoperative" in s["text"] for s in calc["steps"])
     assert calc["landing"][:2] == [250, 1750]
-    # TAF 1300 m x 1.5 (HI, day) = RVR 1950 m >= 1750 -> meets the adjusted landing minimum
+    # ALS out: the 10.1.5.2.8 'HI approach + runway lighting' row is not 'in operation' (p.341) -> other lighting,
+    # factor 1.0 (operator 2026-11-21, Q33). TAF 1300 m = RVR 1300 < 1750 -> below; 1800 m meets it.
+    # (Before the audit this test expected x 1.5 with the approach lights out.)
+    assert chk(fa, "DEST", CheckCategory.WEATHER, AirportRole.DESTINATION).status == Status.INVALID
+    data["DEST"] = (data["DEST"][0], taf("DEST", "27008KT 1800 BR BKN010"), notam)
+    fa = run(airports, data)
     assert chk(fa, "DEST", CheckCategory.WEATHER, AirportRole.DESTINATION).status in (Status.VALID,
                                                                                       Status.CONDITIONAL)
     assert chk(fa, "DEST", CheckCategory.APPROACH, AirportRole.DESTINATION).status == Status.CONDITIONAL  # review

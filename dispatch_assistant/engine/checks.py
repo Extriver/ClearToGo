@@ -99,6 +99,15 @@ def metar_validity_min(ctx: AirportContext) -> Optional[int]:
     return ctx.rules.param(R_WXVAL, key)
 
 
+def metar_trend_note(ctx: AirportContext) -> str:
+    """A METAR TREND with change groups (BECMG / TEMPO / FM / TL / AT) is not decoded by this application: it must be
+    read by the dispatcher (audit 2026-11-20 - it was ignored while still giving the METAR its 2 h trend validity)."""
+    t = (ctx.metar.trend if ctx.metar else "") or ""
+    if not t or t.strip().upper() == "NOSIG" or not re.search(r"\b(BECMG|TEMPO|FM\d{4}|TL\d{4}|AT\d{4})\b", t):
+        return ""
+    return f"METAR TREND not evaluated automatically: '{t.strip()}' - check it against the minima."
+
+
 def _metar_applicable_time(ctx: AirportContext) -> bool:
     """Is the assessed time near enough that a current observation is required/used?"""
     if ctx.flight.forecast_only:  # Dispatch Flow: TAF only (operator decision 2026-11-17)
@@ -727,6 +736,7 @@ def check_approaches(ctx: AirportContext) -> CheckResult:
         r.reasons.append("No approach data available.")
         return r
     usable_rwys = {rw.designator for rw in ctx.usable_runways}
+    rwy_state = {row["runway"]: Status(row["status"]) for row in ctx.runway_rows if row.get("status")}
     available, uncertain = [], []
     for ap in a.approaches:
         row = {"approach": ap.label, "runway": ap.runway, "type": ap.approach_type, "category": ap.category,
@@ -748,6 +758,10 @@ def check_approaches(ctx: AirportContext) -> CheckResult:
                                       f"{', '.join(known)}) - check the runway number of this approach")
             else:
                 row["remarks"].append("runway not usable (see the runway check)")
+        elif ap.category != "CIRCLING" and rwy_state.get(ap.runway) in (Status.CONDITIONAL, Status.UNKNOWN):
+            # the approach is no more certain than its runway (e.g. LDA unknown) - audit 2026-11-20, SYS-001
+            st = combine_status([st, rwy_state[ap.runway]])
+            row["remarks"].append(f"runway {ap.runway} {rwy_state[ap.runway].value.lower()} (see the runway check)")
         if eff:
             is_ils = ap.approach_type.upper() in ("ILS", "LOC", "LLZ", "GLS")
             if is_ils and ap.runway in eff.ils_unserviceable:
@@ -928,6 +942,10 @@ def _evaluate_option(ctx: AirportContext, opt: MinimaOption, periods: list[Forec
                      opt, Status.INVALID, "", False, None)
         prevailing_below |= s == Status.INVALID
         statuses.append(s)
+        trend = metar_trend_note(ctx)
+        if trend:
+            statuses.append(Status.CONDITIONAL)
+            reasons.append(trend)
     for p in periods:
         label = f"TAF {p.source_label} {p.start:%d/%H%MZ}-{p.end:%d/%H%MZ}"
         if p.is_temporary:
@@ -1155,7 +1173,12 @@ def _no_alternate_conditions(ctx: AirportContext) -> dict:
         reasons.append(f"planned flight time {ft} min exceeds {max_ft} min")
     else:
         reasons.append(f"planned flight time {ft} min <= {max_ft} min")
-    phys = {rw.physical_id for rw in ctx.usable_runways}
+    # 'two separate runways available and usable': confirmed runways only (runway check VALID, not merely
+    # uncertain) and, when the wind was assessed, suitable for the wind (audit 2026-11-20)
+    ok = {row["runway"] for row in ctx.runway_rows if row.get("status") == Status.VALID.value}
+    if ctx.wind_ok_runways is not None:
+        ok &= set(ctx.wind_ok_runways)
+    phys = {rw.physical_id for rw in ctx.usable_runways if rw.designator in ok}
     if len(phys) < 2:
         st.append(Status.INVALID)
         reasons.append(f"only {len(phys)} separate usable runway(s) at destination (two required)")
@@ -1175,6 +1198,14 @@ def _no_alternate_conditions(ctx: AirportContext) -> dict:
         st.append(Status.UNKNOWN)
         reasons.append("no TAF for the ETA +/-1 h period")
         return {"status": combine_status(st), "reasons": reasons}
+    usable, why = _taf_usable(ctx)  # same test as the weather check (audit 2026-11-20: was skipped here)
+    if not usable:
+        st.append(Status.UNKNOWN)
+        reasons.append(why)
+        return {"status": combine_status(st), "reasons": reasons}
+    if ctx.taf.unparsed:
+        st.append(Status.UNKNOWN)
+        reasons.append("TAF groups not interpreted: " + " ".join(ctx.taf.unparsed))
     ws = ctx.flight.eta - timedelta(minutes=p("window_before_min", 60))
     we = ctx.flight.eta + timedelta(minutes=p("window_after_min", 60))
     if not ctx.taf.covers(ws, we):
@@ -1234,6 +1265,10 @@ def check_takeoff_minima(ctx: AirportContext) -> CheckResult:
         rvr = _metar_rvr(ctx)
         vals.append(("METAR " + ("RVR" if rvr is not None else "visibility"),
                      rvr if rvr is not None else ctx.metar.visibility_m, False))
+        trend = metar_trend_note(ctx)
+        if trend:
+            statuses.append(Status.CONDITIONAL)
+            r.reasons.append(trend)
     if _taf_usable(ctx)[0]:
         periods, problems = _forecast_periods(ctx)
         r.details.extend(problems)
