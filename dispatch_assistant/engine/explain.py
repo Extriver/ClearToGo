@@ -88,6 +88,17 @@ def explain_minimum(a: AirportAssessment) -> list[tuple[str, list[str]]]:
                       "TAKEOFF_ALTERNATE": "take-off alternate", "EDTO_ALTERNATE": "EDTO alternate",
                       "ENROUTE_ALTERNATE": "en-route alternate"}.get(a.role.name, a.role.value.lower())
         lines = _table_notes(pm.get("table", ""), a.role.name)
+        if "inexperienced captain minima" in desc:
+            lines.append("Inexperienced captain (OM-A 10.1.5.2.10): DH + 100 ft (at least 300 ft) and visibility "
+                         "+ 750 m (at least 1500 m), compared as visibility (no VIS/RVR conversion).")
+        elif "inexperienced captain on top:" in desc:
+            lines.append("Inexperienced captain (operator decision 2026-11-23, OM-A 10.1.5.2.10): + 100 ft and + 750 m "
+                         "are added ON TOP of the planning minimum below, after all other penalties (at least 300 ft / "
+                         "1500 m), compared as visibility (no VIS/RVR conversion).")
+        elif "inexperienced captain floor" in desc:
+            lines.append("Inexperienced captain (OM-A 10.1.5.2.10): the alternate planning minimum may not be below "
+                         "300 ft / 1500 m" + (" - it is already above, no change." if "already met" in desc
+                                              else " - raised to it."))
         lines += [("Then: " if i else "Calculation: ") + p for i, p in enumerate(parts)]
         out.append((f"4. Planning minimum for the {role_title}", lines))
         kind = "RVR" if pm.get("vis_kind") == "RVR" else "visibility"

@@ -278,3 +278,41 @@ def test_guard_edto_critical_fuel_always_needs_confirmation():
     e = next(c for c in fa.flight_checks if c.category == CheckCategory.EDTO)
     assert e.status != Status.VALID
     assert any("10.5.1.7.5" in x for x in e.reasons)
+
+
+# ------------------------------------------------------------------ D19: inexperienced captain visible in the trace
+
+def test_d19_inexperienced_captain_shown_even_without_change():
+    """Operator 2026-11-23: 'where is the inexperienced commander penalty?' - the rule is applied at every airport;
+    when the alternate floor (300 ft / 1500 m, OM-A 10.1.5.2.10) changes nothing it must still be shown."""
+    from dispatch_assistant.engine.explain import explain_minimum
+    from dispatch_assistant.reports.html_report import minima_summary
+    a = _edto("ALT1", "Testland", [ILS27V], "27008KT 9999 BKN030", )  # EDTO 400 ft / 1600 m: above the floor
+    assert "Inexperienced" not in minima_summary(a)  # experienced captain: no such line
+    airports, data = base(ALT1=ap("ALT1", apps=[Approach(**ILS27V.__dict__)], uses=("ALTERNATE",)))
+    data["ALT1"] = (data["ALT1"][0], taf("ALT1", "27008KT 9999 BKN030"), "NIL")
+    fa = run(airports, data, registration_override="4X-ABI", edto=True, edto_diversion_time_min=110,
+             edto_alternates=["ALT1"], edto_eep=ETD + timedelta(minutes=60), edto_exp=ETD + timedelta(minutes=120),
+             edto_alternate_windows={"ALT1": [60, 120]}, commander_category="INEXPERIENCED")
+    e = _a(fa, "ALT1", AirportRole.EDTO_ALTERNATE)
+    html = minima_summary(e)
+    # operator 2026-11-23 (Q43): EDTO 400 ft / 1600 m + 100 ft / + 750 m on top = 500 ft / 2350 m, own last line
+    assert "Inexperienced captain" in html and "on top of the planning minimum" in html
+    assert (e.flags["planning_min"]["ceiling_ft"], e.flags["planning_min"]["vis_m"]) == (500, 2350)
+    assert any("ON TOP" in x for _, lines in explain_minimum(e) for x in lines)
+    # destination: the increment is named (not 'nothing added')
+    d = _a(fa, "DEST", AirportRole.DESTINATION)
+    html = minima_summary(d)
+    assert "DH + 100 ft" in html and "nothing added" not in html
+
+
+def test_d19_enroute_airport_not_changed_by_q43():
+    """Q43 covers EDTO and destination alternates only. A 60-min en-route airport outside the USA / Canada is planned
+    on its landing minima (Q30), where the inexperienced-captain landing formula already applies: 800 + 750 = 1550 m."""
+    airports, data = base(ENR1=ap("ENR1", apps=[Approach(**ILS27V.__dict__)], uses=("ALTERNATE",)))
+    data["ENR1"] = (data["ENR1"][0], taf("ENR1", "27008KT 9999 BKN030"), "NIL")
+    fa = run(airports, data, enroute_alternates=["ENR1"], enroute_alternate_windows={"ENR1": [60, 120]},
+             commander_category="INEXPERIENCED")
+    pm = _a(fa, "ENR1", AirportRole.ENROUTE_ALTERNATE).flags.get("planning_min") or {}
+    assert pm.get("vis_m") == 1550 and "inexperienced captain minima" in pm.get("description", "")
+    assert "inexperienced captain on top" not in pm.get("description", "")  # no Q43 addition

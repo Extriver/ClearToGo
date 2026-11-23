@@ -6,6 +6,7 @@ The HTML is restricted to the subset supported by Qt's rich-text engine
 
 from __future__ import annotations
 
+import re
 from html import escape
 
 from ..core.enums import AirportRole, CheckCategory, Status, combine_status
@@ -509,7 +510,24 @@ def _minima_summary_raw(a: AirportAssessment) -> str:
         need_c = f"{pm['ceiling_ft']} ft" if pm.get("ceiling_ft") else "not required"
         land = (chosen or {}).get("landing") or [None, None]
         label = table_label(pm.get("table", ""), a.role.name)
-        if a.role.name == "DESTINATION":
+        inexp_link = _src("OMA-10.1.5.2.10-01")
+        # operator 2026-11-23 (Q43): inexperienced captain + 100 ft / + 750 m ON TOP of the alternate / EDTO minimum
+        top = re.search(r"inexperienced captain on top: (\d+) ft / (\d+) m \+(\d+) ft / \+(\d+) m "
+                        r"\(at least (\d+) ft / (\d+) m\) = (\d+) ft / (\d+) m", desc)
+        plan_c, plan_v = (int(top[1]), int(top[2])) if top else (pm.get("ceiling_ft") or 0, pm["vis_m"])
+        if top:
+            need_c = f"{plan_c} ft" if plan_c else "not required"
+        floor = re.search(r"inexperienced captain floor (\d+) ft / (\d+) m( already met)?", desc)
+        if floor:  # alternates (OM-A 10.1.5.2.10, p.342): planning minima, but not below the floor - own line
+            rows.append((f"{n}. Inexperienced captain", f"min {floor[1]} ft", f"min {floor[2]} m",
+                         ("not below " + f"{floor[1]} ft / {floor[2]} m for alternates - "
+                          + ("the planning minimum is already above it, no change" if floor[3] else "minimum raised"))
+                         + f" &nbsp;[{inexp_link}]", ""))
+            n += 1
+        if a.role.name == "DESTINATION" and "inexperienced captain minima" in desc:
+            why = ("inexperienced captain: DH + 100 ft (at least 300 ft), visibility + 750 m (at least 1500 m)"
+                   + (" (ceiling at least DH: USA / Canada)" if pm.get("ceiling_ft") and pm.get("vis_kind") else ""))
+        elif a.role.name == "DESTINATION":
             why = "landing minimum - nothing added" + (" (ceiling at least DH: USA / Canada)"
                                                        if pm.get("ceiling_ft") and pm.get("vis_kind") else "")
         else:
@@ -519,18 +537,26 @@ def _minima_summary_raw(a: AirportAssessment) -> str:
             ref_land = (base or {}).get("landing") or land
             adds = []
             if ref_land[0] is not None and ref_land[1] is not None:
-                if pm.get("ceiling_ft") and pm["ceiling_ft"] != ref_land[0]:
-                    adds.append(f"{pm['ceiling_ft'] - ref_land[0]:+d} ft")
-                if pm["vis_m"] != ref_land[1]:
-                    adds.append(f"{pm['vis_m'] - ref_land[1]:+d} m")
+                if plan_c and plan_c != ref_land[0]:
+                    adds.append(f"{plan_c - ref_land[0]:+d} ft")
+                if plan_v != ref_land[1]:
+                    adds.append(f"{plan_v - ref_land[1]:+d} m")
             if base is not None:
                 why = (f"{label}: uses the {base['approach']} minima ({ref_land[0]} ft / {ref_land[1]} m)"
                        + (f" {' / '.join(adds)}" if adds else ""))
             else:
                 why = f"{' / '.join(adds)}: {label}" if adds else f"{label}: no addition"
         links = " ".join(_src(r) for r in _TABLE_RULES.get(label, []))
-        rows.append((f"{n}. {purpose}", need_c, f"{'RVR' if pm.get('vis_kind') == 'RVR' else 'VIS'} {pm['vis_m']} m",
+        if a.role.name == "DESTINATION" and "inexperienced captain minima" in desc:
+            links = (links + " " + inexp_link).strip()
+        kind = "RVR" if pm.get("vis_kind") == "RVR" else "VIS"
+        rows.append((f"{n}. {purpose}", need_c, f"{kind} {plan_v} m",
                      escape(why) + (f" &nbsp;[{links}]" if links else ""), ""))
+        if top:  # last line = what the TAF must show
+            rows.append((f"{n + 1}. Inexperienced captain",
+                         f"{pm['ceiling_ft']} ft" if pm.get("ceiling_ft") else "not required", f"VIS {pm['vis_m']} m",
+                         f"+{top[3]} ft / +{top[4]} m on top of the planning minimum (at least {top[5]} ft / "
+                         f"{top[6]} m) - operator decision 2026-11-23 &nbsp;[{inexp_link}]", ""))
         if "inexperienced captain" in desc:
             hints.append("Inexperienced captain: the forecast visibility is compared as visibility (no VIS/RVR "
                          "conversion).")

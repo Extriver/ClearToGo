@@ -370,6 +370,8 @@ See git history and `docs/ARCHITECTURE.md`.
   M1/4SM; COR at equal time; blank line inside a TAF; METAR TREND ignored; Canada 1/2+1/2 SM rounding.
 - Open operator questions Q33-Q40 added to the register. Not an operational approval.
 - 2026-11-21: Q33 applied (full lights by default also for the VIS/RVR conversion, unless NOTAM / entered); Q37 applied (captain is a required choice in the Dispatch Flow).
+- 2026-11-23: the inexperienced-captain rule is always shown in 'How the minimum was built' and the Explanation (also when the 300 ft / 1500 m alternate floor changes nothing); destination line names the +100 ft / +750 m increment.
+- 2026-11-23 (Q43): inexperienced captain at EDTO and destination alternates: + 100 ft / + 750 m on top of the planning minimum (min 300 / 1500), own last line in the calculation.
 
 ### Checks -> NOTAM (operator 2026-11-22)
 - In the Checks tab, a 'NOTAM ... to review' item links to that NOTAM: the NOTAMs tab opens, scrolls to it and
