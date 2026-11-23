@@ -3,6 +3,8 @@
 from __future__ import annotations
 
 import hashlib
+import json
+import re
 import shutil
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -26,7 +28,7 @@ from ..core.models import (
     to_json,
 )
 from ..rules.library import default_rules
-from ..rules.rule import Rule, RuleSet
+from ..rules.rule import Rule, RuleSet, parameter_problems
 from .database import Database
 from .orm import (
     AircraftTypeRow,
@@ -146,6 +148,25 @@ def rule_to_dict(rule: Rule) -> dict[str, Any]:
         "verification_status": rule.verification_status.value,
         "required_information": rule.required_information, "is_active": rule.is_active, "notes": rule.notes,
     }
+
+
+def rule_problems(rule: Rule) -> list[str]:
+    """Why a rule cannot be stored (empty list = acceptable). Checked where the rule is written, not only in the
+    edit form, so no caller can store a rule the engine cannot read safely."""
+    reference = next((r.parameters for r in default_rules() if r.rule_id == rule.rule_id), None)
+    out = parameter_problems(rule.parameters, reference)
+    if rule.verification_status == VerificationStatus.VERIFIED and not (
+            rule.source_document.strip() and rule.revision.strip() and (rule.chapter.strip() or rule.section.strip())):
+        out.append("A rule can only be marked VERIFIED when source document, chapter/section and revision are "
+                   "recorded.")
+    return out
+
+
+def _canonical(d: Optional[dict[str, Any]]) -> str:
+    return json.dumps(d, sort_keys=True, default=str)
+
+
+_ICAO = re.compile(r"[A-Z0-9]{4}", re.ASCII)
 
 
 def _apply_rule_dict(row: RuleRow, d: dict[str, Any]) -> None:
@@ -309,7 +330,7 @@ class Repository:
     def save_airport_header(self, a: AirportInfo) -> None:
         """Create or update the airport's identification / region fields only - runways, approaches, charts and
         OM-A data are left untouched."""
-        if len(a.icao.strip()) != 4 or not a.icao.strip().isalnum():
+        if not _ICAO.fullmatch(a.icao.strip().upper()):  # ASCII letters / digits only (no look-alike characters)
             raise ValueError(f"'{a.icao}' is not a 4-character ICAO code.")
         with self.db.session() as s:
             row = s.scalars(select(AirportRow).where(AirportRow.icao == a.icao.upper())).first()
@@ -509,11 +530,39 @@ class Repository:
             return [rule_to_domain(r) for r in s.scalars(select(RuleRow).order_by(RuleRow.rule_id))]
 
     def load_ruleset(self) -> RuleSet:
-        return RuleSet(self.list_rules())
+        return RuleSet(self.list_rules(), warnings=self.rule_integrity_issues())
+
+    def rule_integrity_issues(self) -> list[str]:
+        """Rules whose stored content is not the content of their last recorded change.
+
+        Every change made through the application (rule editor, built-in library sync) writes the new content to
+        the rule history. A rule that differs from its last history entry - or has none - was changed in the
+        database file directly, without a reason or a trace. This is tamper EVIDENCE for ordinary edits only: someone
+        who rewrites the history as well is not detected (the database is a local file the user can write)."""
+        issues: list[str] = []
+        with self.db.session() as s:
+            last: dict[str, Optional[dict]] = {}
+            for h in s.scalars(select(RuleHistoryRow).order_by(RuleHistoryRow.changed_at, RuleHistoryRow.id)):
+                last[h.rule_id] = h.after
+            for row in s.scalars(select(RuleRow).order_by(RuleRow.rule_id)):
+                if row.rule_id not in last or not isinstance(last[row.rule_id], dict):
+                    issues.append(f"{row.rule_id}: no change history (rule not created by the application)")
+                    continue
+                recorded = last[row.rule_id]
+                current = rule_to_dict(rule_to_domain(row))
+                changed = sorted(k for k in recorded
+                                 if k != "rule_id" and _canonical({"v": current.get(k)}) != _canonical({"v": recorded[k]}))
+                if changed:
+                    issues.append(f"{row.rule_id}: {', '.join(changed)} changed outside the application "
+                                  "(no history entry)")
+        return issues
 
     def update_rule(self, rule: Rule, reason: str) -> None:
         if not reason.strip():
             raise ValueError("A reason for the change is required (audit trail).")
+        problems = rule_problems(rule)
+        if problems:
+            raise ValueError("Rule not saved: " + "; ".join(problems))
         with self.db.session() as s:
             row = s.scalars(select(RuleRow).where(RuleRow.rule_id == rule.rule_id)).first()
             new = rule_to_dict(rule)
@@ -659,7 +708,8 @@ class Repository:
         if len(q) < 2:
             return []
         with self.db.session() as s:
-            stmt = select(OmaPageRow).where(OmaPageRow.text.ilike(f"%{q}%"))
+            # autoescape: '%' and '_' typed by the user are searched literally, not as wildcards
+            stmt = select(OmaPageRow).where(OmaPageRow.text.icontains(q, autoescape=True))
             if doc_id is not None:
                 stmt = stmt.where(OmaPageRow.document_id == doc_id)
             rows = s.scalars(stmt.order_by(OmaPageRow.document_id, OmaPageRow.page_no).limit(limit)).all()

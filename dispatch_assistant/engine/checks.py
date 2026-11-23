@@ -423,7 +423,12 @@ def _crosswind_limit(ctx: AirportContext, rwycc: str) -> tuple[Optional[float], 
         limit, src = ac.max_crosswind_kt, f"aircraft database ({'DEMO' if ac.is_demo else ac.data_source})"
     if limit is not None and ctx.flight.commander_inexperienced:
         cap = ctx.rules.param(R_INEXP, "max_crosswind_kt", 25)
-        if cap is not None and cap < limit:
+        if isinstance(cap, bool) or not isinstance(cap, (int, float)) or cap != cap:
+            # the cap is in the rule but is not a number (empty / text): the limit for this captain is unknown.
+            # It was skipped before, so the higher aircraft limit applied (security test 2026-11-23).
+            return None, (f"Inexperienced captain: crosswind limit (rule {R_INEXP}, max_crosswind_kt) is not a "
+                          "number - crosswind limit unknown.")
+        if cap < limit:
             limit, src = float(cap), src + f"; inexperienced captain max {cap} kt (OM-A 10.1.5.2.10)"
     return limit, src
 
@@ -519,7 +524,8 @@ def check_wind(ctx: AirportContext) -> CheckResult:
     limit, src = _crosswind_limit(ctx, rwycc)
     if ac is None or limit is None:
         r.status = Status.UNKNOWN
-        r.reasons.append("Crosswind limit for the aircraft type unknown.")
+        r.reasons.append(src if ac is not None and limit is None and src.startswith("Inexperienced")
+                         else "Crosswind limit for the aircraft type unknown.")
         r.missing_info.append("Crosswind limits for the aircraft type.")
         return r
     if not ctx.usable_runways:

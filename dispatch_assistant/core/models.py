@@ -146,6 +146,8 @@ class ChartMinima:
             out.append("aircraft category must be A, B, C or D")
         for name in ("da_ft", "dh_ft", "mda_ft", "mdh_ft"):
             v = getattr(self, name)
+            if v is not None and (isinstance(v, bool) or not isinstance(v, int)):
+                return [f"{name.split('_')[0].upper()} must be a whole number of feet"]  # not comparable below
             if v is not None and not (0 <= v <= 20000):
                 out.append(f"{name.split('_')[0].upper()} {v} ft out of range")
         if self.dh_ft is not None and self.mdh_ft is not None:

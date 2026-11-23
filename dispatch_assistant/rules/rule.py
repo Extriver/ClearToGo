@@ -8,6 +8,7 @@ values (which come from the OM-A / regulations) out of the code.
 
 from __future__ import annotations
 
+import math
 from dataclasses import dataclass, field
 from datetime import date
 from typing import Any, Iterable, Optional
@@ -54,12 +55,75 @@ class Rule:
         return "ALL" in self.jurisdictions or jurisdiction.upper() in (j.upper() for j in self.jurisdictions)
 
 
-class RuleSet:
-    """Collection of rules; records which rules were consulted during an assessment."""
+def clean_parameters(value: Any, path: str = "") -> tuple[Any, list[str]]:
+    """(value with every NaN / Infinity replaced by None, paths of the replaced values).
 
-    def __init__(self, rules: Iterable[Rule]):
+    NaN compares False with everything, so a NaN limit or increment would let every comparison pass (security test
+    2026-11-23: a NaN ceiling increment turned an INVALID alternate into VALID). A value that is not a real number
+    is a MISSING value (SYS-001), never a limit."""
+    if isinstance(value, float) and not math.isfinite(value):
+        return None, [path or "(value)"]
+    if isinstance(value, dict):
+        out, bad = {}, []
+        for k, v in value.items():
+            out[k], b = clean_parameters(v, f"{path}.{k}" if path else str(k))
+            bad += b
+        return out, bad
+    if isinstance(value, list):
+        items = [clean_parameters(v, f"{path}[{i}]") for i, v in enumerate(value)]
+        return [v for v, _ in items], [b for _, bs in items for b in bs]
+    return value, []
+
+
+def _kind(v: Any) -> str:
+    if v is None:
+        return "none"
+    if isinstance(v, bool):
+        return "true/false"
+    if isinstance(v, (int, float)):
+        return "number"
+    if isinstance(v, str):
+        return "text"
+    return "list" if isinstance(v, list) else "table" if isinstance(v, dict) else type(v).__name__
+
+
+def parameter_problems(params: Any, reference: Optional[dict] = None, path: str = "") -> list[str]:
+    """Why ``params`` cannot be stored as rule parameters (empty list = acceptable).
+
+    * must be a JSON object; NaN / Infinity are refused anywhere;
+    * where the built-in definition of the rule (``reference``) has a value of another kind for the same key
+      (number / text / list / table / true-false), the entry is refused - e.g. text where the engine reads a number.
+      An empty value (null) is accepted: the engine treats it as missing information."""
+    if not path and not isinstance(params, dict):
+        return ["Parameters must be a JSON object."]
+    out = [f"{p}: NaN / Infinity is not a value" for p in clean_parameters(params, path)[1]] if not path else []
+    if isinstance(params, dict) and isinstance(reference, dict):
+        for k, v in params.items():
+            if k not in reference or v is None or reference[k] is None:
+                continue
+            here = f"{path}.{k}" if path else str(k)
+            if _kind(v) != _kind(reference[k]):
+                out.append(f"{here}: {_kind(v)} entered where the rule holds a {_kind(reference[k])}")
+            elif isinstance(v, dict):
+                out += parameter_problems(v, reference[k], here)
+    return out
+
+
+class RuleSet:
+    """Collection of rules; records which rules were consulted during an assessment.
+
+    ``warnings``: integrity problems of the rule base (e.g. a rule changed outside the application). They are
+    printed on every assessment made with this rule set."""
+
+    def __init__(self, rules: Iterable[Rule], warnings: Optional[Iterable[str]] = None):
         self._rules: dict[str, Rule] = {r.rule_id: r for r in rules}
         self.used: list[str] = []
+        self.warnings: list[str] = list(warnings or [])
+        for r in self._rules.values():
+            r.parameters, bad = clean_parameters(r.parameters)
+            if bad:
+                self.warnings.append(f"{r.rule_id}: parameter {', '.join(bad)} is not a number (NaN / Infinity) - "
+                                     "treated as missing")
 
     def __contains__(self, rule_id: str) -> bool:
         return rule_id in self._rules

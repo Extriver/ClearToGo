@@ -101,6 +101,9 @@ def parse_pdf(path: Path, family: Optional[str] = None) -> list[ApprovalEntry]:
     import pymupdf
 
     doc = pymupdf.open(str(path))
+    if not doc.is_pdf:  # PyMuPDF opens HTML / XML / images by their content, whatever the file name
+        doc.close()
+        raise ValueError("The file is not a PDF document.")
     entries: list[ApprovalEntry] = []
     for page in doc:
         spans = []

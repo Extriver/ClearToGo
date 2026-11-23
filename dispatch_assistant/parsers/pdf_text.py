@@ -25,6 +25,8 @@ def pdf_text(path: str | Path) -> str:
     except Exception as exc:  # noqa: BLE001 - any open failure is reported to the dispatcher
         raise PdfTextError(f"Could not open the PDF: {exc}") from exc
     try:
+        if not doc.is_pdf:  # PyMuPDF opens HTML / XML / e-books / images by their content, whatever the file name
+            raise PdfTextError("The file is not a PDF document.")
         if doc.needs_pass:
             raise PdfTextError("The PDF is password protected.")
         pages = [page.get_text("text", sort=True) for page in doc]  # sort: reading order top-left -> bottom-right

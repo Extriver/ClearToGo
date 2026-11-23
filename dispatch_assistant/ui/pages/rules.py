@@ -10,6 +10,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QComboBox, QLabel, QMessageBox, QPushButton, QSplitter, QTextBrowser, QVBoxLayout, QWidget
 
 from ...core.enums import RuleSourceType, Severity, VerificationStatus
+from ... import palette
 from ...palette import resolve
 from ..widgets import FieldSpec, FormDialog, fill_table, hbox, make_table, page_header
 
@@ -36,13 +37,19 @@ EDIT_FIELDS = [
 ]
 
 
-def _validate(v: dict):
+def _validate(v: dict, rule_id: str = ""):
     try:
         params = json.loads(v["parameters"] or "{}")
         if not isinstance(params, dict):
             return "Parameters must be a JSON object."
     except json.JSONDecodeError as exc:
         return f"Parameters are not valid JSON: {exc}"
+    from ...rules import default_rules
+    from ...rules.rule import parameter_problems
+    reference = next((r.parameters for r in default_rules() if r.rule_id == rule_id), None)
+    problems = parameter_problems(params, reference)  # the same check is enforced when the rule is stored
+    if problems:
+        return "Parameters: " + "; ".join(problems)
     if v.get("effective_date"):
         try:
             date.fromisoformat(v["effective_date"])
@@ -73,6 +80,11 @@ class RulesPage(QWidget):
         edit.setObjectName("Primary")
         edit.clicked.connect(self._edit)
         lay.addLayout(hbox(QLabel("Verification status"), self.filter, None, edit))
+        self.integrity = QLabel("")  # rules changed outside the application (Repository.rule_integrity_issues)
+        self.integrity.setWordWrap(True)
+        self.integrity.setTextFormat(Qt.TextFormat.PlainText)
+        self.integrity.hide()
+        lay.addWidget(self.integrity)
         split = QSplitter(Qt.Orientation.Vertical)
         self.table = make_table(["Rule ID", "Title", "Source type", "Category", "Verification", "Active",
                                  "Reference", "Revision", "Implemented by"])
@@ -94,6 +106,13 @@ class RulesPage(QWidget):
                                  "yes" if r.is_active else "NO", r.reference, r.revision or "-", r.logic_ref]
                                 for r in self.rules])
         self.detail.clear()
+        issues = self.services.repo.rule_integrity_issues()
+        self.integrity.setStyleSheet(f"color:{palette.c('invalid')}; font-weight:600; padding:4px 0;")
+        self.integrity.setText("RULE BASE WARNING - changed outside the application, check against the OM-A and save "
+                               "the rule again (with a reason) to confirm it:" + chr(10) + chr(10).join(issues))
+        self.integrity.setVisible(bool(issues))
+        if hasattr(self.main, "refresh_integrity"):  # the top banner follows at once when a rule is confirmed
+            self.main.refresh_integrity()
 
     def _current(self):
         r = self.table.currentRow()
@@ -135,7 +154,8 @@ class RulesPage(QWidget):
             "verification_status": r.verification_status.value, "required_information": r.required_information,
             "is_active": r.is_active, "notes": r.notes, "reason": "",
         }
-        d = FormDialog(f"Edit rule {r.rule_id}", EDIT_FIELDS, vals, self, validator=_validate,
+        d = FormDialog(f"Edit rule {r.rule_id}", EDIT_FIELDS, vals, self,
+                       validator=lambda v: _validate(v, r.rule_id),
                        note="Changes are recorded in the rule history. Only mark a rule VERIFIED after checking it "
                             "against the approved documentation.")
         if not d.exec():

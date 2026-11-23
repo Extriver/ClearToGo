@@ -38,7 +38,10 @@ def region_defaults(region: str) -> tuple[str, str]:
     return REGION_DEFAULTS.get((region or "").upper(), ("M", "M"))
 
 
-_FRACTION = re.compile(r"^(?:(\d+)\s+)?(\d+)\s*/\s*(\d+)$")
+# ASCII digits only, bounded length: 'inf', '1e999', '5_5_0', '+550', non-Latin digits and very long digit strings
+# are not numbers here (security test 2026-11-23: they gave 0 m / infinite minima or an unhandled error).
+_FRACTION = re.compile(r"^(?:(\d{1,3})\s+)?(\d{1,3})\s*/\s*(\d{1,3})$", re.ASCII)
+_DECIMAL = re.compile(r"^\d{1,7}(?:\.\d{1,4})?$", re.ASCII)
 
 
 def parse_number(text: str) -> Optional[float]:
@@ -52,11 +55,7 @@ def parse_number(text: str) -> Optional[float]:
         if int(den) == 0:
             return None
         return float(int(whole or 0) + Fraction(int(num), int(den)))
-    try:
-        v = float(t)
-    except ValueError:
-        return None
-    return v if v >= 0 else None
+    return float(t) if _DECIMAL.match(t) else None
 
 
 def to_metres(value: float, unit: str) -> Optional[int]:
@@ -91,13 +90,14 @@ def make_visibility(kind: str, value_text: str, unit: str) -> Optional[Visibilit
     if "/" in value_text and (unit or "").upper() != "SM":  # fractions are statute miles only
         return None
     m = to_metres(v, unit)
-    if m is None:
+    if m is None or m <= 0:  # a minimum of 0 m ('0', '0.4', '0/1') is never published: refused, not stored
         return None
     prefix = "RVR " if kind == "RVR" else ""
     return Visibility(kind, m, f"{prefix}{value_text.strip()} {unit.upper()}")
 
 
-_ENTRY = re.compile(r"^(?P<rvr>RVR|R)?\s*(?P<val>\d+(?:\.\d+)?|\d+\s+\d+/\d+|\d+/\d+)\s*(?P<unit>M|KM|SM|FT)?$")
+_ENTRY = re.compile(r"^(?P<rvr>RVR|R)?\s*(?P<val>\d{1,7}(?:\.\d{1,4})?|\d{1,3}\s+\d{1,3}/\d{1,3}|\d{1,3}/\d{1,3})"
+                    r"\s*(?P<unit>M|KM|SM|FT)?$", re.ASCII)
 
 # Plain numbers above this are not a statute-mile visibility minimum (US / Canadian charts stop at 5 SM).
 MAX_PLAIN_SM = 10
@@ -169,7 +169,8 @@ def split_minimum(text: str, default_vis_unit: str = "M", default_rvr_unit: str 
     return out
 
 
-_HEIGHT = re.compile(r"^(?:(?:DA|DH|MDA|MDH|DA\(H\)|MDA\(H\))\s*)?(?P<a>\d+)\s*'?\s*(?:\(\s*(?P<h>\d+)\s*'?\s*\))?\s*(?:FT)?$")
+_HEIGHT = re.compile(r"^(?:(?:DA|DH|MDA|MDH|DA\(H\)|MDA\(H\))\s*)?(?P<a>\d{1,5})\s*'?\s*(?:\(\s*(?P<h>\d{1,5})\s*'?\s*\))?"
+                     r"\s*(?:FT)?$", re.ASCII)
 
 
 def parse_height(text: str) -> Optional[tuple[int, Optional[int]]]:

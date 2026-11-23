@@ -40,6 +40,11 @@ def test_rule_update_records_history(repo):
     r.verification_status = VerificationStatus.VERIFIED
     with pytest.raises(ValueError):
         repo.update_rule(r, "")
+    if not (r.source_document and r.revision and (r.chapter or r.section)):
+        # VERIFIED needs full references, now enforced in the repository too (security test 2026-11-23, PT-03)
+        with pytest.raises(ValueError, match="VERIFIED"):
+            repo.update_rule(r, "test change")
+        r.source_document, r.section, r.revision = "TEST DOCUMENT (FICTIONAL)", "1.2.3", "Rev 0"
     repo.update_rule(r, "test change")
     hist = repo.rule_history("OPR-WX-001")
     assert hist[0].change_type == "MODIFIED" and hist[0].before["parameters"]["metar_no_trend_validity_min"] == 60
