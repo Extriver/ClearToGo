@@ -60,6 +60,7 @@ RNPV = Approach("27", "RNP", "RNP 27", 500, 2000, [], False, "NPA", vis_kind="VI
 U27 = Approach("27", "ILS", "ILS 27", 200, 805, [], True, "CAT I", vis_kind="VIS", vis_text="1/2 SM")
 U09 = Approach("09", "ILS", "ILS 09", 250, 1207, [], True, "CAT I", vis_kind="VIS", vis_text="3/4 SM")
 C36 = Approach("36", "ILS", "ILS 36", 200, 805, [], True, "CAT I", vis_kind="VIS", vis_text="1/2 SM")
+U27H = Approach("27", "ILS", "ILS 27", 300, 1207, [], True, "CAT I", vis_kind="VIS", vis_text="3/4 SM")
 
 
 CASES = [
@@ -77,11 +78,14 @@ CASES = [
     ("caai-cat1-1400", "ALT1", [ILSH, RNPH], "27008KT 1400 BKN005", {}, V, 500, 2000),
     ("caai-cat1-1300", "ALT1", [ILSH, RNPH], "27008KT 1300 BKN005", {}, I, 500, 2000),
     ("caai-cat1-bkn004", "ALT1", [ILSH, RNPH], "27008KT 1400 BKN004", {}, I, 500, 2000),
-    # same with an inexperienced captain (operator 2026-11-23, Q43): + 100 ft / + 750 m on top -> 600 ft / 2750 m,
-    # compared as visibility (p.342 no conversion)
-    ("caai-cat1-inexp-2750", "ALT1", [ILSH, RNPH], "27008KT 2750 BKN006", {"inexp": True}, V, 600, 2750),
-    ("caai-cat1-inexp-2700", "ALT1", [ILSH, RNPH], "27008KT 2700 BKN006", {"inexp": True}, I, 600, 2750),
-    ("caai-cat1-inexp-bkn005", "ALT1", [ILSH, RNPH], "27008KT 2750 BKN005", {"inexp": True}, I, 600, 2750),
+    # inexperienced captain (procedure 2026-11-24): captain's minimum first (not below 300 ft / 1500 m), then the row:
+    # CAT I row -> NPA 500 / 2000 (already above 300 / 1500), no addition -> 500 ft / 2000 m compared as visibility
+    ("caai-cat1-inexp-2000", "ALT1", [ILSH, RNPH], "27008KT 2000 BKN005", {"inexp": True}, V, 500, 2000),
+    ("caai-cat1-inexp-1900", "ALT1", [ILSH, RNPH], "27008KT 1900 BKN005", {"inexp": True}, I, 500, 2000),
+    ("caai-cat1-inexp-bkn004", "ALT1", [ILSH, RNPH], "27008KT 2000 BKN004", {"inexp": True}, I, 500, 2000),
+    # NPA row: captain 500 / 2000, then + 200 ft / + 1000 m -> 700 ft / 3000 m as visibility (no conversion credit)
+    ("caai-npa-inexp-3000", "ALT1", [RNPH], "27008KT 3000 BKN007", {"inexp": True}, V, 700, 3000),
+    ("caai-npa-inexp-2900", "ALT1", [RNPH], "27008KT 2900 BKN007", {"inexp": True}, I, 700, 3000),
     # CAAI NPA: RVR 2000+1000 = 3000, MDH 500+200 = 700; HI: 2000 m = 3000 passes, 1900 = 2850 fails
     ("caai-npa-2000", "ALT1", [RNPH], "27008KT 2000 BKN007", {}, V, 700, 3000),
     ("caai-npa-1900", "ALT1", [RNPH], "27008KT 1900 BKN007", {}, I, 700, 3000),
@@ -96,15 +100,16 @@ CASES = [
     # EDTO NPA, chart VIS 2000: 900 ft / 3500 m
     ("edto-npa-3500", "ALT1", [RNPV], "27008KT 3500 BKN009", {"edto": True}, V, 900, 3500),
     ("edto-npa-3400", "ALT1", [RNPV], "27008KT 3400 BKN009", {"edto": True}, I, 900, 3500),
-    # EDTO + inexperienced (Q43): EDTO 400 ft / 550+800 = 1350 m, then + 100 ft / + 750 m = 500 ft / 2100 m (VIS)
-    ("edto-inexp-2100", "ALT1", [ILS], "27008KT 2100 BKN005", {"edto": True, "inexp": True}, V, 500, 2100),
-    ("edto-inexp-2000", "ALT1", [ILS], "27008KT 2000 BKN005", {"edto": True, "inexp": True}, I, 500, 2100),
-    ("edto-inexp-bkn004", "ALT1", [ILS], "27008KT 2100 BKN004", {"edto": True, "inexp": True}, I, 500, 2100),
-    # EDTO + Canada (two precision, separate runways) + inexperienced: 600 ft / 2410 m + 100 / + 750 = 700 / 3160
-    ("edto-can-inexp", "ALT1", [U27, C36], "36008KT 3SM BKN007",
-     {"country": "CA", "edto": True, "inexp": True, "rwys": R4}, V, 700, 3160),
-    ("edto-can-inexp-bkn006", "ALT1", [U27, C36], "36008KT 3SM BKN006",
-     {"country": "CA", "edto": True, "inexp": True, "rwys": R4}, I, 700, 3160),
+    # EDTO + inexperienced (procedure 2026-11-24, example 6): captain 300 ft / 1500 m first, then EDTO + 200 / + 800
+    # -> 500 ft / 2300 m (visibility)
+    ("edto-inexp-2300", "ALT1", [ILS], "27008KT 2300 BKN005", {"edto": True, "inexp": True}, V, 500, 2300),
+    ("edto-inexp-2200", "ALT1", [ILS], "27008KT 2200 BKN005", {"edto": True, "inexp": True}, I, 500, 2300),
+    ("edto-inexp-bkn004", "ALT1", [ILS], "27008KT 2300 BKN004", {"edto": True, "inexp": True}, I, 500, 2300),
+    # Canadian EDTO airport + inexperienced (example 10 pattern): captain 300 / 1500, EDTO only -> 500 ft / 2300 m
+    ("edto-can-inexp", "ALT1", [U27, C36], "36008KT 1 1/2SM BKN005",
+     {"country": "CA", "edto": True, "inexp": True, "rwys": R4}, V, 500, 2300),
+    ("edto-can-inexp-bkn004", "ALT1", [U27, C36], "36008KT 1 1/2SM BKN004",
+     {"country": "CA", "edto": True, "inexp": True, "rwys": R4}, I, 500, 2300),
     # USA one facility: 600 ft / 805+1600 = 2405 m; 1 1/2 SM (2414) passes, 1 1/4 SM (2012) fails
     ("usa-1fac-1.5sm", "ALT1", [U27], "27008KT 1 1/2SM OVC006", {"country": "US"}, V, 600, 2405),
     ("usa-1fac-1.25sm", "ALT1", [U27], "27008KT 1 1/4SM OVC006", {"country": "US"}, I, 600, 2405),
@@ -123,13 +128,16 @@ CASES = [
     ("can-2p-1sm", "ALT1", [U27, C36], "36008KT 1SM BKN004", {"country": "CA", "rwys": R4}, V, 400, 1609),
     ("can-2p-3/4sm", "ALT1", [U27, C36], "36008KT 3/4SM BKN004", {"country": "CA", "rwys": R4}, I, 400, 1609),
     ("can-2p-bkn003", "ALT1", [U27, C36], "36008KT 1SM BKN003", {"country": "CA", "rwys": R4}, I, 400, 1609),
-    # EDTO + Canada stacked: EDTO 400 ft / 805+800 = 1605 m; Canada one precision: max(600, 700) / max(3219, 3214)
-    ("edto-can-bkn007", "ALT1", [U27], "27008KT 2SM BKN007", {"country": "CA", "edto": True}, V, 700, 3219),
-    ("edto-can-bkn006", "ALT1", [U27], "27008KT 2SM BKN006", {"country": "CA", "edto": True}, I, 700, 3219),
-    # EDTO + USA stacked: EDTO 400 ft / 1605 m; USA one facility + 400 / + 1600 = 800 ft / 3205 m
-    ("edto-usa-2sm", "ALT1", [U27], "27008KT 2SM BKN008", {"country": "US", "edto": True}, V, 800, 3205),
-    ("edto-usa-bkn007", "ALT1", [U27], "27008KT 3SM BKN007", {"country": "US", "edto": True}, I, 800, 3205),
-    ("edto-usa-1.75sm", "ALT1", [U27], "27008KT 1 3/4SM BKN008", {"country": "US", "edto": True}, I, 800, 3205),
+    # Canadian / US EDTO airport: EDTO increment only, no national table (procedure 2026-11-24, example 9):
+    # 200 + 200 = 400 ft, 805 + 800 = 1605 m; 1 SM (1609 m) meets it, 3/4 SM (1207 m) does not
+    ("edto-can-1sm", "ALT1", [U27], "27008KT 1SM BKN004", {"country": "CA", "edto": True}, V, 400, 1605),
+    ("edto-can-bkn003", "ALT1", [U27], "27008KT 1SM BKN003", {"country": "CA", "edto": True}, I, 400, 1605),
+    ("edto-usa-1sm", "ALT1", [U27], "27008KT 1SM BKN004", {"country": "US", "edto": True}, V, 400, 1605),
+    ("edto-usa-3/4sm", "ALT1", [U27], "27008KT 3/4SM BKN004", {"country": "US", "edto": True}, I, 400, 1605),
+    # Canada two precision, separate runways - the HIGHER approach (example 4): 300 ft / 3/4 SM and 200 ft / 1/2 SM
+    # -> 300 + 200 = 500 ft, 3/4 + 1/2 = 1 1/4 SM (2012 m); above 400-1, so 500 ft / 2012 m
+    ("can-ex4-1.25sm", "ALT1", [U27H, C36], "36008KT 1 1/4SM BKN005", {"country": "CA", "rwys": R4}, V, 500, 2012),
+    ("can-ex4-1sm", "ALT1", [U27H, C36], "36008KT 1SM BKN005", {"country": "CA", "rwys": R4}, I, 500, 2012),
     # USA destination, precision: ceiling at or above DH (p.343) - OVC002 passes, OVC001 fails
     ("usa-dest-ovc002", "DEST", [U27], "27008KT 1SM OVC002", {"country": "US"}, V, 200, 805),
     ("usa-dest-ovc001", "DEST", [U27], "27008KT 1SM OVC001", {"country": "US"}, I, 200, 805),
@@ -170,3 +178,37 @@ def test_independent_closures_are_invalid(e_text, q):
     n = f"A0001/26 NOTAMN\nQ) XXXX/{q}/IV/NBO/A/000/999/\nA) DEST B) {s:%y%m%d%H%M} C) {e:%y%m%d%H%M}\nE) {e_text}"
     *_, a = assess("DEST", [ILS, RNPV], "27008KT 9999 BKN040", notam=n)
     assert a.status == I
+
+
+# ------------------------------------------------------------------ duty manager involvement (procedure 2026-11-24 s.4)
+
+def _mgr(body, apps=(ILSV,), **kw):
+    """EDTO alternate, ILS 200 ft / VIS 800 m -> final minimum 400 ft / 1600 m; manager alert switched ON."""
+    over = {"ALT1": ap("ALT1", apps=[Approach(**a.__dict__) for a in apps])}
+    airports, data = base(**over)
+    data["ALT1"] = (data["ALT1"][0], taf("ALT1", body), "NIL")
+    fa = run(airports, data, registration_override="4X-ABI", edto=True, edto_diversion_time_min=110,
+             edto_alternates=["ALT1"], edto_eep=ETD + timedelta(minutes=60), edto_exp=ETD + timedelta(minutes=120),
+             edto_alternate_windows={"ALT1": [60, 120]}, manager=True, **kw)
+    w = next(x for x in fa.airports if x.role == AirportRole.EDTO_ALTERNATE).check(CheckCategory.WEATHER)
+    return w.status, [r for r in w.reasons if r.startswith("Duty manager")]
+
+
+@pytest.mark.parametrize("body,expect", [
+    ("27008KT 9999 BKN006", ["ceiling 600 ft is only 200 ft above"]),   # 400 + 200: at the margin -> manager
+    ("27008KT 9999 BKN007", []),                                         # 300 ft above -> no manager
+    ("27008KT 2000 BKN030", ["visibility 2000 m is only 400 m above"]),  # 1600 + 402 (1/4 SM): within
+    ("27008KT 2100 BKN030", []),                                         # 500 m above -> no manager
+    ("27008KT 1600 BKN004", ["ceiling 400 ft is only 0 ft", "visibility 1600 m is only 0 m"]),  # exactly at minima
+    ("27008KT 9999 BKN030 -FZRA", ["freezing"]),                         # FZRA even light
+    ("27008KT 9999 BKN030 FZFG", ["freezing"]),
+])
+def test_manager_involvement_thresholds(body, expect):
+    st, items = _mgr(body)
+    assert len(items) == len(expect) and all(any(e in i for i in items) for e in expect), items
+    assert st == (Status.CONDITIONAL if expect else V)  # an item to check, never INVALID by itself
+
+
+def test_manager_not_raised_when_below_minimum():
+    st, items = _mgr("27008KT 1500 BKN004")  # below 1600 m: NOT SUITABLE, the manager margin does not apply
+    assert st == I and not items

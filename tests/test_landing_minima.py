@@ -12,7 +12,7 @@ from dispatch_assistant.rules import RuleSet, default_rules
 
 from test_oma_rules import NOW, ap, base, chk, run, taf
 
-RULES = RuleSet(default_rules())
+RULES = RuleSet([r for r in default_rules() if r.rule_id != "OPR-MGR-001"])
 
 
 def lm(ap_, outages=None, cat="C"):

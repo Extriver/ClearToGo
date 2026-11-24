@@ -63,7 +63,13 @@ def metar(icao, body):
 GOOD = "27008KT 9999 SCT040"
 
 
-def run(airports, data, aircraft="A320", alternates=("ALT1",), registration_override=None, **fk):
+def rules_for_tests(manager=False):
+    """Default rules; the duty-manager alert (OPR-MGR-001, procedure 2026-11-24) is left out unless asked for - these
+    tests check minima arithmetic at the exact boundary, where the alert would add a 'to check' item."""
+    return RuleSet([r for r in default_rules() if manager or r.rule_id != "OPR-MGR-001"])
+
+
+def run(airports, data, aircraft="A320", alternates=("ALT1",), registration_override=None, manager=False, **fk):
     fk.setdefault("commander_category", "EXPERIENCED")
     reg = registration_override or ("4X-ABF" if aircraft == "A320" else "4X-ABF")
     fl = Flight("T1", ETD.date(), "DEPA", "DEST", list(alternates), registration=reg, aircraft_type=aircraft,
@@ -73,7 +79,7 @@ def run(airports, data, aircraft="A320", alternates=("ALT1",), registration_over
         ac = AircraftType(**{**ac.__dict__, "max_tailwind_kt": 10})
     inputs = {k: AirportDataInput(k, metar_raw=m, taf_raw=t, notam_raw=n, entered_at=NOW) for k, (m, t, n) in data.items()}
     lookup = {a.icao: a for a in airports}
-    return assess_flight(fl, lookup.get, ac, inputs, RuleSet(default_rules()), now=NOW)
+    return assess_flight(fl, lookup.get, ac, inputs, rules_for_tests(manager), now=NOW)
 
 
 def chk(fa, icao, cat, role=None):
@@ -319,7 +325,7 @@ def test_a320_fcom_tailwind_per_registration(reg, dep_tw, expect_dep, dest_tw, e
     fl = Flight("T1", ETD.date(), "DEPA", "DEST", ["ALT1"], registration=reg, aircraft_type="A320", etd=ETD,
                 eta=ETA, commander_category="EXPERIENCED", alternate_times_min={"ALT1": 30})
     inputs = {k: AirportDataInput(k, m, t, n, entered_at=NOW) for k, (m, t, n) in data.items()}
-    fa = assess_flight(fl, {a.icao: a for a in airports}.get, AC["A320"], inputs, RuleSet(default_rules()), now=NOW)
+    fa = assess_flight(fl, {a.icao: a for a in airports}.get, AC["A320"], inputs, rules_for_tests(), now=NOW)
     assert next(a for a in fa.airports if a.icao == "DEPA").check(CheckCategory.WIND).status == expect_dep
     assert next(a for a in fa.airports if a.icao == "DEST").check(CheckCategory.WIND).status == expect_dest
 
@@ -506,7 +512,7 @@ def _edto_unknown_airport(minima, taf_body, metar_raw="", rwy_line="08/26  11052
     ac = AC["A320"]
     ac = AircraftType(**{**ac.__dict__, "max_tailwind_kt": 10})
     lookup = {a.icao: a for a in airports}
-    return assess_flight(fa.flight, lookup.get, ac, inputs, RuleSet(default_rules()), now=NOW)
+    return assess_flight(fa.flight, lookup.get, ac, inputs, rules_for_tests(), now=NOW)
 
 
 def test_edto_planned_approach_entered_without_airport_db():
@@ -740,7 +746,7 @@ def test_alternate_window_follows_arrival():
     fl = fa.flight
     fl.alternate_times_min = {}
     inputs = {k: AirportDataInput(k, m, t, n, entered_at=NOW) for k, (m, t, n) in data.items()}
-    fa = assess_flight(fl, {a.icao: a for a in airports}.get, AC["A320"], inputs, RuleSet(default_rules()), now=NOW)
+    fa = assess_flight(fl, {a.icao: a for a in airports}.get, AC["A320"], inputs, rules_for_tests(), now=NOW)
     a = next(x for x in fa.airports if x.icao == "ALT1")
     assert a.window_start == ETA - timedelta(hours=1) and a.window_end == ETA + timedelta(hours=1)
     assert any("STA" in n for c in a.checks for n in c.details)

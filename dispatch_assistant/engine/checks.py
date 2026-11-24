@@ -1028,6 +1028,7 @@ def check_weather(ctx: AirportContext) -> CheckResult:
         r.details.append(f"Planning minima ({mres.table}): {low.description}")
 
     sig_codes = set(ctx.rules.param("DEMO-WX-008", "codes", []) or [])
+    chosen_opt = None  # minima option finally used (after the forecast comparison)
 
     # ---- METAR
     use_metar = False
@@ -1090,6 +1091,7 @@ def check_weather(ctx: AirportContext) -> CheckResult:
             ctx.flags["note1_groups"] = list(best[5])  # checked at flight level against the filed alternate(s)
         r.details = [d for d in r.details if not d.startswith("Planning minima (")]
         r.details.insert(0, f"Minima applied ({mres.table}): {best[0].description}")
+        chosen_opt = best[0]
         ctx.flags["planning_min"] = {"ceiling_ft": best[0].ceiling_ft, "vis_m": best[0].vis_m,
                                      "vis_kind": best[0].vis_kind or "VIS", "table": mres.table,
                                      "description": best[0].description, "approaches": list(best[0].approaches)}
@@ -1126,6 +1128,15 @@ def check_weather(ctx: AirportContext) -> CheckResult:
         r.reasons.append("Wind shear forecast: " + ", ".join(ws))
 
     r.status = combine_status(statuses) if statuses else Status.UNKNOWN
+    # company procedure 2026-11-24 section 4: forecast close to the FINAL minimum -> duty manager involvement
+    # (not an addition to the minimum; checked only when the forecast meets it)
+    if chosen_opt is not None and ctx.role != AirportRole.DEPARTURE and r.status in (Status.VALID,
+                                                                                     Status.CONDITIONAL):
+        items = manager_items(ctx, periods, chosen_opt)
+        if items:
+            r.status = combine_status([r.status, Status.CONDITIONAL])
+            r.reasons.extend(items)
+            r.rule_refs.append(R_MGR)
     ctx.flags["weather_status"] = r.status
     if periods:  # worst forecast in the assessed period (prevailing / including temporary groups)
         def worst(ps):
@@ -1155,6 +1166,50 @@ def check_weather(ctx: AirportContext) -> CheckResult:
     if ctx.role == AirportRole.DESTINATION:
         ctx.flags["no_alternate"] = _no_alternate_conditions(ctx)
     return r
+
+
+R_MGR = "OPR-MGR-001"
+
+
+def manager_items(ctx: AirportContext, periods: list, opt) -> list[str]:
+    """Company procedure 2026-11-24 (section 4): duty manager involvement when the forecast (prevailing periods) is
+    at most the configured margin above the FINAL minimum, or freezing fog / rain is forecast. Values from OPR-MGR-001
+    (rule switched off or not configured -> no items)."""
+    p = lambda k: ctx.rules.param(R_MGR, k)  # noqa: E731
+    cm, vm, codes = p("ceiling_margin_ft"), p("vis_margin_m"), set(p("freezing_codes") or [])
+    out: list[str] = []
+    ceil_hit, vis_hit, frz = None, None, []
+    for per in periods:
+        label = f"TAF {per.source_label} {per.start:%d/%H%MZ}-{per.end:%d/%H%MZ}"
+        groups = (per.change_conditions.weather if per.is_temporary and per.change_conditions
+                  else per.conditions.weather)
+        frz += [f"{w.raw} ({label})" for w in groups if any(c in w.raw for c in codes)]
+        if per.is_temporary:
+            continue  # TEMPO / PROB margins: not implemented (operator 2026-11-24)
+        c = per.conditions
+        if vm is not None and c.visibility_m is not None and c.visibility_m < VISIBILITY_10KM_OR_MORE:
+            eff = int(c.visibility_m * opt.rvr_factor) if opt.vis_kind == "RVR" and opt.rvr_factor else c.visibility_m
+            m = eff - opt.vis_m
+            if 0 <= m <= vm and (vis_hit is None or m < vis_hit[0]):
+                vis_hit = (m, eff, label)
+        ceil, known = c.ceiling
+        if cm is not None and opt.ceiling_ft and known and ceil is not None:
+            m = ceil - opt.ceiling_ft
+            if 0 <= m <= cm and (ceil_hit is None or m < ceil_hit[0]):
+                ceil_hit = (m, ceil, label)
+    if ceil_hit:
+        out.append(f"Duty manager involvement required: forecast ceiling {ceil_hit[1]} ft is only {ceil_hit[0]} ft "
+                   f"above the final minimum {opt.ceiling_ft} ft (margin {cm} ft, {ceil_hit[2]}).")
+    if vis_hit:
+        kind = "RVR (converted)" if opt.vis_kind == "RVR" and opt.rvr_factor else "visibility"
+        out.append(f"Duty manager involvement required: forecast {kind} {vis_hit[1]} m is only {vis_hit[0]} m above "
+                   f"the final minimum {opt.vis_m} m (margin 1/4 SM = {vm} m, {vis_hit[2]}).")
+    if frz:
+        out.append("Duty manager involvement required: freezing precipitation / fog forecast - "
+                   + ", ".join(dict.fromkeys(frz)) + ".")
+    if out:
+        ctx.rules.get(R_MGR)
+    return out
 
 
 def _no_alternate_conditions(ctx: AirportContext) -> dict:

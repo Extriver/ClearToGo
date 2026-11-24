@@ -74,6 +74,16 @@ def _phase1_rules() -> list[Rule]:
              verification_status=V.DRAFT, severity=Sev.RESTRICTIVE,
              required_information="Confirm the validity of a METAR without TREND (routine interval 60 min, or 30 min "
                                   "at half-hourly stations)."),
+        Rule("OPR-MGR-001", "Duty manager involvement - forecast close to the final minimum",
+             "Company procedure 2026-11-24 ('מרכז השליטה - בדיקת מינימות לפי אזורי הפעלה', section 4): after the final "
+             "cumulative minimum is calculated, the duty manager must be involved when the forecast ceiling is up to "
+             "200 ft above the final minimum, the forecast visibility is up to 1/4 SM above it, or FZFG / FZRA (also "
+             "light) is forecast. These thresholds are not an addition to the minimum and do not replace it. "
+             "(Runway condition code and TEMPO / PROB items of the procedure: not implemented - operator 2026-11-24.)",
+             Src.DISPATCHER, "Weather", source_document="Company procedure (dispatch, 2026-11-24)",
+             logic_ref="checks.check_weather (manager_items)",
+             parameters={"ceiling_margin_ft": 200, "vis_margin_m": 402, "freezing_codes": ["FZFG", "FZRA"]},
+             verification_status=V.DRAFT, severity=Sev.RESTRICTIVE),
         Rule("OPR-NOTAM-002", "NOTAMs not relevant for the operator (fuel type, publications / contacts)",
              "Operator decision 2026-11-17: (1) the fleet uses JET A-1 only - fuel NOTAMs that concern only other fuel "
              "types (100LL, AVGAS, MOGAS, UL91) are not relevant; fuel NOTAMs about JET A-1 or fuel in general remain "

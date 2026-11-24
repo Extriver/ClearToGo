@@ -372,6 +372,7 @@ See git history and `docs/ARCHITECTURE.md`.
 - 2026-11-21: Q33 applied (full lights by default also for the VIS/RVR conversion, unless NOTAM / entered); Q37 applied (captain is a required choice in the Dispatch Flow).
 - 2026-11-23: the inexperienced-captain rule is always shown in 'How the minimum was built' and the Explanation (also when the 300 ft / 1500 m alternate floor changes nothing); destination line names the +100 ft / +750 m increment.
 - 2026-11-23 (Q43): inexperienced captain at EDTO and destination alternates: + 100 ft / + 750 m on top of the planning minimum (min 300 / 1500), own last line in the calculation.
+- 2026-11-24 (Q44, company procedure 'בדיקת מינימה מצטברת'): EDTO increment only in every region (no USA/Canada stacking); inexperienced captain's minimum first at destination / EDTO alternates (replaces Q43); Canada two-precision row uses the higher approach; 60-min en-route airports on published minima everywhere; duty-manager alert (OPR-MGR-001); TAF '1 1/4SM' read as 2012 m (was 2011).
 
 ### Checks -> NOTAM (operator 2026-11-22)
 - In the Checks tab, a 'NOTAM ... to review' item links to that NOTAM: the NOTAMs tab opens, scrolls to it and

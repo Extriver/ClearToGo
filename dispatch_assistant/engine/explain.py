@@ -34,10 +34,9 @@ def _table_notes(table: str, role: str) -> list[str]:
         notes.append(TABLES[3][1])
     if not notes and role == "DESTINATION":
         notes.append(TABLES[4][1])
-    if "stacked" in t:
-        notes.append("This airport is an EDTO alternate in " + ("Canada" if "Canada" in t else "the USA")
-                     + ", so both apply: first the EDTO margin, then the national table on top of it "
-                       "(operator decision 2026-11-17).")
+    if "EDTO" in t:
+        notes.append("Only the EDTO increment is added - never together with the USA / Canada alternate table "
+                     "(company procedure 2026-11-24).")
     return notes
 
 
@@ -91,10 +90,10 @@ def explain_minimum(a: AirportAssessment) -> list[tuple[str, list[str]]]:
         if "inexperienced captain minima" in desc:
             lines.append("Inexperienced captain (OM-A 10.1.5.2.10): DH + 100 ft (at least 300 ft) and visibility "
                          "+ 750 m (at least 1500 m), compared as visibility (no VIS/RVR conversion).")
-        elif "inexperienced captain on top:" in desc:
-            lines.append("Inexperienced captain (operator decision 2026-11-23, OM-A 10.1.5.2.10): + 100 ft and + 750 m "
-                         "are added ON TOP of the planning minimum below, after all other penalties (at least 300 ft / "
-                         "1500 m), compared as visibility (no VIS/RVR conversion).")
+        elif "inexperienced captain minimum" in desc:
+            lines.append("Inexperienced captain (OM-A 10.1.5.2.10, company procedure 2026-11-24): the captain's minimum "
+                         "is set first - not below 300 ft / 1500 m - and the planning increment is added to it; "
+                         "compared as visibility (no VIS/RVR conversion).")
         elif "inexperienced captain floor" in desc:
             lines.append("Inexperienced captain (OM-A 10.1.5.2.10): the alternate planning minimum may not be below "
                          "300 ft / 1500 m" + (" - it is already above, no change." if "already met" in desc

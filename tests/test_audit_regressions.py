@@ -179,9 +179,15 @@ def test_d9_dispatch_without_alternate_counts_confirmed_runways_only():
 
 # ------------------------------------------------------------------ D10 CRITICAL: EDTO alternate, country not recorded
 
-def test_d10_edto_alternate_without_country_is_unknown():
-    a = _edto("EDT1", "", [ILS27V], "27008KT 9999 BKN005")
-    assert a.check(CheckCategory.WEATHER).status == Status.UNKNOWN  # USA/Canada table may apply - not known
+def test_d10_edto_alternate_does_not_depend_on_the_country():
+    """Audit D10 (2026-11-20): with stacking, a missing country silently skipped the USA / Canada table. Since the
+    procedure of 2026-11-24 an EDTO alternate gets the EDTO increment only, in every region, so the country is not
+    needed: 400 ft / 1600 m whatever the country."""
+    for country in ("", "USA", "Canada", "Testland"):
+        a = _edto("EDT1", country, [ILS27V], "27008KT 9999 BKN005")
+        pm = a.flags.get("planning_min") or {}
+        assert (pm.get("ceiling_ft"), pm.get("vis_m")) == (400, 1600), country
+        assert a.check(CheckCategory.WEATHER).status == Status.VALID, country
 
 
 # ------------------------------------------------------------------ D11 CRITICAL: flow shows 2 take-off reasons only
@@ -296,10 +302,10 @@ def test_d19_inexperienced_captain_shown_even_without_change():
              edto_alternate_windows={"ALT1": [60, 120]}, commander_category="INEXPERIENCED")
     e = _a(fa, "ALT1", AirportRole.EDTO_ALTERNATE)
     html = minima_summary(e)
-    # operator 2026-11-23 (Q43): EDTO 400 ft / 1600 m + 100 ft / + 750 m on top = 500 ft / 2350 m, own last line
-    assert "Inexperienced captain" in html and "on top of the planning minimum" in html
-    assert (e.flags["planning_min"]["ceiling_ft"], e.flags["planning_min"]["vis_m"]) == (500, 2350)
-    assert any("ON TOP" in x for _, lines in explain_minimum(e) for x in lines)
+    # procedure 2026-11-24: captain's minimum first (200 / 800 -> 300 / 1500), then EDTO + 200 / + 800 = 500 / 2300
+    assert "Inexperienced captain" in html and "captain's minimum first" in html
+    assert (e.flags["planning_min"]["ceiling_ft"], e.flags["planning_min"]["vis_m"]) == (500, 2300)
+    assert any("set first" in x for _, lines in explain_minimum(e) for x in lines)
     # destination: the increment is named (not 'nothing added')
     d = _a(fa, "DEST", AirportRole.DESTINATION)
     html = minima_summary(d)
@@ -307,8 +313,8 @@ def test_d19_inexperienced_captain_shown_even_without_change():
 
 
 def test_d19_enroute_airport_not_changed_by_q43():
-    """Q43 covers EDTO and destination alternates only. A 60-min en-route airport outside the USA / Canada is planned
-    on its landing minima (Q30), where the inexperienced-captain landing formula already applies: 800 + 750 = 1550 m."""
+    """The captain-first rule covers EDTO and destination alternates only. A 60-min en-route airport is planned on
+    its landing minima (Q30), where the inexperienced-captain landing formula already applies: 800 + 750 = 1550 m."""
     airports, data = base(ENR1=ap("ENR1", apps=[Approach(**ILS27V.__dict__)], uses=("ALTERNATE",)))
     data["ENR1"] = (data["ENR1"][0], taf("ENR1", "27008KT 9999 BKN030"), "NIL")
     fa = run(airports, data, enroute_alternates=["ENR1"], enroute_alternate_windows={"ENR1": [60, 120]},

@@ -271,10 +271,11 @@ def parse_visibility_sm_token(tok: str) -> Optional[int]:
     """Handles merged tokens '1+1/2SM' as well as plain SM tokens."""
     if "+" in tok:
         whole, frac = tok.split("+", 1)
-        frac_m = parse_visibility_sm(frac)
-        if frac_m is None:
+        m = re.match(r"^(\d)/(\d{1,2})SM$", frac)
+        if not m or int(m.group(2)) == 0:
             return None
-        return int(round(int(whole) * M_PER_SM)) + frac_m
+        # convert the whole value once: '1 1/4SM' = 1.25 SM = 2012 m (rounding 1 SM and 1/4 SM separately gave 2011)
+        return int(round((int(whole) + int(m.group(1)) / int(m.group(2))) * M_PER_SM))
     return parse_visibility_sm(tok)
 
 

@@ -116,12 +116,11 @@ def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
     # the board opens on the first airport with an issue: KBOS, with gauges and the reason
     assert p.rows[p.sel].icao == "KBOS" and p.gauge_box.count() == 2
     assert "below" in p.d_action.text().lower()
-    # CYYR (Canadian EDTO airport, operator 2026-11-17: stacked): chart DH 200 / RVR 2600 FT (792 m) -> EDTO
-    # 400 ft / 1592 m -> Canada one precision: greater of 600-2 (600 ft / 3219 m) and 400+300 ft / 1592+1609 m
-    # = 700 ft / 3219 m VIS; TAF P6SM BKN030 -> OK
+    # CYYR (Canadian EDTO airport): chart DH 200 / RVR 2600 FT (792 m) -> EDTO increment only (company procedure
+    # 2026-11-24, no Canada table on top): 400 ft / RVR 1592 m; TAF P6SM BKN030 -> OK
     cyyr = rows[("CYYR", "EDTO")]
     assert cyyr.status in (Status.VALID, Status.CONDITIONAL), cyyr.why
-    assert cyyr.final_minima.startswith("700 ft / VIS 3219 m") and "EDTO + Canada" in cyyr.final_minima
+    assert cyyr.final_minima.startswith("400 ft / RVR 1592 m") and "Canada" not in cyyr.final_minima
     assert rows[("BIKF", "EDTO")].status in (Status.VALID, Status.CONDITIONAL), rows[("BIKF", "EDTO")].why
     # irrelevant checks do not appear as reasons (airport data, commander, regulatory, authorisation list)
     for r in p.rows:
