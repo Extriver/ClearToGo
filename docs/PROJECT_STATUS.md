@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-11-17 (Phase 2, stage 13: USA / Canada minima)_
+_Last updated: 2026-11-23 (security test, see docs/SECURITY_TEST_2026-11-23.md)_
 
 ## Phase 1: Foundation ✅
 Desktop app, database, METAR/TAF/NOTAM parsers, assessment engine, rule management, history and dashboard.
@@ -407,6 +407,26 @@ See git history and `docs/ARCHITECTURE.md`.
 - Not on a colleague's PC (not in Git): the OM-A PDF (register it in OM-A Library), the Navigraph data (without it
   the map places only airports, navaids and coordinates of the route) and the airport / approach database (each PC
   has its own `data/dispatch.db`).
+
+### Security test (2026-11-23 - see docs/SECURITY_TEST_2026-11-23.md)
+- Hostile input, rule tampering, database, file import and dependency tests; regression tests in
+  `tests/test_security.py`.
+- Fixed:
+  - **`NaN` / `Infinity` in a rule value** gave a false VALID (alternate and EDTO alternate weather). Now treated as
+    a missing value (UNKNOWN) and refused by the rule editor.
+  - **Empty inexperienced-captain crosswind cap** was skipped (higher aircraft limit used). Now UNKNOWN.
+  - **Rule checks moved into the repository** (`rule_problems`): `NaN`, a value of the wrong kind, VERIFIED without
+    references.
+  - **Rule changed in the database file directly:** red warning in the top banner, on the Operational Rules page and
+    on every assessment report, until the rule is saved again with a reason (`rule_integrity_issues`).
+  - **Approach minimum of 0 m** ('0', '0.4', '0/1 SM') and malformed numbers ('1e5', '5_5_0', non-Latin digits) are
+    refused.
+  - **Briefing with many empty lines** froze the window for 50-100 s. Now under 1 s.
+  - **Damaged database:** a start-up dialog explains it (before: the window never appeared).
+  - ICAO codes are ASCII only; OM-A search takes `%` and `_` literally; only real PDFs are read as PDF.
+- Open, for the operator: folder permissions of the installation (PT-09); change history for approach minima,
+  airports, aircraft, approval lists and deleted assessments - needs a new table (PT-10); database backup (PT-11);
+  pinned dependencies (PT-13); may an advisory rule be deactivated without a remark on the result (PT-14).
 
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.

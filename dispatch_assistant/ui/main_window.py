@@ -17,7 +17,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import APP_NAME, APP_SHORT_NAME, DISCLAIMER, __version__
+from .. import APP_NAME, APP_SHORT_NAME, DISCLAIMER, __version__, palette
 from .pages.airport_db import AirportDatabasePage
 from .pages.approach_db import ApproachMinimaPage
 from .pages.dashboard import DashboardPage
@@ -94,6 +94,9 @@ class MainWindow(QMainWindow):
         banner.setObjectName("Banner")
         banner.setWordWrap(True)
         top.addWidget(banner, 1)
+        self.banner = banner
+        self.integrity_issues: list[str] = []
+        self.refresh_integrity()
         self.clock = QLabel()
         self.clock.setObjectName("Clock")
         top.addWidget(self.clock)
@@ -126,6 +129,24 @@ class MainWindow(QMainWindow):
         self._timer.timeout.connect(self._tick)
         self._timer.start(1000)
 
+    def refresh_integrity(self) -> None:
+        """Top banner: rules changed in the database file directly (no history entry) are named in red on every
+        page, until each is saved again through the rule editor. Checked at start and at every page change."""
+        try:
+            issues = self.services.repo.rule_integrity_issues()
+        except Exception as exc:  # noqa: BLE001 - an unreadable rule base is itself the warning
+            issues = [f"rule base: could not be checked ({exc})"]
+        self.integrity_issues = issues
+        if not issues:
+            self.banner.setText(DISCLAIMER)
+            self.banner.setStyleSheet("")
+            return
+        self.banner.setTextFormat(Qt.TextFormat.PlainText)
+        self.banner.setText(f"RULE BASE WARNING: {len(issues)} rule(s) changed outside the application "
+                            f"({', '.join(i.split(':')[0] for i in issues[:6])}{', ...' if len(issues) > 6 else ''})"
+                            " - open Operational Rules.   " + DISCLAIMER)
+        self.banner.setStyleSheet(f"color:{palette.c('invalid')}; font-weight:600;")
+
     def _fit_to_screen(self) -> None:
         """Size the window to the available screen area (works with any Windows display scaling)."""
         screen = QGuiApplication.primaryScreen()
@@ -149,6 +170,7 @@ class MainWindow(QMainWindow):
 
     def _on_nav(self, row: int) -> None:
         self.stack.setCurrentIndex(row)
+        self.refresh_integrity()
         page = self.pages[row]
         if hasattr(page, "refresh"):
             page.refresh()

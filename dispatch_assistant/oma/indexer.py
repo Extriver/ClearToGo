@@ -57,6 +57,9 @@ def extract(pdf_path: Path) -> tuple[list[ExtractedSection], list[ExtractedPage]
     import pymupdf
 
     doc = pymupdf.open(str(pdf_path))
+    if not doc.is_pdf:  # PyMuPDF opens HTML / XML / images by their content, whatever the file name
+        doc.close()
+        raise ValueError("The file is not a PDF document.")
     n = doc.page_count
     toc = [(lvl, " ".join(t.split()), p) for lvl, t, p in doc.get_toc() if 1 <= p <= n]
     sections: list[ExtractedSection] = []

@@ -226,9 +226,13 @@ class WaypointStore:
         if self.path.exists():
             try:
                 d = json.loads(self.path.read_text(encoding="utf-8"))
-                self.points = {k: v for k, v in d.get("points", {}).items() if isinstance(v, list) and len(v) == 2}
-                self.scanned = d.get("scanned", {})
-            except (ValueError, OSError):
+                def ok(v) -> bool:  # [lat, lon] as real numbers in range - anything else in the file is ignored
+                    return (isinstance(v, list) and len(v) == 2
+                            and all(isinstance(x, (int, float)) and not isinstance(x, bool) for x in v)
+                            and abs(v[0]) <= 90 and abs(v[1]) <= 180)
+                self.points = {str(k): v for k, v in d.get("points", {}).items() if ok(v)}
+                self.scanned = d["scanned"] if isinstance(d.get("scanned"), dict) else {}
+            except (ValueError, OSError, AttributeError):
                 pass
 
     def save(self) -> None:

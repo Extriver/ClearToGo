@@ -33,9 +33,28 @@ def _windows_taskbar_id() -> None:
             pass
 
 
+def _log_error(text: str) -> None:
+    """Write to stderr when there is one. Started without a console (pythonw) stderr can be missing, and a console
+    in a legacy code page cannot print every character: neither may stop the error dialog from being shown."""
+    try:
+        if sys.stderr is not None:
+            sys.stderr.write(text)
+    except (OSError, ValueError):  # UnicodeEncodeError is a ValueError
+        pass
+
+
+def startup_error_text(exc: BaseException) -> str:
+    from ..config import database_path
+    return ("The application database could not be loaded, so no assessment can be made." + chr(10) * 2
+            + f"Database: {database_path()}" + chr(10) * 2
+            + f"Error: {type(exc).__name__}: {str(exc)[:600]}" + chr(10) * 2
+            + "The file may be damaged, changed by another program, or in use. Restore a backup copy of the file, "
+              "or move it away to start with an empty database. Nothing was changed.")
+
+
 def _excepthook(exc_type, exc, tb):  # pragma: no cover - UI safety net
     text = "".join(traceback.format_exception(exc_type, exc, tb))
-    sys.stderr.write(text)
+    _log_error(text)
     app = QApplication.instance()
     if app is not None:
         QMessageBox.critical(None, "Unexpected error",
@@ -53,7 +72,13 @@ def run(argv: list[str] | None = None) -> int:
     app.setWindowIcon(app_icon())
     apply_theme(app, saved_mode(), save=False)
     sys.excepthook = _excepthook
-    services = Services()
-    win = MainWindow(services)
+    try:
+        services = Services()
+        win = MainWindow(services)
+    except Exception as exc:  # noqa: BLE001 - damaged / locked / unreadable database: say so, never start half-loaded
+        # run.bat starts pythonw (no console): without this dialog the application simply did not appear
+        _log_error("".join(traceback.format_exception(exc)))
+        QMessageBox.critical(None, f"{APP_NAME} cannot start", startup_error_text(exc))
+        return 1
     win.show()
     return app.exec()

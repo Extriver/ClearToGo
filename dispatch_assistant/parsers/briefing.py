@@ -231,7 +231,9 @@ def extract_runways(text: str, default_station: Optional[str] = None) -> tuple[s
 #     ENROUTE INFORMATION                          <- end of the aerodrome part
 # Company information, FIR and en-route items are not aerodrome NOTAMs and are not converted.
 
-_PB_START = re.compile(r"^\s*AERODROME INFORMATION\s*$", re.M)
+# [ \t\r\f\v]: blanks on the SAME line only. '\s*' also ran over line breaks, so a file with many empty lines took
+# minutes to search (security test 2026-11-23).
+_PB_START = re.compile(r"^[ \t\r\f\v]*AERODROME INFORMATION[ \t\r\f\v]*$", re.M)
 _PB_END = re.compile(r"^\s*(ENROUTE INFORMATION|EN-ROUTE INFORMATION|FIR INFORMATION)\s*$")
 _PB_AD = re.compile(r"^\s*([A-Z]{4}) / [A-Z0-9]{3,4}\s*$")
 _PB_HDR = re.compile(r"^\s*\*?([A-Z]{4})([A-Z]\d{4}/\d{2})\s*\((\d{2} [A-Z]{3} \d{2})\)\s*$")

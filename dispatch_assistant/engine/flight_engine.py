@@ -645,6 +645,10 @@ def assess_flight(
                                                          VerificationStatus.SYSTEM.value)})
         disclaimers.append("This assessment uses demonstration data and/or rules that are not verified "
                            f"({', '.join(kinds)}). It is NOT an operational approval.")
+    if getattr(rules, "warnings", None):
+        disclaimers.append("RULE BASE WARNING - check the Operational Rules page before relying on this result: "
+                           + "; ".join(rules.warnings[:8])
+                           + (f"; and {len(rules.warnings) - 8} more" if len(rules.warnings) > 8 else ""))
     return FlightAssessment(
         flight=flight, status=status, implemented_checks_status=implemented, generated_at=now,
         engine_version=ENGINE_VERSION, flight_checks=flight_checks, airports=airports, rules_applied=applied,
