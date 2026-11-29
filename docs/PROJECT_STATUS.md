@@ -463,8 +463,12 @@ See git history and `docs/ARCHITECTURE.md`.
   TAFs of the authorised airports within the 120 min distance of the route from aviationweather.gov (OPR-WXN-001),
   assesses them with the same engine and lists them best first. The dispatcher chooses; the TAF is then added to the
   TAF box marked as downloaded. NOTAMs are still pasted (without them a suggestion is at best CONDITIONAL).
-  Step 2 'Suggest alternates...' does the same for destination alternates (authorised airports within 400 NM of the
-  destination - search setting). After Calculate, a failed EDTO airport or alternate opens the suggestions by itself.
+  Step 2 'Suggest alternates...' does the same for destination alternates (authorised airports within the 120 min
+  distance of the route, nearest to the destination). EDTO replacements only fill the EDTO part of the route (beyond
+  60 min of every authorised airport). Downloaded TAFs are acceptable for the dispatch (Q45a). RFF: A330 below
+  CAT 8 is red in the flow (Q46, OPR-RFF-001). LPV = CAT I (Q20).
+  **NAT tracks (operator 2026-11-30, Q47):** Dispatch Flow 'NAT tracks' downloads the FAA NMS North Atlantic track
+  messages (OPR-NAT-001) and says whether tracks in the flight's direction are valid at the 30W crossing. After Calculate, a failed EDTO airport or alternate opens the suggestions by itself.
 - **Phase 4 – Suitability:** RWYCC input, performance hooks, alternate ETA from distance/route.
 - **Phase 5 – EDTO & crew.**
 - **Phase 6:** CSV/Excel import, multi-flight sessions, PDF reports, alerts, Windows executable.

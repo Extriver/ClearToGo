@@ -46,9 +46,9 @@ C_DA, C_DH, C_MDA, C_MDH, C_VIS, C_VU, C_RVR, C_RU, C_REM = range(len(MIN_COLS))
 
 
 def default_oma_category(approach_type: str) -> str:
-    """Suggested OM-A table row - the dispatcher can change it (e.g. APV approaches: decide per OM-A)."""
+    """Suggested OM-A table row - the dispatcher can change it. LPV = CAT I row (operator 2026-11-29, Q20)."""
     t = approach_type.upper()
-    if t in ("ILS", "GLS", "PAR"):
+    if t in ("ILS", "GLS", "PAR", "LPV"):
         return "CAT I"
     if t == "CIRCLING":
         return "CIRCLING"
@@ -186,7 +186,7 @@ class ApproachMinimaPage(QWidget):
         self.c_oma = QComboBox()
         self.c_oma.addItems(OMA_CATEGORIES)
         self.c_oma.setToolTip("OM-A table row used for planning minima: CAT I/II/III (DH) or NPA / circling (MDH). "
-                              "APV approaches (LPV, LNAV/VNAV): choose per OM-A.")
+                              "LPV: CAT I row (operator, Q20); LNAV/VNAV: choose per OM-A.")
         self.c_name = QLineEdit()
         self.c_name.setPlaceholderText("optional, e.g. ILS Z RWY 26")
         self.c_ref = QLineEdit()

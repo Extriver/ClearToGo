@@ -50,6 +50,7 @@ class Suggestion:
     notams_checked: bool = False
     replaces: str = ""  # EDTO: how much of the failed airport's part of the route it covers
     overlap: float = 0.0
+    replaces_icao: str = ""  # the failed airport it would replace (step 3 row taken over when added)
 
 
 def route_samples(route: list[tuple[float, float]], step_nm: float = 20.0) -> list[tuple[float, float, float]]:
@@ -190,10 +191,47 @@ def subtract(seg: Interval, others: list[Interval]) -> list[Interval]:
     return [(x, y) for x, y in out if y - x >= 1]
 
 
-def gaps_left(failed: dict[str, Interval], kept: list[Interval]) -> dict[str, list[Interval]]:
-    """For each failed EDTO airport: the part of its section of the route no other (kept) EDTO airport covers.
-    If the others already cover all of it, the whole section is kept (a replacement is then judged on it)."""
-    return {icao: (subtract(seg, kept) or [seg]) for icao, seg in failed.items()}
+def intersect(parts: list[Interval], area: list[Interval]) -> list[Interval]:
+    out = []
+    for a, b in parts:
+        for x, y in area:
+            lo, hi = max(a, x), min(b, y)
+            if hi - lo >= 1:
+                out.append((lo, hi))
+    return out
+
+
+def edto_area(route: list[tuple[float, float]], adequate: list[tuple[float, float]], r60_nm: float,
+              step_nm: float = 20.0) -> list[Interval]:
+    """Parts of the route (NM from departure) farther than the 60 min distance from every adequate airport - the
+    EDTO part of the route, where an EDTO alternate is needed (operator 2026-11-29: airports inside North America
+    are not relevant - over land the route is within 60 min of airports)."""
+    samples = route_samples(route, step_nm)
+    out: list[Interval] = []
+    start = None
+    for lat, lon, along in samples:
+        far = all(distance_nm(lat, lon, a, b) > r60_nm for a, b in adequate) if adequate else True
+        if far and start is None:
+            start = along
+        elif not far and start is not None:
+            out.append((start, along))
+            start = None
+    if start is not None and samples:
+        out.append((start, samples[-1][2]))
+    return [(a, b) for a, b in out if b - a >= 1]
+
+
+def gaps_left(failed: dict[str, Interval], kept: list[Interval],
+              area: Optional[list[Interval]] = None) -> dict[str, list[Interval]]:
+    """For each failed EDTO airport: the part of its section of the route that is in the EDTO area (``area``, if
+    given) and that no other (kept) EDTO airport covers. If the others already cover all of it, its whole EDTO part
+    is kept (a replacement is then judged on it). Empty: its section is not in the EDTO area at all."""
+    out = {}
+    for icao, seg in failed.items():
+        own = intersect([seg], area) if area is not None else [seg]
+        left = [x for part in own for x in subtract(part, kept)]
+        out[icao] = left or own
+    return out
 
 
 def gap_cover(c: Candidate, gaps: dict[str, list[Interval]]) -> tuple[float, str]:
@@ -225,14 +263,17 @@ def pick_relevant(suggestions: list[Suggestion], gaps: Optional[dict[str, list[I
         rs = [s for s in suggestions if s.candidate.role == role
               and (s.status in (Status.VALID, Status.CONDITIONAL) or needs_approach_only(s))]
         for s in rs:  # rebuilt on every call (the list may be filtered again)
-            s.replaces = "approach not entered - enter it (Approach DB) to check the minima"                 if needs_approach_only(s) else ""
+            s.replaces = ("approach not entered - enter it (Approach DB) to check the minima"
+                          if needs_approach_only(s) else "")
             s.overlap = 0.0
+            s.replaces_icao = ""
         if role == "EDTO" and gaps:
             keep = []
             for s in rs:
                 f, who = gap_cover(s.candidate, gaps)
                 if f > 0:
                     s.overlap = f
+                    s.replaces_icao = who
                     s.replaces = (f"covers {f:.0%} of the gap left by {who}"
                                   + ("; " + s.replaces if s.replaces else ""))
                     keep.append(s)

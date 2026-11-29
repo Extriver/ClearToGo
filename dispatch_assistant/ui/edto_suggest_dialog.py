@@ -15,11 +15,13 @@ from PySide6.QtWidgets import (QAbstractItemView, QApplication, QCheckBox, QDial
                                QPushButton, QTableWidget, QTableWidgetItem, QVBoxLayout)
 
 from ..core.enums import Status
-from ..engine.edto_suggest import (R_WXN, Suggestion, evaluate, find_candidates, find_near, gap_cover, gaps_left,
+from ..engine.edto_suggest import (R_WXN, Suggestion, edto_area, evaluate, find_candidates, find_near, gap_cover,
+                                   gaps_left,
                                    pick_relevant)
 from ..palette import status_color
 
-DOWNLOAD_MARK = "-- downloaded online ({src}) {at:%d%H%M}Z for EDTO suggestion - check before use --"
+# operator 2026-11-29 (Q45a): a downloaded TAF is acceptable for the dispatch - the source line stays for the record
+DOWNLOAD_MARK = "-- TAF downloaded online ({src}) {at:%d%H%M}Z --"
 
 
 def authorised_airports(repo, family: str) -> tuple[list[tuple[str, str, float, float]], list[str]]:
@@ -78,9 +80,10 @@ class EdtoSuggestDialog(QDialog):
     """Suggestions for EDTO airports (``roles`` 'EDTO') and / or destination alternates ('ALTN')."""
 
     def __init__(self, flow, parent=None, reason: str = "", roles: tuple[str, ...] = ("EDTO",),
-                 replace: tuple[str, ...] = ()):
+                 replace: tuple[str, ...] = (), replace_alt: tuple[str, ...] = ()):
         super().__init__(parent or flow)
         self.flow = flow
+        self.replace_alt = tuple(replace_alt)  # failed destination alternates: a chosen alternate takes their place
         self.replace = tuple(replace)  # failed EDTO airports: suggestions must cover their part of the route
         self.reason = reason  # why it opened (e.g. after Calculate: which airport failed)
         self.roles = tuple(roles)
@@ -109,7 +112,7 @@ class EdtoSuggestDialog(QDialog):
         self.show_all.toggled.connect(lambda _on: self._refill())
         lay.addWidget(self.show_all)
         bb = QDialogButtonBox()
-        self.add_btn = QPushButton("Add selected to the flight")
+        self.add_btn = QPushButton("Use selected - replaces the failed airport")
         self.add_btn.setObjectName("Primary")
         self.add_btn.clicked.connect(self.add_selected)
         bb.addButton(self.add_btn, QDialogButtonBox.ButtonRole.ActionRole)
@@ -143,18 +146,24 @@ class EdtoSuggestDialog(QDialog):
         self.windows: dict = {}
         self.gaps: dict = {}
         if "ALTN" in self.roles:
-            radius = float(rules.param(R_WXN, "dest_alt_search_nm", 400) or 0)
+            # operator 2026-11-29 (Q45c): destination alternates within the 120 min distance of the route,
+            # nearest to the destination first
+            m0 = flow.main.page("EDTO Map") if hasattr(flow.main, "page") else None
+            r120 = m0.radii(fam)["EA"] if m0 is not None and hasattr(m0, "radii") else None
             limit = int(rules.param(R_WXN, "dest_alt_max", 15) or 15)
             pos = airport_position(fl.destination, repo)
-            if pos is None:
-                msgs.append(f"{fl.destination}: position unknown - no destination alternates suggested.")
+            route0, _rt = route_for(flow)
+            if pos is None or not r120 or not route0:
+                msgs.append(f"{fl.destination}: position, route or 120 min distance unknown - no destination "
+                            "alternates suggested.")
             else:
-                found = find_near(airports, pos[0], pos[1], radius,
+                near_route = {c.icao for c in find_candidates(airports, route0, r120, limit=10000)}
+                found = find_near([a for a in airports if a[0] in near_route], pos[0], pos[1], 1e9,
                                   exclude=tuple(flow._alternates()) + (fl.destination, fl.departure), limit=limit)
                 cands += found
-                heads.append(f"Destination alternates: {len(found)} {fam} authorised airports within {radius:.0f} NM "
-                             f"of {fl.destination} (search radius OPR-WXN-001 - not a regulatory limit; check fuel "
-                             "and alternate time), WX for arrival +/- 1 h as in step 2.")
+                heads.append(f"Destination alternates: {fam} authorised airports within {r120:.0f} NM (120 min) of the "
+                             f"route, nearest to {fl.destination} first; WX for arrival +/- 1 h as in step 2 (check "
+                             "fuel and alternate time).")
         if "EDTO" in self.roles:
             m = flow.main.page("EDTO Map") if hasattr(flow.main, "page") else None
             radius = m.radii(fam)["EA"] if m is not None and hasattr(m, "radii") else None
@@ -178,7 +187,22 @@ class EdtoSuggestDialog(QDialog):
                         else:
                             kept.append(seg)
                 self.ranges = failed
-                self.gaps = gaps_left(failed, kept) if failed else {}
+                # the EDTO part of the route: beyond the 60 min distance of every authorised airport (and the
+                # departure / destination) - over land no EDTO alternate is needed (operator 2026-11-29)
+                r60 = m.radii(fam).get("IA")
+                ends = [airport_position(x, repo) for x in (fl.departure, fl.destination)]
+                adequate = [(a[2], a[3]) for a in airports] + [(e[0], e[1]) for e in ends if e]
+                self.area = edto_area(route, adequate, r60) if r60 else None
+                if r60:
+                    heads.append("EDTO part of the route (beyond " + f"{r60:.0f} NM = 60 min of every authorised "
+                                 "airport): " + (", ".join(f"{a:.0f}-{b:.0f} NM" for a, b in self.area) or "none")
+                                 + " from departure.")
+                self.gaps = gaps_left(failed, kept, self.area) if failed else {}
+                for icao, g in list(self.gaps.items()):
+                    if not g:
+                        msgs.append(f"{icao}'s part of the route is not in the EDTO area (within 60 min of authorised "
+                                    "airports) - no replacement needed there.")
+                        del self.gaps[icao]
                 # a replacement is checked in the WX window of the airport it replaces (not the whole flight)
                 for c in found:
                     f, who = gap_cover(c, self.gaps) if self.gaps else (0, "")
@@ -263,39 +287,77 @@ class EdtoSuggestDialog(QDialog):
     def add_selected(self) -> list[str]:
         rows = sorted({i.row() for i in self.table.selectedIndexes()})
         chosen = [self.suggestions[r] for r in rows if r < len(self.suggestions)]
-        self.added = self.flow.add_suggested_edto(chosen, self.fetch)
+        self.added = add_to_flow(self.flow, chosen, self.fetch, self.replace_alt)
         if self.added:
             self.accept()
         return self.added
 
 
-def add_to_flow(flow, chosen: list[Suggestion], fetch) -> list[str]:
-    """Step 2 alternates / step 3 rows (empty WX window) + downloaded TAFs into the TAF box, marked as downloaded."""
+def _replace_edto_row(flow, old: str, new: str) -> bool:
+    """Step 3: the failed airport's row becomes the new airport - same type and WX window (operator 2026-11-29)."""
+    t = flow.edto_table
+    for r in range(t.rowCount()):
+        it = t.item(r, 0)
+        if it is not None and it.text().strip().upper() == old:
+            t.blockSignals(True)
+            it.setText(new)
+            t.blockSignals(False)
+            return True
+    return False
+
+
+def _replace_alternate(flow, old: str, new: str) -> bool:
+    for i in range(flow.alt_list.count()):
+        if flow.alt_list.item(i).text().strip().upper() == old:
+            flow.alt_list.item(i).setText(new)
+            return True
+    return False
+
+
+def add_to_flow(flow, chosen: list[Suggestion], fetch, replace_alt: tuple[str, ...] = ()) -> list[str]:
+    """Put the chosen airports in the flight (operator 2026-11-29: 'replace the existing one'):
+    - EDTO: takes over the row of the failed airport it replaces (its WX window is kept - the suggestion was checked
+      in it); a second choice for the same airport, or one replacing nothing, is added as a new row (empty window);
+    - destination alternate: takes the place of a failed alternate (in order), otherwise added;
+    downloaded TAFs go into the TAF box under their source line. Returns e.g. ['CYQX (replaces CYYR)', 'BGSF']."""
     have = {r[0] for r in flow._edto_rows()}
     alts = set(flow._alternates())
+    failed_alts = [a for a in replace_alt if a in alts]
     added, tafs = [], []
     kind = flow.edto_kind.currentIndex()
     flow.edto_kind.setCurrentIndex(max(flow.edto_kind.findData("EDTO"), 0))
     for s in chosen:
         icao = s.candidate.icao
+        note = ""
         if s.candidate.role == "ALTN":
             if icao in alts:
                 continue
-            flow.alt_in.setText(icao)
-            flow._add_alt()
+            old = failed_alts.pop(0) if failed_alts else ""
+            if old and _replace_alternate(flow, old, icao):
+                note = f" (replaces {old})"
+                alts.discard(old)
+            else:
+                flow.alt_in.setText(icao)
+                flow._add_alt()
             alts.add(icao)
         else:
             if icao in have:
                 continue
-            flow.edto_in.setText(icao)
-            flow.edto_from.clear()
-            flow.edto_to.clear()
-            flow._add_edto()
+            old = s.replaces_icao
+            if old and old in have and _replace_edto_row(flow, old, icao):
+                note = f" (replaces {old}, its WX window kept)"
+                have.discard(old)
+            else:
+                flow.edto_in.setText(icao)
+                flow.edto_from.clear()
+                flow.edto_to.clear()
+                flow._add_edto()
             have.add(icao)
-        added.append(icao)
+        added.append(icao + note)
         if s.taf and s.taf_source.startswith("online") and s.taf not in flow.wx.toPlainText() and s.taf not in tafs:
             tafs.append(s.taf)
     flow.edto_kind.setCurrentIndex(kind)
+    flow._refresh_airports()
     if tafs:
         at: Optional[datetime] = fetch.fetched_at if fetch and fetch.fetched_at else datetime.now(UTC)
         host = (fetch.source.split("//")[-1].split("/")[0]) if fetch and fetch.source else "online"

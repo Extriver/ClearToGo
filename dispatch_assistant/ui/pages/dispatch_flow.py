@@ -15,6 +15,7 @@ from typing import Optional
 
 from PySide6.QtCore import QDate, QDateTime, Qt, QTime, QTimer
 from PySide6.QtWidgets import (
+    QApplication,
     QFileDialog,
     QCheckBox,
     QComboBox,
@@ -108,9 +109,8 @@ class ApproachEntryDialog(QDialog):
         self.type.addItems(APPROACH_TYPES)
         self.oma = QComboBox()
         self.oma.addItems(["CAT I", "NPA", "CIRCLING", "CAT II", "CAT III"])
-        self.type.currentTextChanged.connect(
-            lambda t: self.oma.setCurrentText("CAT I" if t in ("ILS", "GLS") else "CIRCLING" if t == "CIRCLING"
-                                              else "NPA"))
+        from .approach_db import default_oma_category  # LPV = CAT I (operator 2026-11-29, Q20)
+        self.type.currentTextChanged.connect(lambda t: self.oma.setCurrentText(default_oma_category(t)))
         self.height = QLineEdit()
         self.height.setPlaceholderText("DH / MDH ft, e.g. 200 - or as printed: DA(H) 213'(200')")
         # visibility / RVR: the KIND is chosen in a drop-down (operator 2026-11-28 - '550M' typed for a chart RVR 550
@@ -366,6 +366,11 @@ class DispatchFlowPage(QWidget):
         self.paste_btn = QPushButton("Paste TAF / NOTAM")
         self.paste_btn.clicked.connect(lambda: self.open_drawer(self.wx))
         hl.addWidget(self.edit_btn)
+        # operator 2026-11-30: are North Atlantic tracks available for this flight? (FAA NMS, OPR-NAT-001)
+        self.nat_btn = QPushButton("NAT tracks")
+        self.nat_btn.setToolTip("Download the current North Atlantic tracks (FAA) and check them for this flight.")
+        self.nat_btn.clicked.connect(self.show_nat)
+        hl.addWidget(self.nat_btn)
         hl.addWidget(self.paste_btn)
         hl.addStretch(1)
         vb = QVBoxLayout()
@@ -599,9 +604,14 @@ class DispatchFlowPage(QWidget):
         imp_taf.setToolTip("Load a text or PDF file with the TAFs (several airports). Added below what is already in "
                            "the box. Scanned PDFs (images) cannot be read.")
         imp_taf.clicked.connect(self._import_tafs)
+        # operator 2026-11-30: download the latest TAFs of the flight's airports (aviationweather.gov, OPR-WXN-001)
+        gen_taf = QPushButton("Generate TAFs (online)")
+        gen_taf.setToolTip("Download the most recent TAF of every airport of this flight (departure, destination, "
+                           "alternates, en-route) from aviationweather.gov and add them below, with their source line.")
+        gen_taf.clicked.connect(lambda: self.generate_tafs())
         clr_taf = QPushButton("Clear TAFs")
         clr_taf.clicked.connect(self.wx.clear)
-        v4.addLayout(self._hl(imp_taf, clr_taf))
+        v4.addLayout(self._hl(imp_taf, gen_taf, clr_taf))
         v4.addWidget(QLabel("NOTAM"))
         self.notam_box = QPlainTextEdit()
         self.notam_box.setPlaceholderText("NOTAMs - several airports, any order (assigned by their A) location). "
@@ -758,6 +768,41 @@ class DispatchFlowPage(QWidget):
         self.wx.setPlainText(f"{cur}\n\n{text}" if cur else text)
         return sum(1 for k, _ in _blocks(normalize_briefing(text)) if k == "TAF")
 
+    def generate_tafs(self, fetcher=None) -> tuple[list[str], list[str]]:
+        """Download the latest TAF of every flight airport into the TAF box (operator 2026-11-30, OPR-WXN-001).
+        The newest TAF of an airport is the one used, wherever it is in the box. Returns (loaded, missing).
+        ``fetcher(codes, url, timeout_s)`` replaces the download in tests."""
+        from ..edto_suggest_dialog import DOWNLOAD_MARK
+        codes = list(dict.fromkeys(c for c in [self.dep.text().strip().upper()]
+                                   + [a for a, _r in self._flight_airports()] if len(c) == 4))
+        if not codes:
+            QMessageBox.information(self, "Generate TAFs", "Enter the departure and destination first.")
+            return [], []
+        rules = self.services.repo.load_ruleset()
+        url = rules.param("OPR-WXN-001", "source_url", "https://aviationweather.gov/api/data/taf")
+        timeout = float(rules.param("OPR-WXN-001", "timeout_s", 15) or 15)
+        if fetcher is None:
+            from ...online.taf_fetch import fetch_tafs
+            fetcher = lambda c, u, t: fetch_tafs(c, url=u, timeout_s=t)  # noqa: E731
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            res = fetcher(codes, url, timeout)
+        finally:
+            QApplication.restoreOverrideCursor()
+        loaded = [c for c in codes if c in res.tafs]
+        if loaded:
+            host = url.split("//")[-1].split("/")[0]
+            text = self.wx.toPlainText().rstrip()
+            block = DOWNLOAD_MARK.format(src=host, at=res.fetched_at) + "\n" + "\n".join(res.tafs[c] for c in loaded)
+            self.wx.setPlainText((text + "\n\n" if text else "") + block)
+        msg = (f"TAFs downloaded ({res.fetched_at:%d %H%MZ}): {', '.join(loaded) or 'none'}."
+               + (f" No TAF online for: {', '.join(res.missing)}." if res.missing else "")
+               + (" " + " ".join(res.errors) if res.errors else ""))
+        self.main.status(msg)
+        if res.errors or not loaded:
+            QMessageBox.warning(self, "Generate TAFs", msg)
+        return loaded, list(res.missing)
+
     def _import_tafs(self) -> None:
         from ...parsers.pdf_text import PdfTextError
         path, _ = QFileDialog.getOpenFileName(self, "Import TAFs", "", "TAF files (*.txt *.pdf);;All files (*)")
@@ -825,6 +870,42 @@ class DispatchFlowPage(QWidget):
             self.alt_list.takeItem(self.alt_list.row(it))
         self._refresh_airports()
 
+    def set_nat_status(self, answer) -> None:
+        """Colour the 'NAT tracks' button (operator 2026-11-30): green = available, red = none, amber = possibly;
+        normal = unknown / not a North Atlantic flight."""
+        from ..nat_dialog import STATUS_COLOUR, STATUS_TEXT
+        st = answer.status if answer is not None else ""
+        col = STATUS_COLOUR.get(st)
+        self.nat_btn.setProperty("nat_status", st)
+        self.nat_btn.setStyleSheet(f"QPushButton {{ background-color: {col}; color: white; border: 1px solid {col}; "
+                                   "font-weight: 700; }" if col else "")
+        self.nat_btn.setToolTip((STATUS_TEXT.get(st, "") + " - " + answer.summary) if answer is not None else
+                                "Download the current North Atlantic tracks (FAA) and check them for this flight.")
+
+    def auto_check_nat(self, fetcher=None) -> None:
+        """After Calculate: North Atlantic flights get the NAT check so the button shows the answer."""
+        from ..nat_dialog import check_nat, nat_direction
+        if not nat_direction(self):
+            self.set_nat_status(None)
+            return
+        try:
+            answer = check_nat(self, fetcher)[0]
+        except Exception as exc:  # the NAT check never stops the calculation
+            self.main.status(f"NAT check failed: {exc}")
+            return
+        self.set_nat_status(answer)
+
+    def show_nat(self) -> None:
+        """NAT tracks window (not modal)."""
+        from ..nat_dialog import NatDialog
+        dlg = NatDialog(self)
+        dlg.setModal(False)
+        self._nat_dlg = dlg
+        dlg.show()
+        a = dlg.compute()
+        if a is not None:
+            self.main.status(f"NAT: {a.summary}")
+
     def suggest_edto(self, reason: str = "", roles: tuple = ("EDTO",), replace: Optional[tuple] = None) -> None:
         """Open the suggestion window for EDTO airports and / or destination alternates (downloads TAFs -
         OPR-WXN-001). Not modal: the board stays usable."""
@@ -838,18 +919,14 @@ class DispatchFlowPage(QWidget):
         if replace is None:  # opened by hand: replace the EDTO airports that failed in the last calculation
             replace = tuple(r.icao for r in self.rows if r.role == "EDTO"
                             and r.status in (Status.INVALID, Status.UNKNOWN))
-        dlg = EdtoSuggestDialog(self, reason=reason, roles=roles, replace=replace)
+        replace_alt = tuple(r.icao for r in self.rows if r.role == "ALTN" and r.status == Status.INVALID)
+        dlg = EdtoSuggestDialog(self, reason=reason, roles=roles, replace=replace, replace_alt=replace_alt)
         dlg.setModal(False)
         self._suggest_dlg = dlg
         dlg.accepted.connect(lambda: dlg.added and self.main.status(
-            f"Added: {', '.join(dlg.added)} - enter the WX window of EDTO airports (and the NOTAMs), then "
-            "calculate."))
+            f"Flight updated: {', '.join(dlg.added)} - check the WX windows and paste the NOTAMs, then calculate."))
         dlg.show()
         dlg.compute()
-
-    def add_suggested_edto(self, chosen, fetch) -> list[str]:
-        from ..edto_suggest_dialog import add_to_flow
-        return add_to_flow(self, chosen, fetch)
 
     def _add_edto(self) -> None:
         c = self.edto_in.text().strip().upper()
@@ -1203,6 +1280,7 @@ class DispatchFlowPage(QWidget):
         self._show_rows()
         self.close_drawer()
         self._save_flow()
+        self.auto_check_nat()
         bad = [r.icao for r in self.rows if r.role == "EDTO" and r.status in (Status.INVALID, Status.UNKNOWN)]
         if bad:
             self.main.status(f"EDTO airport not usable / not confirmed: {', '.join(bad)} - step 3 'Suggest EDTO "
@@ -1349,6 +1427,7 @@ class DispatchFlowPage(QWidget):
         self.flow_id = None  # the previous flight stays saved; Calculate will save this one as a new flight
         self.acks = {}
         self._suggested_for = None  # a new flight gets its own EDTO suggestions
+        self.set_nat_status(None)
         self.wx.clear()
         self.notam_box.clear()
         self.afp.clear()

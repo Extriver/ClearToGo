@@ -264,8 +264,8 @@ def test_calculate_suggests_destination_alternates_when_alternate_fails(tmp_path
     assert "BIAR" in codes and "KJFK" not in codes and "BIRK" not in codes and "BIKF" not in codes
     assert all(x.candidate.role == "ALTN" for x in dlg.suggestions)
     dlg.table.selectRow(codes.index("BIAR"))
-    assert dlg.add_selected() == ["BIAR"]
-    assert p._alternates() == ["BIKF", "BIAR"] and not p._edto_rows()
+    assert dlg.add_selected() == ["BIAR (replaces BIKF)"]  # the failed alternate is replaced (operator 2026-11-29)
+    assert p._alternates() == ["BIAR"] and not p._edto_rows()
     assert "TAF BIAR" in p.wx.toPlainText() and "downloaded online" in p.wx.toPlainText()
     win.close()
 
@@ -301,3 +301,90 @@ def test_only_relevant_airports_are_shown():
     assert "approach not entered" in out[4].replaces
     # nothing being replaced (opened by hand): usable first, then 'approach not entered'
     assert [x.candidate.icao for x in pick_relevant(s, None, limit=2)][-2:] == ["XPART", "XOFF"]
+
+
+def test_edto_area_excludes_route_near_land_airports():
+    """Operator 2026-11-29: 'why airports inside America? not relevant' - the gap to fill is only the EDTO part of the
+    route (beyond 60 min of every authorised airport); over land the route is within 60 min of airports."""
+    from dispatch_assistant.engine.edto_suggest import edto_area, gaps_left
+    route = [(50.0, -10.0), (50.0, -60.0)]  # fictional, about 1930 NM along 50N
+    adequate = [(50.0, -10.0), (50.0, -60.0), (50.0, -55.0)]  # airports at both ends and one 'over land' near the end
+    area = edto_area(route, adequate, 420)
+    assert len(area) == 1 and 400 < area[0][0] < 440 and 1250 < area[0][1] < 1350  # 55W is ~1700 NM along, minus 420
+    # a failed airport covering 1000-1900: its gap stops where the EDTO area stops (land near the end)
+    g = gaps_left({"XFAIL": (1000, 1900)}, [(0, 1100)], area)
+    assert len(g["XFAIL"]) == 1 and g["XFAIL"][0][0] == 1100 and g["XFAIL"][0][1] < 1350
+    # a failed airport whose section is not in the EDTO area at all -> nothing to replace
+    assert gaps_left({"XLAND": (1400, 1900)}, [], area) == {"XLAND": []}
+
+
+def test_lpv_is_cat_i():
+    """Operator 2026-11-29 (Q20): an LPV approach uses the OM-A CAT I row."""
+    from dispatch_assistant.ui.pages.approach_db import default_oma_category
+    assert default_oma_category("LPV") == "CAT I" and default_oma_category("RNAV") == "NPA"
+    assert default_oma_category("LNAV/VNAV") == "NPA"  # not decided - the dispatcher chooses
+
+
+def test_chosen_edto_airport_replaces_the_failed_one(tmp_path):
+    """Operator 2026-11-29: 'when I select the EDTO airport you need to replace the existing one' - it takes over the
+    failed airport's step 3 row with its WX window; a choice that replaces nothing is added as a new row."""
+    import pytest
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from dispatch_assistant.engine.edto_suggest import Candidate, Suggestion
+    from dispatch_assistant.ui.edto_suggest_dialog import add_to_flow
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    win = MainWindow(Services(tmp_path / "r.db"))
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG"); p.dest.setText("KJFK")
+    for c, f, t in (("BIKF", "0429", "1010"), ("CYYR", "0738", "1130")):
+        p.edto_in.setText(c); p.edto_from.setText(f); p.edto_to.setText(t); p._add_edto()
+    cyqx = Suggestion(Candidate("CYQX", "Gander", 48.9, -54.6, 10, 3403, 4925), Status.CONDITIONAL,
+                      Status.CONDITIONAL, "", replaces_icao="CYYR")
+    bgsf = Suggestion(Candidate("BGSF", "Kangerlussuaq", 67.0, -50.7, 300, 2808, 4035), Status.UNKNOWN,
+                      Status.UNKNOWN, "", replaces_icao="CYYR")  # CYYR already replaced -> new row
+    assert add_to_flow(p, [cyqx, bgsf], None) == ["CYQX (replaces CYYR, its WX window kept)", "BGSF"]
+    assert p._edto_rows() == [("BIKF", "EDTO", "0429", "1010"), ("CYQX", "EDTO", "0738", "1130"),
+                              ("BGSF", "EDTO", "", "")]
+    codes = [p.ap_table.item(r, 0).text() for r in range(p.ap_table.rowCount())]
+    assert "CYQX" in codes and "CYYR" not in codes  # step 5 follows
+    win.close()
+
+
+def test_generate_tafs_loads_latest_for_flight_airports(tmp_path, monkeypatch):
+    """Operator 2026-11-30: 'Generate TAFs' downloads the most recent TAF of every flight airport into the TAF box
+    (under a source line); the newest TAF of an airport is the one used; missing ones are reported."""
+    from datetime import datetime, timedelta, timezone
+    import pytest
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from dispatch_assistant.online.taf_fetch import TafFetch
+    from dispatch_assistant.parsers.briefing import split_briefing
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    warned = []
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: warned.append(a[-1]))
+    win = MainWindow(Services(tmp_path / "g.db"))
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG"); p.dest.setText("KJFK")
+    p.alt_in.setText("KBOS"); p._add_alt()
+    p.edto_in.setText("BIKF"); p.edto_from.setText("0400"); p.edto_to.setText("0600"); p._add_edto()
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    old, new = now - timedelta(hours=6), now - timedelta(hours=1)
+    p.wx.setPlainText(f"TAF KJFK {old:%d%H%M}Z {old:%d%H}/{old + timedelta(hours=24):%d%H} 04010KT P6SM BKN008=")
+    asked = {}
+
+    def fake(codes, url, timeout):
+        asked["codes"] = list(codes)
+        t = {c: f"TAF {c} {new:%d%H%M}Z {new:%d%H}/{new + timedelta(hours=24):%d%H} 27010KT P6SM SCT040="
+             for c in ("LLBG", "KJFK", "BIKF")}
+        return TafFetch(t, now, url, [], ["KBOS"])
+    loaded, missing = p.generate_tafs(fetcher=fake)
+    assert asked["codes"] == ["LLBG", "KJFK", "KBOS", "BIKF"]
+    assert loaded == ["LLBG", "KJFK", "BIKF"] and missing == ["KBOS"] and not warned
+    text = p.wx.toPlainText()
+    assert text.startswith("TAF KJFK") and "-- TAF downloaded online (aviationweather.gov)" in text
+    assert "SCT040" in split_briefing(text, ["KJFK"], now).per_airport["KJFK"]["taf"]  # the newest one is used
+    win.close()

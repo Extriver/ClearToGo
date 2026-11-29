@@ -84,23 +84,47 @@ def _phase1_rules() -> list[Rule]:
              logic_ref="checks.check_weather (manager_items)",
              parameters={"ceiling_margin_ft": 200, "vis_margin_m": 402, "freezing_codes": ["FZFG", "FZRA"]},
              verification_status=V.DRAFT, severity=Sev.RESTRICTIVE),
-        Rule("OPR-WXN-001", "Online TAFs - EDTO airport and destination alternate suggestions only",
-             "Operator decision 2026-11-29: to suggest replacement EDTO airports (authorised airports within the "
-             "120 min distance of the route) and destination alternates (authorised airports within the search "
-             "radius of the destination - a search setting, not a regulatory limit; fuel and alternate time remain "
-             "the dispatcher's check), the latest TAFs may be downloaded from the source below. Used ONLY for suggestions: a "
-             "suggested airport is added to the flight only when the dispatcher chooses it, and its TAF is then put "
-             "in the TAF box marked as downloaded, for the dispatcher to check. NOTAMs are not downloaded - without "
+        Rule("OPR-WXN-001", "Online TAFs - 'Generate TAFs' and EDTO / alternate suggestions",
+             "Operator decision 2026-11-29: to suggest replacement EDTO airports (authorised airports whose 120 min "
+             "circle covers the EDTO part of the route the failed airport leaves; EDTO part = beyond 60 min of every "
+             "authorised airport) and destination alternates (authorised airports within the 120 min distance of "
+             "the route, nearest to the destination; fuel and alternate time remain the dispatcher's check), the "
+             "latest TAFs may be downloaded from the source below. A suggested airport is added to the flight only "
+             "when the dispatcher chooses it; its TAF is then put in the TAF box with its source line. A downloaded "
+             "TAF is acceptable for the dispatch (operator, Q45a). 'Generate TAFs' (operator 2026-11-30) downloads the latest "
+             "TAF of every flight airport into the TAF box with its source line; the newest TAF of an airport is used. A chosen airport replaces the failed one (EDTO: its step 3 row and WX window; alternate: its place). NOTAMs are not downloaded - without "
              "pasted NOTAMs a suggestion is never better than CONDITIONAL. A failed or partial download gives UNKNOWN "
-             "(SYS-001). The real EDTO window is not known when suggesting: the whole flight (STD-STA) is checked.",
+             "(SYS-001). A replacement EDTO airport is checked in the WX window of the airport it replaces; otherwise "
+             "the whole flight (STD-STA).",
              Src.DISPATCHER, "Weather", source_document="Operator decision (dispatcher, 2026-11-29)",
              logic_ref="engine.edto_suggest / online.taf_fetch",
              parameters={"source_url": "https://aviationweather.gov/api/data/taf", "timeout_s": 15, "max_airports": 60,
-                         # destination alternates: SEARCH radius around the destination (not a regulatory limit -
-                         # fuel / alternate time remain the dispatcher's check); operator may change it
-                         "dest_alt_search_nm": 400, "dest_alt_max": 15,
+                         # destination alternates: authorised airports within the 120 min distance of the route
+                         # (operator 2026-11-29, Q45c), nearest to the destination first
+                         "dest_alt_max": 15,
                          "show_max": 5},  # relevant airports shown per role (all on request)
              verification_status=V.DRAFT, severity=Sev.ADVISORY),
+        Rule("OPR-RFF-001", "RFF in Dispatch Flow - A330 below category 8 is red",
+             "Operator decision 2026-11-29: in Dispatch Flow, an airport whose available RFFS category (published, or "
+             "lowered by NOTAM) is below the value below for the aircraft family is NOT SUITABLE (red), for every role. "
+             "Stricter than OM-A 10.1.4.2 / 10.1.4.2.1 (which allow one / two categories below with coordination); "
+             "the Flight Assessment page still shows the OM-A assessment. Unknown RFF adds nothing in the flow. "
+             "A320: not set (no flow RFF check).",
+             Src.DISPATCHER, "RFF", source_document="Operator decision (dispatcher, 2026-11-29)",
+             logic_ref="checks._rff_flow_flag / flow.flow_row",
+             parameters={"flow_red_below": {"A330": 8}},
+             verification_status=V.DRAFT, severity=Sev.RESTRICTIVE),
+        Rule("OPR-NAT-001", "North Atlantic tracks - downloaded from the FAA (information only)",
+             "Operator decision 2026-11-30: the current NAT track messages are downloaded from the FAA NOTAM "
+             "Management Service (public page https://nms.aim.faa.gov/nat, data below) to tell whether OTS tracks "
+             "in the flight's direction are valid when it crosses 30W. Time at 30W from the flight plan EET/ (a 30W "
+             "point, else the oceanic FIR boundary - approximate); without it the whole flight is compared and the "
+             "answer is only 'possible'. Information only: never changes a flight status; the oceanic clearance "
+             "decides. A failed download gives 'unknown'.",
+             Src.DISPATCHER, "En-route", source_document="Operator decision (dispatcher, 2026-11-30)",
+             logic_ref="engine.nat / online.nat_fetch",
+             parameters={"source_url": "https://nms.aim.faa.gov/datanat/nat.json", "timeout_s": 15},
+             verification_status=V.DRAFT, severity=Sev.INFO),
         Rule("OPR-NOTAM-002", "NOTAMs not relevant for the operator (fuel type, publications / contacts)",
              "Operator decision 2026-11-17: (1) the fleet uses JET A-1 only - fuel NOTAMs that concern only other fuel "
              "types (100LL, AVGAS, MOGAS, UL91) are not relevant; fuel NOTAMs about JET A-1 or fuel in general remain "

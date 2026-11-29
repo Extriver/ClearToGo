@@ -31,6 +31,7 @@ R_BELOW = "OMA-10.1.7-01"
 R_XWIND = "OMA-10.3.18.3.4.4-01"
 R_RFF_TYPE = "OMA-10.1.4.2-01"
 R_RFF_MIN = "OMA-10.1.4.2.1-01"
+R_RFF_FLOW = "OPR-RFF-001"
 R_INEXP = "OMA-10.1.5.2.10-01"
 R_TOMIN = "OMA-10.1.5.1.3-01"
 R_CAT = "OMA-10.1.4.3-01"
@@ -1367,9 +1368,26 @@ def check_takeoff_minima(ctx: AirportContext) -> CheckResult:
 # ---------------------------------------------------------------- RFF
 
 
+def _rff_flow_flag(ctx: AirportContext, ac, a, eff) -> None:
+    """Operator 2026-11-29 (OPR-RFF-001): Dispatch Flow marks RFF below the operator's category red (A330: 8).
+    The lowest known category (published or NOTAM) is exported for the flow; nothing when it is not known."""
+    fam = ac.oma_family if ac else ""
+    red = (ctx.rules.param(R_RFF_FLOW, "flow_red_below", {}) or {}).get(fam)
+    if red is None:
+        return
+    known = [(a.rff_category, "published (airport database)")] if a and a.rff_category is not None else []
+    known += [(n.rff_category, f"NOTAM {n.notam_id}") for n in (eff.rff_notams if eff else [])
+              if n.rff_category is not None]
+    if known:
+        cat, src = min(known, key=lambda x: x[0])
+        ctx.rules.get(R_RFF_FLOW)
+        ctx.flags["rff"] = {"available": cat, "source": src, "red_below": red, "family": fam}
+
+
 def check_rff(ctx: AirportContext) -> CheckResult:
     r = CheckResult(CheckCategory.RFF, Status.VALID, rule_refs=[R_RFF_TYPE, R_RFF_MIN, "SYS-001"])
     ac, a, eff = ctx.aircraft, ctx.airport, ctx.notam_effects
+    _rff_flow_flag(ctx, ac, a, eff)
     req = None
     if ac and ac.oma_family:
         req = ctx.rules.param(R_RFF_TYPE, ac.oma_family)

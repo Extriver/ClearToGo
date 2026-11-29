@@ -1185,6 +1185,8 @@ def test_mouse_wheel_never_changes_a_time(qapp, tmp_path):
     from PySide6.QtCore import QEvent
     from PySide6.QtTest import QTest
     from PySide6.QtTest import QTest
+    from PySide6.QtCore import QDate, QDateTime, QTime
+    p.std.setDateTime(QDateTime(QDate(2026, 11, 15), QTime(10, 0)))  # mid-month: 'Up' on the day always changes it
     before = p.std.dateTime()
     win.nav.setFocus()
     wheel(p.std.lineEdit())  # a real wheel arrives at the field's inner text part

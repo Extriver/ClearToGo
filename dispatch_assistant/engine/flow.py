@@ -195,7 +195,12 @@ def flow_row(a: AirportAssessment, ack: Optional[set] = None) -> FlowRow:
                     other(Status.UNKNOWN, x)
             for x in (c["reasons"] if c["status"] != Status.UNKNOWN.value else []):
                 other(Status.CONDITIONAL, x, why=False)
-        # RFF: removed from the flow for now (operator 2026-11-17) - still checked on the Flight Assessment page
+        # RFF (operator 2026-11-29, OPR-RFF-001): A330 - below category 8 (published or NOTAM) is red.
+        # Unknown RFF adds nothing here (removed from the flow 2026-11-17); Flight Assessment applies OM-A 10.1.4.2.
+        rff = a.flags.get("rff") or {}
+        if rff.get("available") is not None and rff.get("red_below") is not None                 and rff["available"] < rff["red_below"]:
+            other(Status.INVALID, f"RFF CAT {rff['available']} ({rff['source']}) below CAT {rff['red_below']} required "
+                                  f"for the {rff['family']} (operator, OPR-RFF-001).")
     row.wx_status = combine_status(wx_st) if wx_st else Status.UNKNOWN
     row.other_status = combine_status(ot_st) if ot_st else Status.VALID
     row.wx_result = WX_RESULT.get(row.wx_status, row.wx_status.value)
