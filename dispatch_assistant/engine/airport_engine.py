@@ -193,7 +193,10 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
         parse_messages=parse_messages,
         is_demo_data=bool((airport and airport.is_demo) or (data and data.is_demo)),
         flags={**ctx.flags, "wind_ok_runways": (list(ctx.wind_ok_runways)
-                                                 if ctx.wind_ok_runways is not None else None)},
+                                                 if ctx.wind_ok_runways is not None else None),
+               # country / OM-A region (USA / CANADA / ''): shown in the calculation (operator 2026-11-28)
+               "country": ctx.airport.country if ctx.airport else "",
+               "region": ctx.airport.region if ctx.airport else ""},
     )
 
 

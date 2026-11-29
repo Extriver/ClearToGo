@@ -166,3 +166,20 @@ def test_approach_to_runway_not_in_runway_data_is_explained():
                  apps=[Approach("10", "ILS", "ILS RWY 10", 300, 800, [], True, "CAT I", vis_kind="VIS")])
     assert w.status == Status.UNKNOWN
     assert any("runway 10 does not exist in the runway data" in x for x in w.reasons), w.reasons
+
+
+def test_calculation_states_country_rules_and_conversion():
+    """Operator 2026-11-28: for a US / Canadian airport the calculation says which country rule applied and which
+    unit conversion was made; a non-US/Canadian airport has no such box."""
+    import re
+    from dispatch_assistant.reports.html_report import minima_summary
+    from test_audit_independent import U27, ILSV, assess
+    *_, a = assess("ALT1", [U27], "27008KT 2SM BKN008", country="CA", edto=True)
+    t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", minima_summary(a)))
+    assert "Canada airport (CA) - rules applied" in t and "1/2 SM = 805 m" in t
+    assert "Canada alternate table is NOT added" in t and "lowest TAF value that meets it: 1SM" in t
+    *_, u = assess("ALT1", [U27], "27008KT 2SM BKN008", country="US")
+    t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", minima_summary(u)))
+    assert "USA alternate table applied" in t and "1 1/2SM" in t
+    *_, x = assess("ALT1", [ILSV], "27008KT 9999 BKN030", edto=True)
+    assert "rules applied" not in minima_summary(x)

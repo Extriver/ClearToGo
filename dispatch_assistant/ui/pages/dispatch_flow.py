@@ -113,16 +113,19 @@ class ApproachEntryDialog(QDialog):
                                               else "NPA"))
         self.height = QLineEdit()
         self.height.setPlaceholderText("DH / MDH ft, e.g. 200 - or as printed: DA(H) 213'(200')")
-        self.vis = QLineEdit()
-        rvr_hint = "RVR 18 = 1800 FT" if self.rvr_unit == "FT" else "RVR 550 = 550 M"
-        self.vis.setPlaceholderText(f"as printed: RVR 18 or 1/2, 1/2SM, RVR 550M, 800M (plain number = "
-                                    f"{self.vis_unit}; {rvr_hint})")
+        # visibility / RVR: the KIND is chosen in a drop-down (operator 2026-11-28 - '550M' typed for a chart RVR 550
+        # was saved as a visibility); a second line for charts that print both (USA / Canada: 'RVR 18 or 1/2')
+        self.kind1, self.val1, self.unit1 = self._min_row("- choose -")
+        self.kind2, self.val2, self.unit2 = self._min_row("- none -")
         self.preview = QLabel()
         self.preview.setWordWrap(True)
+        self.units = QLabel(f"<b>{icao}</b> - choose RVR or Visibility, then the value as printed on the chart; the "
+                            f"unit starts with this airport's usual unit (RVR {self._unit_name(self.rvr_unit)}, "
+                            f"visibility {self._unit_name(self.vis_unit)}).")
+        self.units.setWordWrap(True)
         self.height.textChanged.connect(self._preview)
-        self.vis.textChanged.connect(self._preview)
         self.lights = QComboBox()
-        for code, text in (("", "not known (Basic assumed)"), ("FULL", "Full - ALS 720 m+"),
+        for code, text in (("", "not entered (full assumed unless NOTAM)"), ("FULL", "Full - ALS 720 m+"),
                            ("INTERMEDIATE", "Intermediate - ALS 420-719 m"), ("BASIC", "Basic - ALS < 420 m"),
                            ("NIL", "Nil approach lights")):
             self.lights.addItem(text, code)
@@ -131,9 +134,12 @@ class ApproachEntryDialog(QDialog):
         self.ref.setPlaceholderText("chart ref, e.g. 11-1 (optional)")
         self.date = QLineEdit()
         self.date.setPlaceholderText("chart date (optional)")
+        f.addRow("", self.units)
         for label, w in (("Runway", self.rwy), ("Approach", self.type), ("OM-A row", self.oma),
-                         ("DH / MDH ft", self.height), ("Visibility / RVR", self.vis), ("", self.preview),
-                         ("Approach lights", self.lights),
+                         ("DH / MDH ft", self.height),
+                         ("Visibility / RVR", self._hrow(self.kind1, self.val1, self.unit1)),
+                         ("or (both printed)", self._hrow(self.kind2, self.val2, self.unit2)),
+                         ("", self.preview), ("Approach lights", self.lights),
                          ("", self.hi), ("Chart", self.ref), ("Chart date", self.date)):
             f.addRow(label, w)
         bb = QDialogButtonBox(QDialogButtonBox.StandardButton.Save | QDialogButtonBox.StandardButton.Cancel)
@@ -145,8 +151,63 @@ class ApproachEntryDialog(QDialog):
         if chart is not None:
             self._fill(chart)
 
+    @staticmethod
+    def _unit_name(u: str) -> str:
+        return {"M": "metres", "FT": "feet", "SM": "statute miles", "KM": "km"}.get(u, u)
+
+    def _min_row(self, blank: str) -> tuple[QComboBox, QLineEdit, QComboBox]:
+        kind = QComboBox()
+        kind.addItem(blank, "")
+        kind.addItem("RVR", "RVR")
+        kind.addItem("Visibility", "VIS")
+        val = QLineEdit()
+        val.setPlaceholderText("value as printed, e.g. 550 / 1800 / 1/2")
+        unit = QComboBox()
+        kind.currentIndexChanged.connect(lambda _i, k=kind, u=unit: self._set_units(k, u))
+        val.textChanged.connect(self._preview)
+        unit.currentIndexChanged.connect(self._preview)
+        self._set_units(kind, unit)
+        return kind, val, unit
+
+    def _set_units(self, kind: QComboBox, unit: QComboBox, keep: str = "") -> None:
+        """Unit choices for the kind (RVR: M / FT; visibility: M / SM / KM), starting with the airport's usual one."""
+        k = kind.currentData()
+        units = ["M", "FT"] if k == "RVR" else ["M", "SM", "KM"] if k == "VIS" else []
+        default = keep or (self.rvr_unit if k == "RVR" else self.vis_unit if k == "VIS" else "")
+        unit.blockSignals(True)
+        unit.clear()
+        unit.addItems(units)
+        if default in units:
+            unit.setCurrentText(default)
+        unit.setEnabled(bool(units))
+        unit.blockSignals(False)
+        self._preview()
+
+    @staticmethod
+    def _hrow(*widgets) -> QWidget:
+        w = QWidget()
+        lay = QHBoxLayout(w)
+        lay.setContentsMargins(0, 0, 0, 0)
+        for x in widgets:
+            lay.addWidget(x, 1 if isinstance(x, QLineEdit) else 0)
+        return w
+
+    def _set_row(self, row: int, kind: str, value: str, unit: str) -> None:
+        k, v, u = (self.kind1, self.val1, self.unit1) if row == 1 else (self.kind2, self.val2, self.unit2)
+        k.setCurrentIndex(max(k.findData(kind), 0))
+        self._set_units(k, u, keep=unit)
+        v.setText(value)
+
+    def set_minimum_text(self, text: str) -> None:
+        """Fill the drop-downs from a minimum written as on the chart ('RVR 26 or 1/2', 'RVR 550M', '1/2SM')."""
+        from ...core.units import split_minimum
+        mins = split_minimum(text, self.vis_unit, self.rvr_unit) or {}
+        rows = [(k, *mins[k]) for k in ("RVR", "VIS") if k in mins]
+        for i in (1, 2):
+            self._set_row(i, *(rows[i - 1] if i <= len(rows) else ("", "", "")))
+
     def _fill(self, ch: ApproachChart) -> None:
-        """Show a saved approach (category C line) as it would be typed."""
+        """Show a saved approach (category C line)."""
         self.rwy.setText(ch.runway)
         self.type.setCurrentText(ch.approach_type)
         self.oma.setCurrentText(ch.oma_category)  # after the type (the type suggests a row)
@@ -156,13 +217,10 @@ class ApproachEntryDialog(QDialog):
             a = m.da_ft if m.dh_ft is not None else m.mda_ft
             if h is not None:
                 self.height.setText(f"{a} ({h})" if a is not None else str(h))
-            parts = []
-            if m.rvr_value:
-                parts.append(f"RVR {m.rvr_value}{m.rvr_unit}")
-            if m.vis_value:
-                parts.append(f"{m.vis_value}{m.vis_unit}" if "/" not in m.vis_value or m.vis_unit != "SM"
-                             else f"{m.vis_value}SM")
-            self.vis.setText(" or ".join(parts))
+            rows = ([("RVR", m.rvr_value, m.rvr_unit)] if m.rvr_value else []) + \
+                   ([("VIS", m.vis_value, m.vis_unit)] if m.vis_value else [])
+            for i in (1, 2):
+                self._set_row(i, *(rows[i - 1] if i <= len(rows) else ("", "", "")))
         i = self.lights.findData(ch.approach_lighting or "")
         self.lights.setCurrentIndex(max(i, 0))
         self.hi.setChecked(ch.lighting_class == "HI")
@@ -170,25 +228,42 @@ class ApproachEntryDialog(QDialog):
         self.date.setText(ch.chart_date)
 
     def _minimum(self) -> Optional[dict[str, tuple[str, str]]]:
-        from ...core.units import split_minimum
-        return split_minimum(self.vis.text(), self.vis_unit, self.rvr_unit)
+        """{'RVR' / 'VIS': (value, unit)} from the two lines; None if a line is not understood or both are the same
+        kind; {} if nothing chosen."""
+        from ...core.units import split_entry
+        out: dict[str, tuple[str, str]] = {}
+        for k, v, u in ((self.kind1, self.val1, self.unit1), (self.kind2, self.val2, self.unit2)):
+            kind, val, unit = k.currentData(), v.text().strip().upper(), u.currentText()
+            if not kind and not val:
+                continue
+            if not kind or not val or kind in out:
+                return None
+            val = val.replace(" ", "") if "/" in val else val
+            text = f"RVR {val}{unit}" if kind == "RVR" else f"{val}{unit}"
+            s = split_entry(text, self.vis_unit, self.rvr_unit)
+            if s is None or s[0] != kind:
+                return None
+            out[kind] = (s[1], s[2])
+        return out
 
     def _preview(self) -> None:
         """Show how the entry is read (units converted), so a wrong unit is seen before saving."""
+        if not hasattr(self, "preview"):
+            return
         from ...core.units import make_visibility, parse_height
         out = []
         if self.height.text().strip():
             h = parse_height(self.height.text())
             out.append("height ?" if h is None else f"height {h[0]} ft"
                        + (f" (altitude {h[1]} ft kept for the record)" if h[1] is not None else ""))
-        if self.vis.text().strip():
+        if any(x.text().strip() for x in (self.val1, self.val2)) or self.kind1.currentData():
             mins = self._minimum()
             if mins is None:
-                out.append("visibility / RVR not understood")
+                out.append("visibility / RVR not complete - choose RVR or Visibility and type the value")
             else:
                 for kind, (val, unit) in mins.items():
                     v = make_visibility(kind, val, unit)
-                    out.append(v.label if v else "?")
+                    out.append(("" if kind == "RVR" else "VISIBILITY ") + (v.label if v else "?"))
         self.preview.setText(("Read as: " + "; ".join(out)) if out else "")
 
     def build(self) -> ApproachChart:
@@ -198,8 +273,8 @@ class ApproachEntryDialog(QDialog):
             raise ValueError("Enter the DH / MDH in feet, e.g. 200 (or as printed: 213'(200')).")
         mins = self._minimum()
         if not mins:
-            raise ValueError("Visibility / RVR not understood - e.g. RVR 18 or 1/2, 1/2SM, RVR 550M or 800M. "
-                             "A plain number above 10 is not read as statute miles: type its unit.")
+            raise ValueError("Visibility / RVR: choose RVR or Visibility in the drop-down and type the value as "
+                             "printed (e.g. RVR 550 M, visibility 1/2 SM).")
         cat = self.oma.currentText()
         prec = cat in ("CAT I", "CAT II", "CAT III")
         vis, rvr = mins.get("VIS", ("", "")), mins.get("RVR", ("", ""))
@@ -539,7 +614,7 @@ class DispatchFlowPage(QWidget):
         hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
         self.ap_table.verticalHeader().setVisible(False)
-        self.ap_table.setMinimumHeight(110)
+        self.ap_table.setMinimumHeight(220)
         v5.addWidget(self.ap_table)
         new_ap = QPushButton("Enter approach...")
         new_ap.setToolTip("Enter a new approach for the selected airport.")
@@ -867,6 +942,16 @@ class DispatchFlowPage(QWidget):
                 if i >= 0:
                     combo.setCurrentIndex(i)
             self.ap_table.setCellWidget(r, 2, combo)
+        self._fit_ap_table()
+
+    def _fit_ap_table(self) -> None:
+        """Step 5 table as tall as its rows (the form scrolls, not the table) - operator 2026-11-28: 'very small'."""
+        t = self.ap_table
+        rows = max(t.rowCount(), 6)
+        rh = t.verticalHeader().defaultSectionSize()
+        h = t.horizontalHeader().height() + rows * rh + 2 * t.frameWidth() + 4
+        t.setMinimumHeight(h)
+        t.setMaximumHeight(max(h, t.horizontalHeader().height() + t.rowCount() * rh + 2 * t.frameWidth() + 4))
 
     def _cat(self) -> str:
         ac = self.services.repo.get_aircraft(self.aircraft.currentData() or "")
@@ -881,12 +966,13 @@ class DispatchFlowPage(QWidget):
         v = m.visibility() or m.rvr()
         return f"{ch.label}  {('DH' if m.dh_ft is not None else 'MDH')} {h} / {v.original if v else '?'}"
 
-    def _enter_approach(self) -> None:
-        r = self.ap_table.currentRow()
-        if r < 0:
-            QMessageBox.information(self, "Approach", "Select the airport in the table first.")
-            return
-        icao = self.ap_table.item(r, 0).text()
+    def _enter_approach(self, icao=None) -> None:
+        if not isinstance(icao, str) or not icao:  # (a button's clicked(bool) also arrives here)
+            r = self.ap_table.currentRow()
+            if r < 0:
+                QMessageBox.information(self, "Approach", "Select the airport in the table first.")
+                return
+            icao = self.ap_table.item(r, 0).text()
         repo = self.services.repo
         a = repo.get_airport(icao)
         if a is None or a.reference_stub:  # create the airport record (name / country from the reference list)
@@ -908,32 +994,46 @@ class DispatchFlowPage(QWidget):
         self._refresh_airports(select=(icao, cid))
         self.main.status(f"{icao}: {dlg.chart.label} saved in the Approach Minima Database.")
 
-    def _selected_chart(self, action: str) -> Optional[tuple[str, ApproachChart]]:
-        """(icao, chart) chosen in step 5 for the selected airport. If 'All saved approaches' is chosen and the
-        airport has exactly one, that one; otherwise the dispatcher is asked to choose it."""
-        r = self.ap_table.currentRow()
-        if r < 0:
-            QMessageBox.information(self, "Approach", "Select the airport in the table first.")
-            return None
-        icao = self.ap_table.item(r, 0).text()
+    def _selected_chart(self, action: str, icao: Optional[str] = None) -> Optional[tuple[str, ApproachChart]]:
+        """(icao, chart) chosen in step 5 for the selected airport (or for ``icao`` given by the airport panel). If
+        'All saved approaches' is chosen and the airport has exactly one, that one; otherwise the dispatcher is asked
+        to choose it."""
+        if icao is None:
+            r = self.ap_table.currentRow()
+            if r < 0:
+                QMessageBox.information(self, "Approach", "Select the airport in the table first.")
+                return None
+            icao = self.ap_table.item(r, 0).text()
+        else:
+            r = next((k for k in range(self.ap_table.rowCount()) if self.ap_table.item(k, 0).text() == icao), -1)
         a = self.services.repo.get_airport(icao)
         charts = a.charts if a and not a.reference_stub else []
         if not charts:
             QMessageBox.information(self, "Approach", f"{icao}: no saved approach - use 'Enter approach...'.")
             return None
-        data = str(self.ap_table.cellWidget(r, 2).currentData() or "")
+        data = str(self.ap_table.cellWidget(r, 2).currentData() or "") if r >= 0 else ""
         if data.startswith("chart:"):
             ch = next((c for c in charts if str(c.id) == data.split(":")[1]), None)
         else:
             ch = charts[0] if len(charts) == 1 else None
-        if ch is None:
-            QMessageBox.information(self, "Approach", f"{icao} has {len(charts)} saved approaches - choose the one "
-                                    f"to {action} in the Approach column first.")
-            return None
+        if ch is None:  # 'All saved approaches': ask which one (operator 2026-11-28)
+            ch = self.choose_chart(icao, charts, action)
+            if ch is None:
+                return None
         return icao, ch
 
-    def _edit_approach(self) -> None:
-        sel = self._selected_chart("edit")
+    def choose_chart(self, icao: str, charts: list, action: str):
+        """Let the dispatcher pick one of the airport's saved approaches."""
+        from PySide6.QtWidgets import QInputDialog
+        labels = [self._chart_text(c, self._cat()) for c in charts]
+        text, ok = QInputDialog.getItem(self, "Approach", f"{icao}: which approach do you want to {action}?",
+                                        labels, 0, False)
+        if not ok or text not in labels:
+            return None
+        return charts[labels.index(text)]
+
+    def _edit_approach(self, icao=None) -> None:
+        sel = self._selected_chart("edit", icao if isinstance(icao, str) else None)
         if sel is None:
             return
         icao, ch = sel
@@ -1648,17 +1748,10 @@ class DispatchFlowPage(QWidget):
         icao = self.rows[self.sel].icao
         for r in range(self.ap_table.rowCount()):
             if self.ap_table.item(r, 0).text() == icao:
-                self.ap_table.selectRow(r)
-                if action != "enter":  # several approaches and none chosen: pick it in the Approaches tab
-                    data = str(self.ap_table.cellWidget(r, 2).currentData() or "")
-                    a = self.services.repo.get_airport(icao)
-                    if not data.startswith("chart:") and a and len(a.charts) > 1:
-                        self.info_tabs.setCurrentWidget(self.approaches_view)
-                        self.main.status(f"{icao}: {len(a.charts)} approaches - use 'Edit' next to the one to change.")
-                        return
+                self.ap_table.selectRow(r)  # several approaches and none chosen: asked in a list (choose_chart)
                 break
         before = repr([(c.id, c.runway, c.minima) for c in (self.services.repo.get_airport(icao) or AirportInfo(icao, icao)).charts])
-        (self._enter_approach if action == "enter" else self._edit_approach)()
+        (self._enter_approach if action == "enter" else self._edit_approach)(icao)  # the airport shown, always
         after = repr([(c.id, c.runway, c.minima) for c in (self.services.repo.get_airport(icao) or AirportInfo(icao, icao)).charts])
         if after != before:
             sel_icao = icao

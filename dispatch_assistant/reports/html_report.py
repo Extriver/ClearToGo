@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import re
 from html import escape
+from typing import Optional
 
 from ..core.enums import AirportRole, CheckCategory, Status, combine_status
 from ..core.models import AirportAssessment, CheckResult, FlightAssessment
@@ -576,6 +577,7 @@ def _minima_summary_raw(a: AirportAssessment) -> str:
         body.append("<tr><td colspan='4' style='color:var(--muted)'>The last line is what the TAF must show in the "
                     "window.</td></tr>")
     h.append("<table width='100%' cellspacing='0' cellpadding='4' border='0'>" + hdr + "".join(body) + "</table>")
+    h.append(_country_box(a, chosen, pm))
     # forecast against it
     fw = (a.flags.get("forecast_worst") or {}).get("all")
     if wx and fw is not None and pm:
@@ -605,6 +607,53 @@ def _minima_summary_raw(a: AirportAssessment) -> str:
         h.append("<p style='color:var(--muted); font-size:small; margin-top:6px'>Rules (click to open the OM-A "
                  "page): " + ", ".join(_src(r, r) for r in refs) + "</p>")
     return "".join(h)
+
+
+def _country_box(a: AirportAssessment, chosen: Optional[dict], pm: dict) -> str:
+    """USA / Canada airport: which country rule applied, the unit conversions made and the result in statute miles
+    (operator 2026-11-28: 'add that you made the conversion and penalties needed')."""
+    region = a.flags.get("region") or ""
+    if region not in ("USA", "CANADA"):
+        return ""
+    name = "USA" if region == "USA" else "Canada"
+    lines = []
+    pub = next((s for s in (chosen or {}).get("steps", []) if s["layer"] == "PUBLISHED"), None)
+    conv = []
+    if pub:
+        body = pub["text"].split(": ", 1)[-1].split(" (")[0]
+        for part in body.split(", "):
+            if "SM" in part.upper() and pub.get("v"):
+                conv.append(f"{part} = {pub['v']} m (1 SM = 1609 m)")
+            elif "FT" in part.upper() and "RVR" in part.upper() and pub.get("v"):
+                conv.append(f"{part} = {pub['v']} m (1 ft = 0.3048 m)")
+    lines.append("Chart units converted: " + "; ".join(conv) + "." if conv else
+                 "Chart values already in metres - no unit conversion.")
+    role = a.role.name
+    if role == "DESTINATION":
+        c = pm.get("ceiling_ft")
+        lines.append(f"{name} destination: the ceiling must be at or above the DH / MDH (OM-A 10.1.5.4, p.343)"
+                     + (f" - applied: ceiling at least {c} ft." if c else "."))
+    elif role == "EDTO_ALTERNATE":
+        lines.append(f"EDTO alternate in {name}: the {name} operating minimum + the EDTO increment only - the {name} "
+                     "alternate table is NOT added on top (company procedure 2026-11-24, one planning increment per "
+                     "airport role).")
+    elif role == "ENROUTE_ALTERNATE":
+        lines.append(f"60-min en-route airport in {name}: published minima, no alternate-table addition (Q30).")
+    elif role in ("DESTINATION_ALTERNATE", "TAKEOFF_ALTERNATE"):
+        lines.append(f"{name} alternate table applied (OM-A 10.1.5.4, {name} only, "
+                     f"{'p.345' if region == 'USA' else 'p.346'}) - see the planning line; visibility compared as "
+                     "visibility (no VIS/RVR conversion credit).")
+    if pm.get("vis_m"):
+        from ..parsers.common import parse_visibility_sm_token
+        steps = ["1/4", "1/2", "3/4", "1", "1+1/4", "1+1/2", "1+3/4", "2", "2+1/2", "3", "4", "5", "6"]
+        ok = next((x for x in steps if (parse_visibility_sm_token(x + "SM" if "+" not in x else
+                                                                  x.split("+")[0] + "+" + x.split("+")[1] + "SM")
+                                        or 0) >= pm["vis_m"]), None)
+        lines.append(f"Required visibility {pm['vis_m']} m - lowest TAF value that meets it: "
+                     + (f"{ok.replace('+', ' ')}SM." if ok else "more than 6SM."))
+    items = "".join(f"<li>{escape(x)}</li>" for x in lines)
+    return (f"<p style='margin:8px 0 2px'><b>{name} airport ({escape(a.flags.get('country') or '')}) - rules "
+            f"applied</b></p><ul style='margin-top:0'>{items}</ul>")
 
 
 def minima_summary(a: AirportAssessment) -> str:

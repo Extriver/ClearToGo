@@ -150,7 +150,7 @@ def test_enter_approach_in_flow_is_saved(qapp, tmp_path, monkeypatch):
         dlg.rwy.setText("08")
         dlg.type.setCurrentText("ILS")
         dlg.height.setText("200")
-        dlg.vis.setText("RVR 2600FT")
+        dlg.set_minimum_text("RVR 2600FT")
         dlg.lights.setCurrentIndex(dlg.lights.findData("FULL"))
         dlg._ok()
         return True
@@ -182,7 +182,7 @@ def test_enter_approach_as_printed_us_canada(qapp, tmp_path, monkeypatch):
         dlg.rwy.setText("08")
         dlg.type.setCurrentText("ILS")
         dlg.height.setText("DA 213 (200)")
-        dlg.vis.setText("RVR 26 or 1/2")
+        dlg.set_minimum_text("RVR 26 or 1/2")
         seen["preview"] = dlg.preview.text()
         dlg._ok()
         return True
@@ -215,14 +215,15 @@ def test_edit_and_delete_approach_in_flow(qapp, tmp_path, monkeypatch):
     seen = {}
 
     def fake_exec(dlg):
-        seen["filled"] = (dlg.rwy.text(), dlg.height.text(), dlg.vis.text(), dlg.ref.text(), dlg.windowTitle())
+        seen["filled"] = (dlg.rwy.text(), dlg.height.text(), (dlg.kind1.currentData(), dlg.val1.text(),
+                          dlg.unit1.currentText()), dlg.ref.text(), dlg.windowTitle())
         dlg.rwy.setText("08")
-        dlg.vis.setText("RVR 26 or 1/2")
+        dlg.set_minimum_text("RVR 26 or 1/2")
         dlg._ok()
         return True
     monkeypatch.setattr(df.ApproachEntryDialog, "exec", fake_exec)
     p._edit_approach()  # 'All saved approaches' with exactly one approach -> that one
-    assert seen["filled"] == ("10", "300", "1/2SM", "11-1", "Edit approach - CYYR")
+    assert seen["filled"] == ("10", "300", ("VIS", "1/2", "SM"), "11-1", "Edit approach - CYYR")
     a = repo.get_airport("CYYR")
     assert len(a.charts) == 1 and a.charts[0].id == cid and a.charts[0].runway == "08"
     c = a.charts[0].minima_for("C")
@@ -877,10 +878,11 @@ def test_approaches_tab_lists_all_with_status(qapp, tmp_path, monkeypatch):
     monkeypatch.setattr(df.ApproachEntryDialog, "exec", lambda dlg: opened.append(dlg) or False)
     p._approach_link(QUrl(f"edit:{no_c}"))
     assert opened and opened[0].rwy.text() == "15R"
-    # board 'Edit approach...' with several approaches and none chosen -> Approaches tab (no blocking message)
-    p.info_tabs.setCurrentIndex(0)
+    # board 'Edit approach...' with several approaches and none chosen -> asks which one (operator 2026-11-28)
+    asked = []
+    monkeypatch.setattr(p, "choose_chart", lambda icao, charts, action: asked.append((icao, len(charts))) or None)
     p._approach_for_selected("edit")
-    assert p.info_tabs.currentWidget() is p.approaches_view
+    assert asked and asked[0][0] == "KBOS" and asked[0][1] >= 2
     win.close()
 
 
@@ -1378,4 +1380,99 @@ def test_captain_is_a_required_choice(qapp, tmp_path, monkeypatch):
     assert p.captain.currentData() == "" and p.last is None and p.rows == []
     p.new_flight(confirm=False, open_drawer=False)
     assert p.captain.currentData() == ""
+    win.close()
+
+
+def test_rvr_or_visibility_chosen_in_a_drop_down(qapp, monkeypatch):
+    """Operator 2026-11-28: '550M' typed for a chart RVR 550 was saved as a VISIBILITY and raised to the OM-A CAT I
+    visibility minimum (800 m). The kind is now chosen in a drop-down (no default), with its unit."""
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.pages.dispatch_flow import ApproachEntryDialog
+    warned = []
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: warned.append(a[-1]))
+    d = ApproachEntryDialog("XAAA", "M")
+    d.rwy.setText("19")
+    d.type.setCurrentText("ILS")
+    d.height.setText("200")
+    d.val1.setText("550")
+    d._ok()  # kind not chosen -> not saved
+    assert d.chart is None and warned
+    d.kind1.setCurrentIndex(d.kind1.findData("RVR"))
+    assert d.unit1.currentText() == "M" and [d.unit1.itemText(i) for i in range(d.unit1.count())] == ["M", "FT"]
+    assert "RVR 550 M" in d.preview.text()
+    d._ok()
+    m = d.chart.minima_for("C")
+    assert (m.rvr_value, m.rvr_unit, m.vis_value) == ("550", "M", "")
+    # visibility in statute miles at a US airport, plus an RVR in feet on the second line
+    u = ApproachEntryDialog("KXXX", "SM", rvr_unit="FT")
+    u.rwy.setText("04")
+    u.height.setText("200")
+    u.kind1.setCurrentIndex(u.kind1.findData("VIS"))
+    assert u.unit1.currentText() == "SM"
+    u.val1.setText("1/2")
+    u.kind2.setCurrentIndex(u.kind2.findData("RVR"))
+    assert u.unit2.currentText() == "FT"
+    u.val2.setText("1800")
+    u._ok()
+    m = u.chart.minima_for("C")
+    assert (m.vis_value, m.vis_unit, m.rvr_value, m.rvr_unit) == ("1/2", "SM", "1800", "FT")
+    # the same kind twice is refused
+    w = ApproachEntryDialog("XAAA", "M")
+    w.set_minimum_text("RVR 550M")
+    w.kind2.setCurrentIndex(w.kind2.findData("RVR"))
+    w.val2.setText("600")
+    assert w._minimum() is None
+
+
+def test_enter_approach_from_panel_opens_the_airport_shown(qapp, tmp_path, monkeypatch):
+    """Operator 2026-11-28: 'RVR550' at BIKF was read as FEET - the panel's 'Enter approach...' opened the window for
+    the row selected in step 5 (a Canadian airport) when BIKF was not found there. It now always uses the airport
+    shown, and the window states the units."""
+    from dispatch_assistant.engine.flow import FlowRow
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    win = MainWindow(Services(tmp_path / "units.db"))
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG")
+    p.dest.setText("CYYR")  # Canadian: RVR in feet; selected in the step 5 table
+    p._refresh_airports()
+    p.ap_table.selectRow(next(r for r in range(p.ap_table.rowCount()) if p.ap_table.item(r, 0).text() == "CYYR"))
+    p.rows, p.sel = [FlowRow("BIKF", "EDTO", "-")], 0  # BIKF on the board, not in the step 5 table
+    opened = []
+
+    def fake_exec(self):
+        opened.append((self.icao, self.rvr_unit, self.units.text()))
+        return False
+    monkeypatch.setattr(df.ApproachEntryDialog, "exec", fake_exec)
+    p._approach_for_selected("enter")
+    assert opened and opened[0][0] == "BIKF" and opened[0][1] == "M"
+    assert "(RVR metres, visibility metres)" in opened[0][2]
+    win.close()
+
+
+def test_edit_with_all_saved_approaches_asks_which_one(qapp, tmp_path, monkeypatch):
+    """Operator 2026-11-28: with 'All saved approaches' selected, Edit asks which approach to open (it used to refuse);
+    the step 5 table is tall enough for its rows."""
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    from PySide6.QtWidgets import QInputDialog
+    services = Services(tmp_path / "pick.db")
+    services.repo.save_airport_header(AirportInfo("CYYR", "CYYR", country="CA"))
+    services.repo.save_chart(_chart("CYYR", "08", "ILS", "CAT I", 200, rvr_value="2600", rvr_unit="FT"))
+    services.repo.save_chart(_chart("CYYR", "26", "RNAV", "NPA", 400, vis_value="1", vis_unit="SM"))
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    p.dest.setText("CYYR")
+    p._refresh_airports()
+    assert p.ap_table.minimumHeight() >= 6 * p.ap_table.verticalHeader().defaultSectionSize()
+    p.ap_table.selectRow(next(r for r in range(p.ap_table.rowCount()) if p.ap_table.item(r, 0).text() == "CYYR"))
+    asked, opened = [], []
+    monkeypatch.setattr(QInputDialog, "getItem",
+                        staticmethod(lambda *a, **k: (asked.append(a[3]) or (a[3][1], True))))
+    monkeypatch.setattr(df.ApproachEntryDialog, "exec", lambda dlg: opened.append(dlg.rwy.text()) or False)
+    p._edit_approach()
+    assert len(asked[0]) == 2 and opened == ["26"]  # the second approach chosen in the list was opened
     win.close()
