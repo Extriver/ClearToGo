@@ -459,6 +459,12 @@ See git history and `docs/ARCHITECTURE.md`.
   manually.
 - ~~Phase 3 – live data~~ **Cancelled (operator decision 2026-11-16):** no live weather/NOTAM feeds. The dispatcher
   pastes METAR/TAF/NOTAM text; "Paste briefing…" sorts a full briefing to the flight airports.
+  **Exception (operator decision 2026-11-29, Q45):** Dispatch Flow step 3 'Suggest EDTO airports...' downloads the
+  TAFs of the authorised airports within the 120 min distance of the route from aviationweather.gov (OPR-WXN-001),
+  assesses them with the same engine and lists them best first. The dispatcher chooses; the TAF is then added to the
+  TAF box marked as downloaded. NOTAMs are still pasted (without them a suggestion is at best CONDITIONAL).
+  Step 2 'Suggest alternates...' does the same for destination alternates (authorised airports within 400 NM of the
+  destination - search setting). After Calculate, a failed EDTO airport or alternate opens the suggestions by itself.
 - **Phase 4 – Suitability:** RWYCC input, performance hooks, alternate ETA from distance/route.
 - **Phase 5 – EDTO & crew.**
 - **Phase 6:** CSV/Excel import, multi-flight sessions, PDF reports, alerts, Windows executable.

@@ -84,6 +84,23 @@ def _phase1_rules() -> list[Rule]:
              logic_ref="checks.check_weather (manager_items)",
              parameters={"ceiling_margin_ft": 200, "vis_margin_m": 402, "freezing_codes": ["FZFG", "FZRA"]},
              verification_status=V.DRAFT, severity=Sev.RESTRICTIVE),
+        Rule("OPR-WXN-001", "Online TAFs - EDTO airport and destination alternate suggestions only",
+             "Operator decision 2026-11-29: to suggest replacement EDTO airports (authorised airports within the "
+             "120 min distance of the route) and destination alternates (authorised airports within the search "
+             "radius of the destination - a search setting, not a regulatory limit; fuel and alternate time remain "
+             "the dispatcher's check), the latest TAFs may be downloaded from the source below. Used ONLY for suggestions: a "
+             "suggested airport is added to the flight only when the dispatcher chooses it, and its TAF is then put "
+             "in the TAF box marked as downloaded, for the dispatcher to check. NOTAMs are not downloaded - without "
+             "pasted NOTAMs a suggestion is never better than CONDITIONAL. A failed or partial download gives UNKNOWN "
+             "(SYS-001). The real EDTO window is not known when suggesting: the whole flight (STD-STA) is checked.",
+             Src.DISPATCHER, "Weather", source_document="Operator decision (dispatcher, 2026-11-29)",
+             logic_ref="engine.edto_suggest / online.taf_fetch",
+             parameters={"source_url": "https://aviationweather.gov/api/data/taf", "timeout_s": 15, "max_airports": 60,
+                         # destination alternates: SEARCH radius around the destination (not a regulatory limit -
+                         # fuel / alternate time remain the dispatcher's check); operator may change it
+                         "dest_alt_search_nm": 400, "dest_alt_max": 15,
+                         "show_max": 5},  # relevant airports shown per role (all on request)
+             verification_status=V.DRAFT, severity=Sev.ADVISORY),
         Rule("OPR-NOTAM-002", "NOTAMs not relevant for the operator (fuel type, publications / contacts)",
              "Operator decision 2026-11-17: (1) the fleet uses JET A-1 only - fuel NOTAMs that concern only other fuel "
              "types (100LL, AVGAS, MOGAS, UL91) are not relevant; fuel NOTAMs about JET A-1 or fuel in general remain "

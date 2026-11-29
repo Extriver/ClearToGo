@@ -1,0 +1,303 @@
+"""EDTO airport suggestions (operator 2026-11-29): authorised airports along the route, assessed by the same engine,
+with online TAFs (rule OPR-WXN-001). Fictional airports and a fake TAF service - no network in tests."""
+
+import io
+import json
+from datetime import timedelta
+
+from dispatch_assistant.core.enums import Status
+from dispatch_assistant.core.models import AirportDataInput, AircraftType, Flight
+from dispatch_assistant.engine.edto_suggest import evaluate, find_candidates, route_samples
+from dispatch_assistant.online.taf_fetch import USER_AGENT, fetch_tafs
+
+from test_oma_rules import AC, ETA, ETD, GOOD, NOW, ap, rules_for_tests, taf
+
+ROUTE = [(32.0, 34.9), (40.0, 20.0)]  # fictional route, about 870 NM
+
+
+def _ac():
+    a = AC["A330"]
+    return AircraftType(**{**a.__dict__, "max_tailwind_kt": 10})
+
+
+def test_route_samples_and_candidates_within_distance():
+    s = route_samples(ROUTE)
+    assert s[0][2] == 0 and 850 < s[-1][2] < 900
+    airports = [("XNEA", "near", 33.0, 33.0), ("XFAR", "far", 10.0, 60.0), ("XMID", "mid", 36.0, 28.0)]
+    c = find_candidates(airports, ROUTE, 400, exclude=("XMID",))
+    assert [x.icao for x in c] == ["XNEA"]
+    assert c[0].dist_nm < 100 and c[0].cover_from_nm == 0 and c[0].cover_to_nm > 300
+    assert find_candidates(airports, ROUTE, 0) == [] and find_candidates(airports, [], 400) == []
+
+
+def test_fetch_tafs_parses_answer_and_never_raises():
+    seen = {}
+
+    class Resp(io.BytesIO):
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *a):
+            return False
+
+    def opener(req, timeout):
+        seen["url"], seen["ua"] = req.full_url, req.get_header("User-agent")
+        return Resp(json.dumps([{"icaoId": "XNEA", "rawTAF": "TAF XNEA 290758Z 2909/3009 18014KT 9999 SCT012",
+                                 "mostRecent": "1"}, {"icaoId": "ZZZZ", "rawTAF": "TAF ZZZZ ..."}]).encode())
+    r = fetch_tafs(["xnea", "XMID", "bad"], opener=opener)
+    assert r.tafs == {"XNEA": "TAF XNEA 290758Z 2909/3009 18014KT 9999 SCT012="}
+    assert r.missing == ["XMID"] and not r.errors and "ids=XNEA%2CXMID" in seen["url"] and seen["ua"] == USER_AGENT
+
+    def broken(req, timeout):
+        raise OSError("no network")
+    r = fetch_tafs(["XNEA"], opener=broken)
+    assert r.tafs == {} and r.missing == ["XNEA"] and "no network" in r.errors[0]
+
+
+def _flight(edto=("XBAD",)):
+    return Flight("T1", ETD.date(), "DEPA", "DEST", ["ALT1"], registration="4X-ABI", aircraft_type="A330",
+                  etd=ETD, eta=ETA, std=ETD, sta=ETA, alternate_times_min={"ALT1": 30}, commander_category="EXPERIENCED",
+                  edto=True, edto_alternates=list(edto), edto_alternate_windows={e: [60, 120] for e in edto},
+                  forecast_only=True)
+
+
+def test_suggestions_assessed_by_engine_and_capped_without_notams():
+    airports = {k: ap(k) for k in ("DEPA", "DEST", "ALT1", "XBAD", "XGOO", "XLOW", "XNOT")}
+    lookup = airports.get
+    inputs = {k: AirportDataInput(k, taf_raw=taf(k, GOOD), notam_raw="NIL", entered_at=NOW)
+              for k in ("DEPA", "DEST", "ALT1")}
+    inputs["XBAD"] = AirportDataInput("XBAD", taf_raw=taf("XBAD", "27008KT 0300 FG VV001"), notam_raw="NIL",
+                                      entered_at=NOW)
+    inputs["XNOT"] = AirportDataInput("XNOT", notam_raw="NIL", entered_at=NOW)  # NOTAMs pasted, TAF fetched
+    cands = find_candidates([(k, k, 33.0, 33.0) for k in ("XGOO", "XLOW", "XNOT", "XMIS")], ROUTE, 400)
+    tafs = {"XGOO": taf("XGOO", GOOD), "XLOW": taf("XLOW", "27008KT 0300 FG VV001"), "XNOT": taf("XNOT", GOOD)}
+    out = evaluate(_flight(), cands, lookup, _ac(), inputs, rules_for_tests(), tafs, "aviationweather.gov",
+                   fetched_at=NOW, now=NOW)
+    by = {s.candidate.icao: s for s in out}
+    # good weather, NOTAMs pasted -> the engine's own result
+    assert by["XNOT"].engine_status == Status.VALID and by["XNOT"].status == Status.VALID and by["XNOT"].notams_checked
+    # good weather, no NOTAMs -> never better than CONDITIONAL
+    assert by["XGOO"].engine_status != Status.INVALID and by["XGOO"].status == Status.CONDITIONAL
+    assert any("NOTAMs not checked" in w for w in by["XGOO"].why)
+    assert any("whole flight" in w for w in by["XGOO"].why) and by["XGOO"].taf_source.startswith("online")
+    # fog below minima -> INVALID; no TAF at all -> UNKNOWN (SYS-001), never VALID
+    assert by["XLOW"].status == Status.INVALID
+    assert by["XMIS"].status == Status.UNKNOWN and by["XMIS"].taf == ""
+    # best first
+    assert [s.candidate.icao for s in out][-1] == "XLOW"
+    assert out[0].candidate.icao in ("XNOT", "XGOO")
+
+
+def test_pasted_taf_wins_over_online():
+    airports = {k: ap(k) for k in ("DEPA", "DEST", "ALT1", "XGOO")}
+    inputs = {k: AirportDataInput(k, taf_raw=taf(k, GOOD), notam_raw="NIL", entered_at=NOW)
+              for k in ("DEPA", "DEST", "ALT1", "XGOO")}
+    cands = find_candidates([("XGOO", "g", 33.0, 33.0)], ROUTE, 400)
+    out = evaluate(_flight(()), cands, airports.get, _ac(), inputs, rules_for_tests(),
+                   {"XGOO": taf("XGOO", "27008KT 0300 FG VV001")}, "x", fetched_at=NOW, now=NOW)
+    assert out[0].taf_source == "pasted" and out[0].status == Status.VALID
+
+
+def test_suggest_window_lists_downloads_and_adds(tmp_path):
+    """Step 3 'Suggest EDTO airports...': authorised airports near the route, TAFs from a fake download, the chosen
+    one added to step 3 (empty WX window) and its TAF put in the TAF box marked as downloaded."""
+    from datetime import UTC, datetime
+    import pytest
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from dispatch_assistant.data.approval_list import ApprovalEntry, validate
+    from dispatch_assistant.online.taf_fetch import TafFetch
+    from dispatch_assistant.ui.edto_suggest_dialog import DOWNLOAD_MARK, EdtoSuggestDialog
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    s = Services(tmp_path / "s.db")
+    s.repo.store_approval_list("A330", validate([ApprovalEntry(1, "LGAV", "ATH"), ApprovalEntry(2, "LCLK", "LCA"),
+                                                 ApprovalEntry(3, "KJFK", "JFK")]), "T", "x", "0")
+    win = MainWindow(s)
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG")
+    p.dest.setText("LIRF")
+    p.aircraft.setCurrentIndex(max(p.aircraft.findData("A330"), 0))
+    p.captain.setCurrentIndex(p.captain.findData("EXPERIENCED"))
+    now = datetime.now(UTC)
+    asked = {}
+
+    def fake(codes, url, timeout):
+        asked["codes"], asked["url"] = list(codes), url
+        return TafFetch({"LGAV": f"TAF LGAV {now:%d%H}00Z {now:%d%H}/{now:%d}23 27008KT 9999 SCT040="}, now, url, [],
+                        [c for c in codes if c != "LGAV"])
+    dlg = EdtoSuggestDialog(p)
+    dlg.compute(fetcher=fake)
+    # shown by default: LGAV (TAF downloaded, only its approach missing); LCLK (no TAF) is hidden
+    assert [x.candidate.icao for x in dlg.suggestions] == ["LGAV"]
+    assert "approach not entered" in dlg.suggestions[0].replaces
+    dlg.show_all.setChecked(True)
+    out = dlg.suggestions
+    codes = [x.candidate.icao for x in out]
+    assert "LGAV" in codes and "LCLK" in codes and "KJFK" not in codes  # JFK is far from LLBG-LIRF
+    assert set(asked["codes"]) == set(codes) and "aviationweather.gov" in asked["url"]
+    lclk = next(x for x in out if x.candidate.icao == "LCLK")
+    assert lclk.status != Status.VALID  # no TAF downloaded -> never VALID
+    assert "No TAF online for" in dlg.info.text()
+    r = codes.index("LGAV")
+    dlg.table.selectRow(r)
+    assert dlg.add_selected() == ["LGAV"]
+    assert [x[0] for x in p._edto_rows()] == ["LGAV"] and p._edto_rows()[0][2:] == ("", "")
+    wx = p.wx.toPlainText()
+    assert "downloaded online (aviationweather.gov)" in wx and "TAF LGAV" in wx
+    assert DOWNLOAD_MARK.split("{")[0] in wx
+    win.close()
+
+
+def test_calculate_opens_suggestions_when_edto_airport_fails(tmp_path, monkeypatch):
+    """Operator 2026-11-29: an EDTO airport whose weather does not meet the conditions after 'Calculate' opens the
+    suggestions by itself - once per set of failed airports (recalculating does not reopen it)."""
+    from datetime import datetime, timedelta, timezone
+    import pytest
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from PySide6.QtCore import QDate, QDateTime, QTime
+    from dispatch_assistant.core.models import AirportInfo, ApproachChart, ChartMinima
+    from dispatch_assistant.data.approval_list import ApprovalEntry, validate
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    s = Services(tmp_path / "f.db")
+    s.repo.save_airport_header(AirportInfo("BIKF", "BIKF"))
+    s.repo.save_chart(ApproachChart("BIKF", "01", "ILS", "CAT I", approach_lighting="FULL", chart_ref="TEST",
+                                    minima=[ChartMinima("C", dh_ft=200, rvr_value="550", rvr_unit="M")]))
+    s.repo.store_approval_list("A330", validate([ApprovalEntry(1, "BIKF", "KEF"), ApprovalEntry(2, "BIRK", "RKV"),
+                                                 ApprovalEntry(3, "CYYR", "YYR")]), "T", "x", "0")
+    win = MainWindow(s)
+    p = win.page("Dispatch Flow")
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    std, sta = now + timedelta(hours=2), now + timedelta(hours=13)
+    p.dep.setText("LLBG")
+    p.dest.setText("KJFK")
+    p.std.setDateTime(QDateTime(QDate(std.year, std.month, std.day), QTime(std.hour, 0)))
+    p.sta.setDateTime(QDateTime(QDate(sta.year, sta.month, sta.day), QTime(sta.hour, 0)))
+    p.reg.setText("4X-BAK"); p._reg_entered()
+    p.captain.setCurrentIndex(p.captain.findData("EXPERIENCED"))
+    p.edto_kind.setCurrentIndex(0)
+    e = std + timedelta(hours=5)
+    p.edto_in.setText("BIKF"); p.edto_from.setText(f"{e:%H%M}"); p.edto_to.setText(f"{e + timedelta(hours=2):%H%M}")
+    p._add_edto()
+    p._refresh_airports()
+    r = next(i for i in range(p.ap_table.rowCount()) if p.ap_table.item(i, 0).text() == "BIKF")
+    p.ap_table.cellWidget(r, 2).setCurrentIndex(1)
+    vt = f"{now - timedelta(hours=1):%d%H}/{now + timedelta(hours=27):%d%H}"
+    p.wx.setPlainText(f"TAF BIKF {now - timedelta(hours=1):%d%H%M}Z {vt} 09018KT 0200 FG VV001=")
+    p.run()
+    bikf = next(x for x in p.rows if x.icao == "BIKF")
+    assert bikf.status == Status.INVALID
+    dlg = p._suggest_dlg
+    assert dlg.isVisible() and not dlg.isModal()
+    assert "After Calculate" in dlg.info.text() and "BIKF EDTO" in dlg.info.text() and dlg.roles == ("EDTO",)
+    codes = [x.candidate.icao for x in dlg.checked]
+    assert "BIRK" in codes and "BIKF" not in codes  # the failed one is not suggested again
+    assert all(x.status != Status.VALID for x in dlg.checked)  # no TAF downloaded in tests -> never VALID
+    assert dlg.replace == ("BIKF",) and dlg.relevant == [] and "None of the" in dlg.info.text()
+    # the replacement for BIKF is checked in BIKF's own WX window, not the whole flight
+    birk = next(x for x in dlg.checked if x.candidate.icao == "BIRK")
+    assert any("BIKF's WX window" in w for w in birk.why) and dlg.gaps.get("BIKF")
+    p.run()
+    assert p._suggest_dlg is dlg  # same failure -> not reopened
+    win.close()
+
+
+def test_find_near_destination():
+    from dispatch_assistant.engine.edto_suggest import find_near
+    airports = [("XNEA", "near", 41.9, 12.6), ("XMID", "mid", 43.7, 10.4), ("XFAR", "far", 52.0, 0.0)]
+    c = find_near(airports, 41.8, 12.25, 400, exclude=("XNEA",))
+    assert [x.icao for x in c] == ["XMID"] and c[0].role == "ALTN" and 100 < c[0].dist_nm < 200
+    assert find_near(airports, 41.8, 12.25, 0) == []
+
+
+def test_calculate_suggests_destination_alternates_when_alternate_fails(tmp_path, monkeypatch):
+    """Operator 2026-11-29: a destination alternate below minima after 'Calculate' opens alternate suggestions
+    (authorised airports near the destination); the chosen one goes to step 2 with its downloaded TAF."""
+    from datetime import datetime, timedelta, timezone
+    import pytest
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from PySide6.QtCore import QDate, QDateTime, QTime
+    from dispatch_assistant.data.approval_list import ApprovalEntry, validate
+    from dispatch_assistant.online import taf_fetch
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    vt = f"{now - timedelta(hours=1):%d%H}/{now + timedelta(hours=27):%d%H}"
+    good = f"TAF BIAR {now - timedelta(hours=1):%d%H%M}Z {vt} 27008KT 9999 SCT040="
+    monkeypatch.setattr(taf_fetch, "fetch_tafs", lambda codes, url="", timeout_s=15, **k: taf_fetch.TafFetch(
+        {"BIAR": good} if "BIAR" in codes else {}, now, url, [], [c for c in codes if c != "BIAR"]))
+    from dispatch_assistant.core.models import AirportInfo, ApproachChart, ChartMinima
+    s = Services(tmp_path / "a.db")
+    s.repo.save_airport_header(AirportInfo("BIKF", "BIKF"))
+    s.repo.save_chart(ApproachChart("BIKF", "01", "ILS", "CAT I", approach_lighting="FULL", chart_ref="TEST",
+                                    minima=[ChartMinima("C", dh_ft=200, rvr_value="550", rvr_unit="M")]))
+    s.repo.save_chart(ApproachChart("BIKF", "19", "RNP", "NPA", approach_lighting="FULL", chart_ref="TEST",
+                                    minima=[ChartMinima("C", mdh_ft=400, vis_value="1500", vis_unit="M")]))
+    s.repo.store_approval_list("A330", validate([ApprovalEntry(i, c, "") for i, c in
+                                                 enumerate(["BIRK", "BIKF", "BIAR", "KJFK"], 1)]), "T", "x", "0")
+    win = MainWindow(s)
+    p = win.page("Dispatch Flow")
+    std, sta = now + timedelta(hours=1), now + timedelta(hours=4)
+    p.dep.setText("LLBG")
+    p.dest.setText("BIRK")
+    p.std.setDateTime(QDateTime(QDate(std.year, std.month, std.day), QTime(std.hour, 0)))
+    p.sta.setDateTime(QDateTime(QDate(sta.year, sta.month, sta.day), QTime(sta.hour, 0)))
+    p.reg.setText("4X-BAK"); p._reg_entered()
+    p.captain.setCurrentIndex(p.captain.findData("EXPERIENCED"))
+    p.alt_in.setText("BIKF"); p._add_alt()
+    p.wx.setPlainText("BIKF -KEF - KEFLAVIK\n01/19  10020 10/28  10056\n"
+                      f"FT {now - timedelta(hours=1):%d%H%M}Z  {vt} 09005KT 0100 FG VV001=")
+    p.run()
+    lirn = next(x for x in p.rows if x.icao == "BIKF")
+    assert lirn.status == Status.INVALID, (lirn.result, lirn.why)
+    dlg = p._suggest_dlg
+    assert dlg.isVisible() and dlg.roles == ("ALTN",) and "BIKF alternate" in dlg.info.text()
+    dlg.show_all.setChecked(True)
+    codes = [x.candidate.icao for x in dlg.suggestions]
+    assert "BIAR" in codes and "KJFK" not in codes and "BIRK" not in codes and "BIKF" not in codes
+    assert all(x.candidate.role == "ALTN" for x in dlg.suggestions)
+    dlg.table.selectRow(codes.index("BIAR"))
+    assert dlg.add_selected() == ["BIAR"]
+    assert p._alternates() == ["BIKF", "BIAR"] and not p._edto_rows()
+    assert "TAF BIAR" in p.wx.toPlainText() and "downloaded online" in p.wx.toPlainText()
+    win.close()
+
+
+def test_only_relevant_airports_are_shown():
+    """Operator 2026-11-29: 'an airport that replaces the one under the minima and covers the EDTO circle' - only
+    airports whose 120 min circle covers the gap the failed airport leaves (after what the other EDTO airports cover);
+    the whole gap first; usable first, then airports whose approach is simply not entered; a few per role."""
+    from dispatch_assistant.engine.edto_suggest import (Candidate, Suggestion, gap_cover, gaps_left, pick_relevant,
+                                                        subtract)
+    assert subtract((1000, 2000), [(0, 1200), (1800, 2500)]) == [(1200, 1800)]
+    assert subtract((1000, 2000), [(0, 3000)]) == []
+    gaps = gaps_left({"XFAIL": (1000, 2000)}, [(0, 1200)])  # another EDTO airport covers up to 1200
+    assert gaps == {"XFAIL": [(1200, 2000)]}
+    assert gaps_left({"XFAIL": (1000, 2000)}, [(0, 3000)]) == {"XFAIL": [(1000, 2000)]}
+
+    def sug(icao, st, frm=0, to=0, role="EDTO", dist=50, why=(), taf="TAF"):
+        return Suggestion(Candidate(icao, icao, 0, 0, dist, frm, to, role), st, st, "", list(why), taf)
+    noap = ("No approach entered for this airport.",)
+    s = [sug("XPART", Status.VALID, 1500, 2500, dist=5),  # half the gap, usable
+         sug("XFULL", Status.CONDITIONAL, 1100, 2100),  # the whole gap, usable
+         sug("XNOAP", Status.UNKNOWN, 1150, 2050, why=noap),  # the whole gap, approach not entered
+         sug("XNOTAF", Status.UNKNOWN, 1150, 2050, why=noap, taf=""),  # no TAF -> not shown
+         sug("XOFF", Status.VALID, 0, 1100),  # covers only what the other airport covers
+         sug("XBAD", Status.INVALID, 1100, 2100), sug("XUNK", Status.UNKNOWN, 1100, 2100, why=("TAF too old",)),
+         sug("XAL1", Status.CONDITIONAL, role="ALTN", dist=80), sug("XAL2", Status.VALID, role="ALTN", dist=120),
+         sug("XAL3", Status.UNKNOWN, role="ALTN", dist=20, why=noap)]
+    assert round(gap_cover(s[0].candidate, gaps)[0], 2) == 0.62
+    out = pick_relevant(s, gaps, limit=5)
+    assert [x.candidate.icao for x in out] == ["XAL2", "XAL1", "XAL3", "XFULL", "XNOAP", "XPART"]
+    assert len(pick_relevant(s, gaps, limit=1)) == 1 + 3  # EDTO replacements are not limited
+    assert out[3].replaces == "covers 100% of the gap left by XFAIL"
+    assert "approach not entered" in out[4].replaces
+    # nothing being replaced (opened by hand): usable first, then 'approach not entered'
+    assert [x.candidate.icao for x in pick_relevant(s, None, limit=2)][-2:] == ["XPART", "XOFF"]

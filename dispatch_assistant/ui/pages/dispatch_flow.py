@@ -542,10 +542,15 @@ class DispatchFlowPage(QWidget):
         add_a, rem_a = QPushButton("Add"), QPushButton("Remove")
         add_a.clicked.connect(self._add_alt)
         rem_a.clicked.connect(self._rem_alt)
+        self.suggest_alt_btn = QPushButton("Suggest alternates...")
+        self.suggest_alt_btn.setToolTip("Authorised airports near the destination, checked with TAFs downloaded "
+                                        "online (aviationweather.gov). You choose which to add.")
+        self.suggest_alt_btn.clicked.connect(lambda: self.suggest_edto(roles=("ALTN",)))
         v2.addLayout(self._hl(self.alt_in, add_a, rem_a))
         self.alt_list = QListWidget()
-        self.alt_list.setMaximumHeight(70)
+        self.alt_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         v2.addWidget(self.alt_list)
+        v2.addLayout(self._hl(self.suggest_alt_btn, None))
         fl.addWidget(g2)
         # 3 en-route airports (operator 2026-11-17: EDTO = 120 min only for now, no 180; 60 min circles are NOT EDTO)
         g3 = QGroupBox("3  En-route airports (EDTO = 120 min; 60 min = not EDTO)")
@@ -564,15 +569,22 @@ class DispatchFlowPage(QWidget):
         add_e, rem_e = QPushButton("Add"), QPushButton("Remove")
         add_e.clicked.connect(self._add_edto)
         rem_e.clicked.connect(self._rem_edto)
+        # operator 2026-11-29: suggest other EDTO airports from the authorised list, with downloaded TAFs (OPR-WXN-001)
+        self.suggest_btn = QPushButton("Suggest EDTO airports...")
+        self.suggest_btn.setToolTip("Authorised airports within the 120 min distance of the route, checked with TAFs "
+                                    "downloaded online (aviationweather.gov). You choose which to add.")
+        self.suggest_btn.clicked.connect(lambda: self.suggest_edto())
         e3.addLayout(self._hl(self.edto_in, self.edto_kind, QLabel("WX"), self.edto_from, QLabel("-"), self.edto_to,
                               add_e, rem_e))
         self.edto_table = QTableWidget(0, 4)
         self.edto_table.setHorizontalHeaderLabels(["Airport", "Type", "From (Z)", "To (Z)"])
         self.edto_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
         self.edto_table.verticalHeader().setVisible(False)
-        self.edto_table.setMaximumHeight(110)
+        # as tall as its rows - every airport visible without scrolling (operator 2026-11-29); see _fit_lists
+        self.edto_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.edto_table.itemChanged.connect(lambda _i: self._refresh_airports())
         e3.addWidget(self.edto_table)
+        e3.addLayout(self._hl(self.suggest_btn, None))
         fl.addWidget(g3)
         # 4 TAF and NOTAM - separate boxes (operator 2026-11-17)
         g4 = QGroupBox("4  TAF and NOTAM (each box: all airports)")
@@ -813,6 +825,32 @@ class DispatchFlowPage(QWidget):
             self.alt_list.takeItem(self.alt_list.row(it))
         self._refresh_airports()
 
+    def suggest_edto(self, reason: str = "", roles: tuple = ("EDTO",), replace: Optional[tuple] = None) -> None:
+        """Open the suggestion window for EDTO airports and / or destination alternates (downloads TAFs -
+        OPR-WXN-001). Not modal: the board stays usable."""
+        from ..edto_suggest_dialog import EdtoSuggestDialog
+        old = getattr(self, "_suggest_dlg", None)
+        if old is not None:
+            try:
+                old.close()
+            except RuntimeError:  # already deleted
+                pass
+        if replace is None:  # opened by hand: replace the EDTO airports that failed in the last calculation
+            replace = tuple(r.icao for r in self.rows if r.role == "EDTO"
+                            and r.status in (Status.INVALID, Status.UNKNOWN))
+        dlg = EdtoSuggestDialog(self, reason=reason, roles=roles, replace=replace)
+        dlg.setModal(False)
+        self._suggest_dlg = dlg
+        dlg.accepted.connect(lambda: dlg.added and self.main.status(
+            f"Added: {', '.join(dlg.added)} - enter the WX window of EDTO airports (and the NOTAMs), then "
+            "calculate."))
+        dlg.show()
+        dlg.compute()
+
+    def add_suggested_edto(self, chosen, fetch) -> list[str]:
+        from ..edto_suggest_dialog import add_to_flow
+        return add_to_flow(self, chosen, fetch)
+
     def _add_edto(self) -> None:
         c = self.edto_in.text().strip().upper()
         if len(c) != 4 or c in [x[0] for x in self._edto_rows()]:
@@ -915,6 +953,7 @@ class DispatchFlowPage(QWidget):
 
     def _refresh_airports(self, select: Optional[tuple[str, int]] = None) -> None:
         """Approach table: one row per airport; keep current selections."""
+        self._fit_lists()
         keep = {self.ap_table.item(r, 0).text() + self.ap_table.item(r, 1).text():
                 self.ap_table.cellWidget(r, 2).currentData() for r in range(self.ap_table.rowCount())}
         self.ap_table.setRowCount(0)
@@ -943,6 +982,17 @@ class DispatchFlowPage(QWidget):
                     combo.setCurrentIndex(i)
             self.ap_table.setCellWidget(r, 2, combo)
         self._fit_ap_table()
+
+    def _fit_lists(self) -> None:
+        """Step 2 alternates and step 3 en-route airports as tall as their rows (at least two) - nothing hidden
+        behind a scroll bar (operator 2026-11-29)."""
+        t = self.edto_table
+        rh = t.verticalHeader().defaultSectionSize()
+        h = t.horizontalHeader().sizeHint().height() + max(t.rowCount(), 2) * rh + 2 * t.frameWidth() + 2
+        t.setFixedHeight(h)
+        a = self.alt_list
+        rh = a.sizeHintForRow(0) if a.count() else a.fontMetrics().height() + 6
+        a.setFixedHeight(max(a.count(), 2) * rh + 2 * a.frameWidth() + 4)
 
     def _fit_ap_table(self) -> None:
         """Step 5 table as tall as its rows (the form scrolls, not the table) - operator 2026-11-28: 'very small'."""
@@ -1153,6 +1203,23 @@ class DispatchFlowPage(QWidget):
         self._show_rows()
         self.close_drawer()
         self._save_flow()
+        bad = [r.icao for r in self.rows if r.role == "EDTO" and r.status in (Status.INVALID, Status.UNKNOWN)]
+        if bad:
+            self.main.status(f"EDTO airport not usable / not confirmed: {', '.join(bad)} - step 3 'Suggest EDTO "
+                             "airports...' lists other authorised airports.")
+        # operator 2026-11-29: an EDTO airport or destination alternate that does not meet the conditions ->
+        # suggestions open by themselves (once per set of failed airports, so recalculating does not reopen them)
+        failed = [r for r in self.rows if r.role in ("EDTO", "ALTN") and r.status == Status.INVALID]
+        key = tuple(sorted(f"{r.role}:{r.icao}" for r in failed))
+        if failed and key != getattr(self, "_suggested_for", None):
+            self._suggested_for = key
+            roles = tuple(x for x in ("ALTN", "EDTO") if any(r.role == x for r in failed))
+            self.suggest_edto("After Calculate - not usable: " + "; ".join(
+                f"{r.icao} {'EDTO' if r.role == 'EDTO' else 'alternate'} ({escape(r.result or 'conditions not met')})"
+                for r in failed) + ". Relevant authorised airports:", roles=roles,
+                replace=tuple(r.icao for r in failed if r.role == "EDTO"))
+        elif not failed:
+            self._suggested_for = None
 
     # ------------------------------------------------------------------ saved flights (Dashboard: reopen / edit)
     def flow_state(self) -> dict:
@@ -1281,6 +1348,7 @@ class DispatchFlowPage(QWidget):
             w.clear()
         self.flow_id = None  # the previous flight stays saved; Calculate will save this one as a new flight
         self.acks = {}
+        self._suggested_for = None  # a new flight gets its own EDTO suggestions
         self.wx.clear()
         self.notam_box.clear()
         self.afp.clear()
@@ -1289,6 +1357,7 @@ class DispatchFlowPage(QWidget):
         self.alt_list.clear()
         self.edto_table.setRowCount(0)
         self.ap_table.setRowCount(0)
+        self._fit_lists()
         fresh_std, fresh_sta = _dt_edit(10), _dt_edit(14)
         self.std.setDateTime(fresh_std.dateTime())
         self.sta.setDateTime(fresh_sta.dateTime())

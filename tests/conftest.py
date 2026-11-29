@@ -28,3 +28,17 @@ def _close_leftover_windows():
     from PySide6.QtCore import QCoreApplication, QEvent
     QCoreApplication.sendPostedEvents(None, QEvent.Type.DeferredDelete)
     app.processEvents()
+
+
+@pytest.fixture(autouse=True)
+def _no_network(monkeypatch):
+    """Tests never download (OPR-WXN-001): the TAF download returns 'nothing' unless a test passes its own fetcher."""
+    try:
+        from dispatch_assistant.online import taf_fetch
+    except ImportError:
+        return
+    from datetime import UTC, datetime
+
+    def offline(codes, url=taf_fetch.DEFAULT_URL, timeout_s=15.0, **_k):
+        return taf_fetch.TafFetch({}, datetime.now(UTC), url, ["network disabled in tests"], list(codes))
+    monkeypatch.setattr(taf_fetch, "fetch_tafs", offline)

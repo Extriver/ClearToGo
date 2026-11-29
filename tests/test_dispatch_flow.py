@@ -1476,3 +1476,30 @@ def test_edit_with_all_saved_approaches_asks_which_one(qapp, tmp_path, monkeypat
     p._edit_approach()
     assert len(asked[0]) == 2 and opened == ["26"]  # the second approach chosen in the list was opened
     win.close()
+
+
+def test_step2_and_step3_lists_show_every_airport(qapp, tmp_path):
+    """Operator 2026-11-29: 'Edit flight' showed one EDTO airport in a small box - the step 2 / 3 lists are now as
+    tall as their rows (no scroll bar), and the Suggest button is on its own line (not cut off)."""
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    win = MainWindow(Services(tmp_path / "lists.db"))
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG"); p.dest.setText("KJFK")
+    for c in ("BIKF", "CYYR", "CYQX", "EINN", "LPLA"):
+        p.edto_in.setText(c); p.edto_from.setText("0100"); p.edto_to.setText("0300"); p._add_edto()
+    for c in ("KBOS", "KEWR", "KPHL"):
+        p.alt_in.setText(c); p._add_alt()
+    t = p.edto_table
+    rows_h = sum(t.rowHeight(r) for r in range(t.rowCount()))
+    assert t.rowCount() == 5 and t.height() >= t.horizontalHeader().sizeHint().height() + rows_h
+    a = p.alt_list
+    assert a.height() >= 3 * a.sizeHintForRow(0)
+    # reopen (Edit flight): same heights from the saved state
+    state = p.flow_state()
+    p.new_flight(confirm=False, open_drawer=False)
+    assert p.edto_table.rowCount() == 0
+    fid = p.services.repo.save_flow(None, state, {})
+    p.load_flow(fid, calculate=False)
+    assert p.edto_table.rowCount() == 5 and p.edto_table.height() >= rows_h
+    win.close()
