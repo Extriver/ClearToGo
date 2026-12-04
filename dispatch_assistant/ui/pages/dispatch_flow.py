@@ -631,6 +631,7 @@ class DispatchFlowPage(QWidget):
         self.passed_btn = QPushButton("")
         self.passed_btn.setObjectName("LinkButton")
         self.passed_btn.setCheckable(True)
+        self.passed_btn.setChecked(True)  # operator 2026-12-04: the whole checklist is shown, passed items too
         self.passed_btn.toggled.connect(lambda _on: self._fill_checklist(self.rows[self.sel])
                                         if 0 <= self.sel < len(self.rows) else None)
         rl.addWidget(self.passed_btn, 0, Qt.AlignmentFlag.AlignLeft)
@@ -2330,6 +2331,8 @@ class DispatchFlowPage(QWidget):
         sub = [f"Window {row.window}"]
         if row.role != "DEP":
             sub.insert(0, f"Approach {row.approach}")
+        else:  # operator 2026-12-04: why there is no 'Change approach' at the departure
+            sub.append("only the take-off minimum is checked (no approach used in the calculation)")
         self.d_sub.setText("  \u00b7  ".join(sub))
         _clear_layout(self.gauge_box)
         for g in gauges_for(row):
@@ -2339,7 +2342,7 @@ class DispatchFlowPage(QWidget):
         self._render_action(row)
         arrival = row.role != "DEP"
         self.d_use.setVisible(arrival)
-        self.d_chart.setVisible(arrival)
+        self.d_chart.setVisible(True)  # departure too: the airport's approach charts (e.g. for a return)
         self.d_enter.setVisible(arrival)
         self.d_edit.setVisible(arrival)
         self.d_find.setVisible(row.role in ("EDTO", "ALTN"))

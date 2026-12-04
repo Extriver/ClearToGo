@@ -131,6 +131,13 @@ def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
     assert p.route_stack.currentIndex() == 1 and p.view_table.isChecked()
     p.set_route_view("timeline", save=False)
     assert p.route_stack.currentIndex() == 0 and p.info_tabs.tabText(4) == "Calculation"
+    # departure: take-off tile, chart button, no 'Change approach' (only the take-off minimum is checked)
+    p.select_airport(0)
+    assert p.rows[0].role == "DEP" and p.gauge_box.count() == 1
+    assert p.gauge_box.itemAt(0).widget().meets is True
+    assert not p.d_chart.isHidden() and p.d_use.isHidden() and "only the take-off minimum" in p.d_sub.text()
+    names = {i["name"]: i["level"] for i in p.check_items}
+    assert names.get("Take-off minimum") == "ok" and p.check_box.count() == len(p.check_items)  # passed shown too
     p.select_airport(next(i for i, r in enumerate(p.rows) if r.icao == "KBOS"))
     # CYYR (Canadian EDTO airport): chart DH 200 / RVR 2600 FT (792 m) -> EDTO increment only (company procedure
     # 2026-11-24, no Canada table on top): 400 ft / RVR 1592 m; TAF P6SM BKN030 -> OK

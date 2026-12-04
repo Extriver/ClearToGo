@@ -339,10 +339,20 @@ class Gauge(QWidget):
 
 
 def gauges_for(row) -> list:
-    """Ceiling and visibility tiles for an arrival airport (none when no minima were determined)."""
+    """Ceiling and visibility tiles for an arrival airport; the departure: worst RVR / visibility against the take-off
+    minimum (none when no minima were determined)."""
     a = row.assessment
-    if a is None or row.role == "DEP":
+    if a is None:
         return []
+    if row.role == "DEP":
+        to = a.flags.get("takeoff") or {}
+        if not to.get("required_m"):
+            return []
+        v = to.get("worst_m")
+        return [MetricTile("Take-off RVR / VIS", v, to["required_m"], "m", row.wx_status,
+                           forecast_text="-" if v is None else ("10 km+" if v >= 9999 else f"{v} m"),
+                           required_text=f"{to['required_m']} m",
+                           note=f"Worst value at ETD: {to.get('worst_label') or '-'}")]
     pm = a.flags.get("planning_min") or {}
     fw = (a.flags.get("forecast_worst") or {}).get("all")
     if not pm or not fw:

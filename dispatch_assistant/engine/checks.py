@@ -1359,6 +1359,10 @@ def check_takeoff_minima(ctx: AirportContext) -> CheckResult:
         else:
             statuses.append(Status.VALID)
             r.details.append(f"{label}: {_fmt_vis(v)} - at or above {req} m.")
+    known = [(v, label) for label, v, _t in vals if v is not None]
+    # for the result panel tile (operator 2026-12-04): worst RVR / visibility against the take-off minimum
+    ctx.flags["takeoff"] = {"required_m": req, "worst_m": min(known)[0] if known else None,
+                            "worst_label": min(known)[1] if known else ""}
     r.status = combine_status(statuses)
     if r.status == Status.VALID:
         r.reasons.insert(0, f"RVR/visibility at ETD at or above the take-off minimum ({req} m).")
