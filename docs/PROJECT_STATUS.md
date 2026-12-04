@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-12-04 (trip kit download in the app, manual minima corrected)_
+_Last updated: 2026-12-04 (installed application: public installer without OM-A, OM-A rules pack, data backup, updates)_
 
 ## Phase 1: Foundation ✅
 Desktop app, database, METAR/TAF/NOTAM parsers, assessment engine, rule management, history and dashboard.
@@ -356,7 +356,8 @@ See git history and `docs/ARCHITECTURE.md`.
   only after they were clicked; otherwise the wheel scrolls the page.
 - Application icon (original design: airliner on a route + green check; `tools/make_icon.py` ->
   `resources/app.ico`), shown in the window and the Windows taskbar (own AppUserModelID). Desktop shortcut
-  "Dispatch Assistant" with the icon.
+  "Dispatch Assistant" with the icon. Taskbar placeholder fixed (2026-12-04): the main window carries its relaunch
+  properties (app ID, icon, run.bat, name) so Windows 11 shows the real icon (`ui/app.py` `windows_taskbar_icon`).
 - A pasted AFP in Dispatch Flow is sent to the EDTO Map and drawn at once (route + RALT circles); the flight fields
   are still filled only by 'Fill from AFP'.
 
@@ -561,6 +562,26 @@ See git history and `docs/ARCHITECTURE.md`.
 - No performance calculation (FLYSMART). The runway check stays CONDITIONAL.
 - RWYCC is not an input: precipitation is assessed at RWYCC 5 and flagged.
 - Open interpretation questions Q1–Q7 are listed in the requirements register.
+
+### Installed application for work computers (operator 2026-12-04)
+- **Installer and updates.** A push to main runs `.github/workflows/release.yml`, which tests, builds
+  (`packaging/build.ps1`: PyInstaller + Velopack) and publishes to the PUBLIC repo Extriver/Dispatch-releases.
+  - Version 1.0.<commits>. The app installs per user to `%LOCALAPPDATA%\DispatchAssistantApp`; its data stays in
+    `%LOCALAPPDATA%\DispatchAssistant`.
+  - Update check at start, once a day and on demand (Settings > Updates), with "Update to x.y.z" in the status bar
+    (rule OPR-UPD-001, network exception 4).
+- **No OM-A in the installer.** `rules/oma_rev41.py` is excluded, and the release gate `packaging/check_no_oma.py`
+  refuses a build that contains OM-A rule text, a PDF or a database.
+  - The OM-A rules come from an imported **OM-A rules pack** (`rules/oma_pack.py`, JSON). Packs are checked and accept
+    only OMA-/OPR-/FCOM- rules, never VERIFIED. They are imported with Settings > OM-A rules, or arrive in a backup.
+  - Without them, every airport and flight is UNKNOWN ("OM-A rules not imported", SYS-001).
+- **Data backup** (`data/backup.py`, Settings > Data backup) is one .zip holding the database, the OM-A library, the
+  OM-A rules and the waypoints.
+  - It does not include the trip kit (download that again with the company link).
+  - On import the backup is checked (no unexpected or unsafe paths) and staged. It is applied at the next start,
+    before the database opens. The old data is kept in `before-restore-<time>`, and the OM-A PDF paths are re-linked.
+- **To do (operator, once):** create the public repo `Extriver/Dispatch-releases` and add the secret `RELEASES_TOKEN`
+  (see README "Installed application").
 
 ## Information required from you (next)
 1. **Review the DRAFT OM-A rules** (Operational Rules page plus `docs/OMA_REQUIREMENTS_REGISTER.md`) and answer

@@ -21,7 +21,7 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   copy into the repo or send externally. The app only READS them (`data/jeppesen_tripkit.py`, `data/tripkit_import.py`);
   imported minima are NOT VERIFIED. The trip kit link (access token) is a credential: never store it in the project.
   Tests draw fictional charts.
-- **No live data feeds** (operator decision), with THREE exceptions. (1) NAT track messages downloaded from the FAA
+- **No live data feeds** (operator decision), with FOUR exceptions. (1) NAT track messages downloaded from the FAA
   NMS (`online/nat_fetch.py`, rule OPR-NAT-001, operator 2026-11-30) for the 'NAT tracks' window and the EDTO Map track overlay (2026-12-04) - information only.
   (2) TAFs downloaded from aviationweather.gov for 'Generate TAFs' (TAF box, operator 2026-11-30) and the
   'Suggest EDTO airports / alternates' window (operator decision 2026-11-29, rule OPR-WXN-001, `online/taf_fetch.py`),
@@ -31,7 +31,17 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   acceptable for the dispatch (Q45a). (3) Jeppesen Trip Kits downloaded with the company trip kit link (`online/tripkit_fetch.py`, rule OPR-TKD-001,
   operator 2026-12-04) for the minima import; the link is kept only in the Windows user settings if the dispatcher ticks
   'Remember'; a refused link = 'trip kit link expired' popup. NOTAMs are never downloaded. Weather/NOTAMs are otherwise pasted by the dispatcher; airport minima are entered manually. Requests carry
-  ICAO codes and a generic client name only. Do not add any other network data retrieval.
+  ICAO codes and a generic client name only. (4) Application updates: the installed application reads the release
+  list of the public repo Extriver/Dispatch-releases (Velopack, `online/app_update.py`, rule OPR-UPD-001, operator
+  2026-12-04) at start / daily / 'Check for updates now' - no flight, weather or user data is sent. Do not add any
+  other network data retrieval.
+- **Installed application / public releases (operator 2026-12-04).** Every push to main runs
+  `.github/workflows/release.yml` -> PUBLIC repo Extriver/Dispatch-releases. The installer must carry NO OM-A content:
+  `rules/oma_rev41.py` is excluded from the build and `packaging/check_no_oma.py` stops the release if OM-A rule text,
+  a PDF or a database is found. Never move OM-A text or values into other modules (they would be published); keep
+  them in `oma_rev41.py`. On work computers the OM-A rules come from an imported pack (`rules/oma_pack.py`,
+  Settings > OM-A rules) or a data backup (`data/backup.py`); without them every result is UNKNOWN. New OM-A rules
+  reach the work computers only through a new pack/backup - tell the operator when `oma_rev41.py` changes.
 
 ## Working with the OM-A (Phase 2)
 - The operator has **no OM Part B**: all data must come from the OM-A. Where the OM-A says "refer to OM part B"

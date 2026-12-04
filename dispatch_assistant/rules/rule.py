@@ -142,6 +142,11 @@ class RuleSet:
             return rule
         return None
 
+    def has_oma_rules(self) -> bool:
+        """False when no active OM-A rule exists (installed application before the OM-A rules were imported):
+        every result is then UNKNOWN (SYS-001)."""
+        return any(rid.startswith("OMA-") and r.is_active for rid, r in self._rules.items())
+
     def param(self, rule_id: str, key: str, default: Any = None) -> Any:
         rule = self.get(rule_id)
         if rule is None:

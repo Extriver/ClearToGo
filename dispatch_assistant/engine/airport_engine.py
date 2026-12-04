@@ -83,6 +83,16 @@ def edto_airport(flight: Flight, icao: str, airport: Optional[AirportInfo],
     return a, notes
 
 
+def oma_rules_missing_check() -> CheckResult:
+    """Installed application before the OM-A rules were imported: nothing can be assessed against the OM-A."""
+    from ..core.enums import CheckCategory
+    return CheckResult(CheckCategory.OMA, Status.UNKNOWN, title="OM-A rules not imported",
+                       reasons=["The OM-A rules are not loaded on this computer, so the result cannot be based on "
+                                "the OM-A (SYS-001)."],
+                       missing_info=["Import the OM-A rules: Settings > OM-A rules > 'Import OM-A rules...'"],
+                       rule_refs=["SYS-001"])
+
+
 def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Optional[AirportInfo],
                    aircraft: Optional[AircraftType], data: Optional[AirportDataInput],
                    rules: RuleSet, now: datetime) -> AirportAssessment:
@@ -136,6 +146,8 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
                                       reasons=[f"Check failed with an internal error: {exc!r}. "
                                                "Result cannot be relied upon."]))
 
+    if not rules.has_oma_rules():
+        checks.insert(0, oma_rules_missing_check())
     if supplied:
         for c in checks:
             if c.category.name in ("RUNWAY", "APPROACH"):

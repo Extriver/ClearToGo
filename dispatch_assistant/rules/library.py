@@ -27,17 +27,33 @@ from .rule import Rule
 DEMO_NOTE = "DEMONSTRATION VALUE ONLY - not taken from the OM-A or any regulation."
 
 
+def oma_source() -> tuple[list[Rule], dict[str, list[str]], str]:
+    """(OM-A rules, rules they supersede, where from): 'built-in' when running from the source code, 'imported'
+    from this computer's OM-A rules pack in the installed application (the public installer carries no OM-A
+    content, operator 2026-12-04), or 'missing' - then there is no OM-A rule and every result is UNKNOWN."""
+    try:
+        from .oma_rev41 import SUPERSEDES, oma_rules
+        return oma_rules(), SUPERSEDES, "built-in"
+    except ImportError:
+        pass
+    from .oma_pack import installed_pack
+    pack = installed_pack()
+    if pack is not None:
+        return pack.rules, pack.supersedes, "imported"
+    return [], {}, "missing"
+
+
 def default_rules() -> list[Rule]:
     """All built-in rules: Phase 1 library (with superseded rules deactivated) + OM-A Rev 41 rules."""
-    from .oma_rev41 import SUPERSEDES, oma_rules
+    oma, supersedes, _ = oma_source()
 
     rules = _phase1_rules()
     for r in rules:
-        if r.rule_id in SUPERSEDES:
+        if r.rule_id in supersedes:
             r.verification_status = V.SUPERSEDED
             r.is_active = False
-            r.notes = f"Superseded by {', '.join(SUPERSEDES[r.rule_id])} (OM-A Rev 41)."
-    return rules + oma_rules()
+            r.notes = f"Superseded by {', '.join(supersedes[r.rule_id])} (OM-A Rev 41)."
+    return rules + oma
 
 
 def _phase1_rules() -> list[Rule]:
@@ -137,6 +153,16 @@ def _phase1_rules() -> list[Rule]:
              Src.DISPATCHER, "En-route", source_document="Operator decision (dispatcher, 2026-11-30)",
              logic_ref="engine.nat / online.nat_fetch",
              parameters={"source_url": "https://nms.aim.faa.gov/datanat/nat.json", "timeout_s": 15},
+             verification_status=V.DRAFT, severity=Sev.INFO),
+        Rule("OPR-UPD-001", "Application updates - read from the public releases repository",
+             "Operator decision 2026-12-04: the installed application asks the public GitHub repository "
+             "Extriver/Dispatch-releases at start, once a day and on 'Check for updates now' whether a newer version "
+             "is published, and installs it when the dispatcher agrees ('Update to x.y.z'). Only the release list "
+             "and the update package are downloaded; no flight, weather or user data is sent. The releases carry no "
+             "OM-A content (OM-A rules are imported on each computer). A failed check changes nothing.",
+             Src.DISPATCHER, "System", source_document="Operator decision (dispatcher, 2026-12-04)",
+             logic_ref="online.app_update / ui.updates",
+             parameters={"releases_repo": "https://github.com/Extriver/Dispatch-releases", "check_every_h": 24},
              verification_status=V.DRAFT, severity=Sev.INFO),
         Rule("OPR-TKD-001", "Jeppesen Trip Kit - downloaded with the company trip kit link (minima import)",
              "Operator decision 2026-12-04: Approach Minima Database > Import Jeppesen trip kit > 'Download with "

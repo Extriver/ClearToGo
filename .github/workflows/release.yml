@@ -1,0 +1,113 @@
+# Every push to main builds a new version of the installed application and publishes it to the PUBLIC releases
+# repository https://github.com/Extriver/Dispatch-releases (operator 2026-12-04). Installed copies check once a day
+# (and on 'Check for updates now' in Settings) and offer "Update to x.y.z" (rule OPR-UPD-001).
+#
+# The installer carries NO OM-A content: the OM-A rules module is excluded from the build and packaging/check_no_oma.py
+# stops the release if any OM-A rule text, PDF or database is found in it. The OM-A rules are imported on each work
+# computer by the dispatcher (Settings > OM-A rules).
+#
+# One-time setup (README "Installed application"):
+#   1. Public repo Extriver/Dispatch-releases with at least one commit (e.g. a README).
+#   2. Secret RELEASES_TOKEN (or RELEASE_TOKEN) in this repo: a fine-grained token with "Contents: Read and write" on
+#      Dispatch-releases only.
+#
+# Version = 1.0.<number of commits> (packaging/build.ps1 uses the same formula).
+
+name: Release
+
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: release
+  cancel-in-progress: false
+
+env:
+  RELEASES_REPO: https://github.com/Extriver/Dispatch-releases
+  VPK_VERSION: 1.2.161          # keep equal to velopack in packaging/requirements-build.txt
+  DOTNET_CLI_TELEMETRY_OPTOUT: 1
+  DOTNET_NOLOGO: 1
+
+jobs:
+  release:
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@v5
+        with:
+          fetch-depth: 0    # full history: the version is the commit count
+
+      - uses: actions/setup-python@v6
+        with:
+          python-version: "3.12"
+
+      - uses: actions/setup-dotnet@v5
+        with:
+          dotnet-version: 10.0.x
+
+      - name: Check the release token
+        shell: pwsh
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN || secrets.RELEASE_TOKEN }}
+        run: |
+          if (-not $env:RELEASES_TOKEN) {
+            Write-Output "::error title=RELEASES_TOKEN missing::Add the secret RELEASES_TOKEN in Settings > Secrets and variables > Actions > Repository secrets (see README)."
+            exit 1
+          }
+          $h = @{ Authorization = "Bearer $env:RELEASES_TOKEN"; "User-Agent" = "dispatch-release" }
+          try { $r = Invoke-RestMethod "https://api.github.com/repos/Extriver/Dispatch-releases" -Headers $h }
+          catch {
+            Write-Output "::error title=RELEASES_TOKEN rejected::GitHub refused the token ($($_.Exception.Message)). Create a fine-grained token for Dispatch-releases with Contents: Read and write, and update the secret."
+            exit 1
+          }
+          if (-not $r.permissions.push) {
+            Write-Output "::error title=RELEASES_TOKEN cannot publish::The token can read Dispatch-releases but cannot write to it. Give it Repository permissions > Contents: Read and write."
+            exit 1
+          }
+          if ($r.private) { Write-Host "Note: Dispatch-releases is private - installed copies cannot update without a token." }
+          Write-Host "Token OK for $($r.full_name)"
+
+      - name: Version
+        id: version
+        shell: pwsh
+        run: |
+          $v = "1.0.$(git rev-list --count HEAD)"
+          "version=$v" >> $env:GITHUB_OUTPUT
+          Write-Host "Version $v"
+
+      - name: Install
+        shell: pwsh
+        run: |
+          python -m pip install --upgrade pip
+          python -m pip install -r requirements.txt -r packaging/requirements-build.txt
+          dotnet tool install -g vpk --version ${{ env.VPK_VERSION }}
+
+      - name: Get previous release (for small delta updates)
+        shell: pwsh
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN || secrets.RELEASE_TOKEN }}
+        run: |
+          vpk download github --repoUrl $env:RELEASES_REPO --token $env:RELEASES_TOKEN -o build/releases
+          if ($LASTEXITCODE -ne 0) { Write-Host "No previous release - this one will be a full package only." }
+          exit 0
+
+      - name: Test, build, check no OM-A, pack
+        shell: pwsh
+        run: |
+          ./packaging/build.ps1 -Version ${{ steps.version.outputs.version }} -Pack -Python python
+          if ($LASTEXITCODE -ne 0) { exit 1 }
+
+      - name: Publish release
+        shell: pwsh
+        env:
+          RELEASES_TOKEN: ${{ secrets.RELEASES_TOKEN || secrets.RELEASE_TOKEN }}
+        run: |
+          $v = "${{ steps.version.outputs.version }}"
+          vpk upload github --repoUrl $env:RELEASES_REPO --token $env:RELEASES_TOKEN -o build/releases `
+            --publish --tag "v$v" --releaseName "Dispatch Assistant $v"
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error title=Upload failed::vpk could not create the release in Dispatch-releases. Open the Publish release step for details."; exit 1 }
+          Write-Host "Published $v - installer: $env:RELEASES_REPO/releases/latest"

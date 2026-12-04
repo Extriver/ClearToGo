@@ -14,3 +14,6 @@ dist/
 oma_library/
 # stray empty file
 /Dispatch
+
+# installed-application build (packaging/build.ps1)
+dispatch_assistant/_build.py

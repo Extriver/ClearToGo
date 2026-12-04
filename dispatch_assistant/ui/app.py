@@ -16,6 +16,8 @@ from .services import Services
 from .theme import TitleBarStyler, apply_theme, saved_mode
 
 ICON = Path(__file__).resolve().parent.parent / "resources" / "app.ico"
+RUN_BAT = Path(__file__).resolve().parent.parent.parent / "run.bat"
+APP_ID = "DispatchAssistant.ISRAIR.Dispatch"
 
 
 def app_icon() -> QIcon:
@@ -28,9 +30,66 @@ def _windows_taskbar_id() -> None:
     if sys.platform == "win32":
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID("DispatchAssistant.ISRAIR.Dispatch")
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
         except (AttributeError, OSError):  # pragma: no cover - older Windows: default icon
             pass
+
+
+def windows_taskbar_icon(win) -> bool:
+    """Windows 11 shows a placeholder on the taskbar for an own app ID unless the window carries its relaunch
+    properties (app ID, icon, start command, name) - operator 2026-12-04: 'fix this icon'. Set on the main window
+    through its property store (shell32 SHGetPropertyStoreForWindow). Never raises; True if the icon was set."""
+    if sys.platform != "win32" or not ICON.exists():
+        return False
+    try:
+        import ctypes
+        import uuid
+        from ctypes import wintypes
+
+        class GUID(ctypes.Structure):
+            _fields_ = [("d1", ctypes.c_ulong), ("d2", ctypes.c_ushort), ("d3", ctypes.c_ushort),
+                        ("d4", ctypes.c_ubyte * 8)]
+
+        class PROPERTYKEY(ctypes.Structure):
+            _fields_ = [("fmtid", GUID), ("pid", wintypes.DWORD)]
+
+        class PROPVARIANT(ctypes.Structure):  # VT_LPWSTR only
+            _fields_ = [("vt", ctypes.c_ushort), ("r1", ctypes.c_ushort), ("r2", ctypes.c_ushort),
+                        ("r3", ctypes.c_ushort), ("p", ctypes.c_void_p), ("p2", ctypes.c_void_p)]
+
+        def guid(text: str) -> GUID:
+            return GUID.from_buffer_copy(uuid.UUID(text).bytes_le)
+
+        iid = guid("886d8eeb-8cf2-4446-8d02-cdba1dbdcf99")  # IPropertyStore
+        store = ctypes.c_void_p()
+        shell32 = ctypes.windll.shell32
+        shell32.SHGetPropertyStoreForWindow.argtypes = [wintypes.HWND, ctypes.c_void_p, ctypes.c_void_p]
+        hr = shell32.SHGetPropertyStoreForWindow(int(win.winId()), ctypes.byref(iid), ctypes.byref(store))
+        if hr != 0 or not store:
+            return False
+        vtbl = ctypes.cast(store, ctypes.POINTER(ctypes.POINTER(ctypes.c_void_p))).contents
+        set_value = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p, ctypes.POINTER(PROPERTYKEY),
+                                       ctypes.POINTER(PROPVARIANT))(vtbl[6])
+        commit = ctypes.WINFUNCTYPE(ctypes.c_long, ctypes.c_void_p)(vtbl[7])
+        release = ctypes.WINFUNCTYPE(ctypes.c_ulong, ctypes.c_void_p)(vtbl[2])
+        fmt = guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3")  # PKEY_AppUserModel_*
+        ok = True
+        try:
+            values = [(5, APP_ID), (4, APP_NAME), (3, f"{ICON},0")]
+            if getattr(sys, "frozen", False):  # installed application: its own exe
+                values.insert(1, (2, f'"{sys.executable}"'))
+            elif RUN_BAT.exists():
+                values.insert(1, (2, f'"{RUN_BAT}"'))  # pinned to the taskbar: starts the app as run.bat does
+            for pid, text in values:
+                buf = ctypes.create_unicode_buffer(text)
+                pv = PROPVARIANT(31, 0, 0, 0, ctypes.cast(buf, ctypes.c_void_p), None)
+                ok &= set_value(store, ctypes.byref(PROPERTYKEY(fmt, pid)), ctypes.byref(pv)) == 0
+            ok &= commit(store) == 0
+        finally:
+            release(store)
+        return ok
+    except Exception:  # noqa: BLE001 - cosmetic: never stop the application
+        return False
 
 
 def _log_error(text: str) -> None:
@@ -41,6 +100,13 @@ def _log_error(text: str) -> None:
             sys.stderr.write(text)
     except (OSError, ValueError):  # UnicodeEncodeError is a ValueError
         pass
+
+
+def _apply_restore() -> str | None:
+    """A data backup imported in Settings replaces the data now, before the database is opened."""
+    from ..config import data_dir
+    from ..data.backup import apply_pending_restore
+    return apply_pending_restore(data_dir())
 
 
 def startup_error_text(exc: BaseException) -> str:
@@ -62,6 +128,8 @@ def _excepthook(exc_type, exc, tb):  # pragma: no cover - UI safety net
 
 
 def run(argv: list[str] | None = None) -> int:
+    from ..online.app_update import startup_hook
+    startup_hook()  # installed application: Velopack install / update steps first (OPR-UPD-001)
     # crisp scaling at fractional Windows display settings (125 %, 150 %, ...)
     _windows_taskbar_id()
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
@@ -74,6 +142,7 @@ def run(argv: list[str] | None = None) -> int:
     TitleBarStyler.install(app)  # title bars in the app colours (Windows 11)
     sys.excepthook = _excepthook
     try:
+        restored = _apply_restore()
         services = Services()
         win = MainWindow(services)
     except Exception as exc:  # noqa: BLE001 - damaged / locked / unreadable database: say so, never start half-loaded
@@ -82,4 +151,8 @@ def run(argv: list[str] | None = None) -> int:
         QMessageBox.critical(None, f"{APP_NAME} cannot start", startup_error_text(exc))
         return 1
     win.show()
+    if restored:
+        QMessageBox.information(win, "Data restored", "The data backup was restored:" + chr(10) + restored + chr(10) * 2
+                                + "The previous data was kept in the data folder ('before-restore-...').")
+    windows_taskbar_icon(win)  # after show: the window handle exists
     return app.exec()

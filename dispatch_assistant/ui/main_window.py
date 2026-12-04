@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import sys
 from datetime import datetime, timezone
 
 from PySide6.QtCore import QByteArray, QRectF, QSize, Qt, QTimer
@@ -259,6 +260,11 @@ class MainWindow(QMainWindow):
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(1000)
+        # installed application: update check at start and once a day (OPR-UPD-001)
+        from .updates import UpdateController
+        self.updates = UpdateController(self)
+        if getattr(sys, "frozen", False):
+            self.updates.start()
 
     def refresh_integrity(self) -> None:
         """Top banner: rules changed in the database file directly (no history entry) are named in red on every

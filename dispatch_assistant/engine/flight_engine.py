@@ -25,7 +25,7 @@ from ..core.models import (
     utcnow,
 )
 from ..rules.rule import RuleSet
-from .airport_engine import assess_airport
+from .airport_engine import assess_airport, oma_rules_missing_check
 
 AirportLookup = Callable[[str], Optional[AirportInfo]]
 
@@ -620,6 +620,8 @@ def assess_flight(
                     else None, alts),
         _check_oma_coverage(rules),
     ]
+    if not rules.has_oma_rules():
+        flight_checks.insert(0, oma_rules_missing_check())
     primary = [a for a in (dep, dest) if a is not None]
     status = combine_status([c.status for c in flight_checks] + [a.status for a in primary])
     implemented = combine_status([c.status for c in flight_checks if not c.pending_implementation] +

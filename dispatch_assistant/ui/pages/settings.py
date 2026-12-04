@@ -2,8 +2,12 @@
 
 from __future__ import annotations
 
-from PySide6.QtCore import Qt
-from PySide6.QtWidgets import QButtonGroup, QFormLayout, QGroupBox, QLabel, QPushButton, QRadioButton, QVBoxLayout, QWidget
+import sys
+from pathlib import Path
+
+from PySide6.QtCore import QProcess, Qt
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFormLayout, QGroupBox, QLabel, QMessageBox,
+                               QPushButton, QRadioButton, QVBoxLayout, QWidget)
 
 from ... import DISCLAIMER, ENGINE_VERSION, __version__
 from ...config import data_dir, oma_library_dir, tripkit_dir
@@ -66,6 +70,43 @@ class SettingsPage(QWidget):
         tk_open.clicked.connect(lambda: self.open_tripkit(False))
         gtl.addLayout(hbox(self.tripkit_dl_btn, tk_open, None))
         lay.addWidget(gt)
+        go = QGroupBox("OM-A rules")
+        gol = QVBoxLayout(go)
+        on = QLabel("The installer is public, so it carries no OM-A content. On a work computer, import the OM-A rules "
+                    "pack (exported on the development computer) or a data backup. Until then every result is UNKNOWN.")
+        on.setWordWrap(True)
+        gol.addWidget(on)
+        self.oma_lbl = QLabel()
+        self.oma_lbl.setWordWrap(True)
+        gol.addWidget(self.oma_lbl)
+        self.oma_import_btn = QPushButton("Import OM-A rules...")
+        self.oma_import_btn.clicked.connect(lambda: self.import_oma_rules())
+        self.oma_export_btn = QPushButton("Export OM-A rules pack...")
+        self.oma_export_btn.clicked.connect(lambda: self.export_oma_rules())
+        gol.addLayout(hbox(self.oma_import_btn, self.oma_export_btn, None))
+        lay.addWidget(go)
+        gb = QGroupBox("Data backup (move to another computer)")
+        gbl = QVBoxLayout(gb)
+        bn = QLabel("One file with the database (flights, airports, approach minima, rules), the OM-A library and the "
+                    "OM-A rules. Trip kit charts are not included: download them again with the trip kit link. The "
+                    "file holds company-confidential content - company computers only.")
+        bn.setWordWrap(True)
+        gbl.addWidget(bn)
+        self.backup_btn = QPushButton("Export data backup...")
+        self.backup_btn.clicked.connect(lambda: self.export_backup())
+        self.restore_btn = QPushButton("Import data backup...")
+        self.restore_btn.clicked.connect(lambda: self.import_backup())
+        gbl.addLayout(hbox(self.backup_btn, self.restore_btn, None))
+        lay.addWidget(gb)
+        gu = QGroupBox("Updates")
+        gul = QVBoxLayout(gu)
+        self.update_lbl = QLabel()
+        self.update_lbl.setWordWrap(True)
+        gul.addWidget(self.update_lbl)
+        self.update_btn = QPushButton("Check for updates now")
+        self.update_btn.clicked.connect(self.check_updates)
+        gul.addLayout(hbox(self.update_btn, None))
+        lay.addWidget(gu)
         g2 = QGroupBox("Demo data")
         g2l = QVBoxLayout(g2)
         n = QLabel("Re-adds any missing FICTIONAL demo airports (XDMA-XDMD), demo aircraft types (DMO1, DMO2) and "
@@ -99,6 +140,123 @@ class SettingsPage(QWidget):
         charts = sum(len(a.charts) for a in repo.list_airports())
         self.tripkit_lbl.setText(f"Trip kit folder: {folder} - {len(pdfs)} trip kit files. Approach Minima "
                                  f"Database: {charts} approaches.")
+        self._refresh_oma()
+        self._refresh_updates()
+
+    # ------------------------------------------------------------------ OM-A rules / backup / updates
+
+    def _refresh_oma(self) -> None:
+        from ...rules.library import oma_source
+        rules, _, where = oma_source()
+        if where == "missing":
+            self.oma_lbl.setText("<b style='color:#c0392b'>OM-A rules NOT imported on this computer</b> - every "
+                                 "result is UNKNOWN. Import them with the button below.")
+        else:
+            oma = sum(1 for r in rules if r.rule_id.startswith("OMA-"))
+            self.oma_lbl.setText(f"{oma} OM-A rules loaded ({'built into this source copy' if where == 'built-in' else 'imported pack'}).")
+        self.oma_export_btn.setEnabled(where != "missing")
+
+    def import_oma_rules(self, path: str | None = None) -> bool:
+        from ...rules.oma_pack import PackError, install_pack
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Import OM-A rules", "", "OM-A rules pack (*.json)")
+            if not path:
+                return False
+        try:
+            pack = install_pack(Path(path))
+        except (PackError, OSError) as exc:
+            QMessageBox.warning(self, "Import OM-A rules", f"Nothing was imported.{chr(10) * 2}{exc}")
+            return False
+        added = self.services.repo.sync_default_rules()
+        self.main.status(f"OM-A rules imported: {pack.summary} ({added} rule changes).")
+        self.refresh()
+        if hasattr(self.main, "refresh_integrity"):
+            self.main.refresh_integrity()
+        return True
+
+    def export_oma_rules(self, path: str | None = None) -> bool:
+        from ...rules.library import oma_source
+        from ...rules.oma_pack import write_pack
+        rules, supersedes, where = oma_source()
+        if where == "missing":
+            return False
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(self, "Export OM-A rules pack", "oma_rules.json",
+                                                  "OM-A rules pack (*.json)")
+            if not path:
+                return False
+        write_pack(Path(path), rules, supersedes)
+        self.main.status(f"OM-A rules pack saved: {path} - company-confidential, company computers only.")
+        return True
+
+    def export_backup(self, path: str | None = None) -> bool:
+        from ...data.backup import export_backup
+        from ...rules.library import oma_source
+        from ...rules.oma_pack import make_pack
+        if path is None:
+            path, _ = QFileDialog.getSaveFileName(self, "Export data backup", "dispatch-backup.zip", "Backup (*.zip)")
+            if not path:
+                return False
+        rules, supersedes, where = oma_source()
+        try:
+            info = export_backup(Path(path), data_dir(), Path(self.services.db_path),
+                                 oma_pack=make_pack(rules, supersedes) if where == "built-in" else None,
+                                 app_version=__version__)
+        except Exception as exc:  # noqa: BLE001 - disk full, locked file, ...
+            QMessageBox.warning(self, "Export data backup", f"The backup was not saved.{chr(10) * 2}{exc}")
+            return False
+        self.main.status(f"Backup saved: {path} ({', '.join(info.contents)}).")
+        return True
+
+    def import_backup(self, path: str | None = None, ask: bool = True) -> bool:
+        from ...data.backup import BackupError, read_backup, stage_restore
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Import data backup", "", "Backup (*.zip)")
+            if not path:
+                return False
+        try:
+            info = read_backup(Path(path))
+        except BackupError as exc:
+            QMessageBox.warning(self, "Import data backup", f"Nothing was changed.{chr(10) * 2}{exc}")
+            return False
+        if ask and QMessageBox.question(
+                self, "Import data backup",
+                info.summary + chr(10) * 2 + "This REPLACES the data on this computer (flights, airports, minima, "
+                "rules, OM-A library). The current data is kept in the data folder ('before-restore-...'). "
+                "The application restarts to finish. Continue?") != QMessageBox.StandardButton.Yes:
+            return False
+        try:
+            stage_restore(Path(path), data_dir())
+        except (BackupError, OSError) as exc:
+            QMessageBox.warning(self, "Import data backup", f"Nothing was changed.{chr(10) * 2}{exc}")
+            return False
+        if ask:
+            self._restart()
+        return True
+
+    def _restart(self) -> None:
+        args = [] if getattr(sys, "frozen", False) else ["-m", "dispatch_assistant"]
+        exe = sys.executable
+        if not getattr(sys, "frozen", False) and exe.lower().endswith("python.exe"):
+            exe = exe[:-len("python.exe")] + "pythonw.exe"
+        QProcess.startDetached(exe, args)
+        QApplication.quit()
+
+    def check_updates(self) -> None:
+        ctl = getattr(self.main, "updates", None)
+        if ctl is not None:
+            ctl.check(manual=True)
+
+    def _refresh_updates(self) -> None:
+        from ...online.app_update import RELEASES_REPO
+        ctl = getattr(self.main, "updates", None)
+        last = getattr(ctl, "last", None)
+        frozen = getattr(sys, "frozen", False)
+        self.update_lbl.setText((last.text if last else
+                                 ("Checked at start and once a day." if frozen else
+                                  "This copy runs from the source code: it is updated with git, not by the installer."))
+                                + f" Releases: {RELEASES_REPO}")
+        self.update_btn.setEnabled(frozen)
 
     def open_tripkit(self, download: bool):
         """Trip kit import window; with ``download`` the link dialog opens at once (OPR-TKD-001)."""

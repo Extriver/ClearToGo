@@ -24,6 +24,41 @@ python -m venv .venv
 The database is created at `data\dispatch.db` and seeded with fictional demo airports (XDMA-XDMD),
 demo aircraft types (DMO1, DMO2) and the preliminary rule library.
 
+## Installed application (work computers)
+
+Every push to `main` builds an installer and publishes it to the public repo
+https://github.com/Extriver/Dispatch-releases (`.github/workflows/release.yml`, version 1.0.<commits>).
+**The installer contains no OM-A content.** `rules/oma_rev41.py` is left out of the build, and
+`packaging/check_no_oma.py` stops the release if any OM-A text, PDF or database is found in it.
+
+**One-time setup (GitHub)**
+1. Create the public repo `Extriver/Dispatch-releases` with a README (so it has one commit).
+2. Create a fine-grained token: Repository access = `Dispatch-releases` only; Permissions > Contents = Read and write.
+3. In this repo, open Settings > Secrets and variables > Actions > New repository secret.
+   Name it `RELEASES_TOKEN` and paste the token as the value.
+4. Push to `main`, or start the "Release" workflow by hand (Actions tab).
+
+**Work computer**
+1. Download `DispatchAssistantApp-win-Setup.exe` from https://github.com/Extriver/Dispatch-releases/releases/latest
+   and run it. It installs per user and needs no admin rights.
+2. On this (development) computer, open Settings > Data backup > **Export data backup...**. The file holds the
+   database, the OM-A library, the OM-A rules and the waypoints. It is company-confidential, so move it only on
+   company media.
+3. On the work computer, open Settings > Data backup > **Import data backup...**. The app restarts with your data.
+   - To bring only the OM-A rules, use Settings > OM-A rules > **Import OM-A rules...** with a pack made by
+     **Export OM-A rules pack...**.
+   - Until the OM-A rules are imported, every result is UNKNOWN.
+4. Trip kit charts are not in the backup. Download them in Settings > Jeppesen Trip Kit with the company link.
+
+**Updates.** The app checks at start and once a day, or on demand with Settings > Updates > Check for updates now.
+When a new version exists, **Update to x.y.z** appears in the status bar.
+
+When the OM-A rules change (`oma_rev41.py`), export a new OM-A rules pack and import it on the work computers.
+Updates never carry OM-A content.
+
+Local build without publishing: `powershell -ExecutionPolicy Bypass -File packaging\build.ps1 -Pack`
+(output in `build\releases`).
+
 ## Quick tour
 
 1. **Dashboard** → *Run demo scenario* loads and assesses fictional flight DMO101.

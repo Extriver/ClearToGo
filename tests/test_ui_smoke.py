@@ -227,6 +227,19 @@ def test_application_icon():
     assert {16, 32, 48, 256} <= sizes
 
 
+def test_taskbar_icon_properties_never_raise(qapp):
+    """Taskbar icon (operator 2026-12-04): the window carries its app ID / icon / start command so Windows shows
+    the real icon instead of a placeholder. Cosmetic: it must never raise; on Windows it should succeed."""
+    import sys
+    from PySide6.QtWidgets import QWidget
+    from dispatch_assistant.ui.app import windows_taskbar_icon
+    w = QWidget()
+    w.show()
+    ok = windows_taskbar_icon(w)
+    w.close()
+    assert ok is (sys.platform == "win32") or ok is False
+
+
 def test_weather_page_imports_taf_metar_file(qapp, tmp_path):
     """Weather tab (operator 2026-12-04): TAFs / METARs imported from a text file, added to the box and decoded."""
     from dispatch_assistant.ui.main_window import MainWindow
