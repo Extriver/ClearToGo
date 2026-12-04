@@ -116,6 +116,22 @@ def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
     # the board opens on the first airport with an issue: KBOS, with gauges and the reason
     assert p.rows[p.sel].icao == "KBOS" and p.gauge_box.count() == 2
     assert "below" in p.d_action.text().lower()
+    # result panel 'Result 1 + checklist' (operator 2026-12-04): failed weather first, a value tile below its
+    # requirement with the margin, the steps of the minimum, the airports on the route timeline
+    assert p.check_items[0]["level"] == "fail" and p.check_items[0]["name"] == "Weather"
+    tiles = [p.gauge_box.itemAt(k).widget() for k in range(2)]
+    assert any(t.meets is False and t.margin.startswith("short") for t in tiles)
+    assert p.ladder_box.count() >= 4 and not p.check_panel.isHidden()
+    assert len(p.timeline._bars) == 5 and p.timeline.sel == p.sel
+    k, rect = next((k, r) for k, r in p.timeline._bars if p.rows[k].icao == "BIKF")
+    assert p.timeline.bar_at(rect.center()) == k
+    p.timeline.clicked.emit(k)  # clicking a bar opens that airport
+    assert p.rows[p.sel].icao == "BIKF"
+    p.set_route_view("table", save=False)
+    assert p.route_stack.currentIndex() == 1 and p.view_table.isChecked()
+    p.set_route_view("timeline", save=False)
+    assert p.route_stack.currentIndex() == 0 and p.info_tabs.tabText(4) == "Calculation"
+    p.select_airport(next(i for i, r in enumerate(p.rows) if r.icao == "KBOS"))
     # CYYR (Canadian EDTO airport): chart DH 200 / RVR 2600 FT (792 m) -> EDTO increment only (company procedure
     # 2026-11-24, no Canada table on top): 400 ft / RVR 1592 m; TAF P6SM BKN030 -> OK
     cyyr = rows[("CYYR", "EDTO")]
@@ -936,6 +952,44 @@ def test_click_approach_to_use_it(qapp, tmp_path, monkeypatch):
     p._approach_link(QUrl("auto"))
     assert kbos().assessment.flags["planning_min"]["approaches"] == ["ILS RWY 04R (CAT C)"]
     assert "Recommended: ILS RWY 04R (CAT C) - lowest minimum" in p.approaches_view.toPlainText()
+    # 'Change approach' menu in the result panel (operator 2026-12-04): usable ones selectable, closed one greyed
+    acts = {a.text().split("  ")[0]: a for a in p.d_use_menu.actions() if a.text()}
+    assert acts["Recommended (automatic: lowest usable minimum)"].isChecked()
+    assert acts["ILS RWY 22L (CAT C)"].isEnabled() and not acts["ILS RWY 33L (CAT C)"].isEnabled()
+    acts["ILS RWY 22L (CAT C)"].trigger()
+    assert kbos().assessment.flags["planning_min"]["approaches"] == ["ILS RWY 22L (CAT C)"]
+    acts = {a.text().split("  ")[0]: a for a in p.d_use_menu.actions() if a.text()}
+    assert acts["ILS RWY 22L (CAT C)"].isChecked()
+    # 'Show chart' in the result panel opens the chart of the approach used (operator 2026-12-04)
+    from dispatch_assistant.ui import chart_viewer
+    shown = []
+    monkeypatch.setattr(chart_viewer, "show_chart", lambda parent, icao, ch=None: shown.append((icao, ch)))
+    assert not p.d_chart.isHidden()
+    p.d_chart.click()
+    assert shown[-1][0] == "KBOS" and shown[-1][1].runway == "22L"
+    acts["Recommended (automatic: lowest usable minimum)"].trigger()
+    assert kbos().assessment.flags["planning_min"]["approaches"] == ["ILS RWY 04R (CAT C)"]
+    win.close()
+
+
+def test_delete_flight_from_flights_list(qapp, tmp_path, monkeypatch):
+    """Operator 2026-12-04: a saved flight can be deleted from the Dispatch Flow flights list."""
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.pages import dispatch_flow as df
+    from dispatch_assistant.ui.services import Services
+    services = Services(tmp_path / "del.db")
+    a = services.repo.save_flow(None, {"flight_no": "6H101", "dep": "LLBG", "dest": "LCLK"}, {})
+    b = services.repo.save_flow(None, {"flight_no": "6H202", "dep": "LLBG", "dest": "LCLK"}, {})
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    p.refresh_flights()
+    item = next(p.flight_list.item(r) for r in range(p.flight_list.count())
+                if p.flight_list.item(r).data(df.Qt.ItemDataRole.UserRole) == b)
+    monkeypatch.setattr(df.QMessageBox, "question", lambda *a_, **k: df.QMessageBox.StandardButton.No)
+    assert not p.delete_listed(item) and len(services.repo.list_flows()) == 2  # answered No: kept
+    monkeypatch.setattr(df.QMessageBox, "question", lambda *a_, **k: df.QMessageBox.StandardButton.Yes)
+    assert p.delete_listed(item)
+    assert [f["id"] for f in services.repo.list_flows()] == [a] and p.flight_list.count() == 1
     win.close()
 
 
@@ -1564,15 +1618,36 @@ def test_flight_entry_is_a_step_window(qapp, tmp_path):
     p.dest.setText("LCLK")
     p.wx.setPlainText("TAF LCLK 041100Z 0412/0512 27010KT 9999 FEW030")
     qapp.processEvents()
-    assert p.step_list.item(1).data(STEP_SUB_ROLE()) == "LLBG → LCLK"
-    assert not p.step_list.item(1).data(STEP_DONE_ROLE())  # captain not chosen yet
-    assert p.step_list.item(4).data(STEP_DONE_ROLE())
+    # not reached yet / being edited: no red before the dispatcher got there (operator 2026-12-04)
+    assert p.step_list.item(1).data(STEP_DONE_ROLE()) == "todo"
+    assert p.step_list.item(4).data(STEP_DONE_ROLE()) == "todo"
+    p.go_step(1)
+    p.go_step(5)  # Flight and TAF steps left: their problems show now
+    qapp.processEvents()
+    assert p.step_list.item(1).data(STEP_SUB_ROLE()).startswith("Captain not chosen")  # worst problem first
+    assert p.step_list.item(1).data(STEP_DONE_ROLE()) == "error"  # captain not chosen yet
+    # a TAF only for LCLK: the departure has none -> red, named; no NOTAM -> also listed
+    assert p.step_list.item(4).data(STEP_DONE_ROLE()) == "error"
+    assert "No TAF for LLBG" in p.step_list.item(4).data(STEP_SUB_ROLE())
+    assert ("warn", "No NOTAM pasted (type NIL if checked and none)") in p.step_issue_list[4]
     p.go_step(6)
     qapp.processEvents()
     assert p.next_btn.text() == "Calculate" and "Before you calculate" in p.review.toPlainText()
     p.cap_exp.click()
     qapp.processEvents()
-    assert p.step_list.item(1).data(STEP_DONE_ROLE())
+    # captain chosen; no registration -> amber, not a green tick
+    assert p.step_list.item(1).data(STEP_DONE_ROLE()) == "warn"
+    assert "Registration missing" in p.step_list.item(1).data(STEP_SUB_ROLE())
+    p.sta.setDateTime(p.std.dateTime().addSecs(-3600))  # STA before STD -> red
+    qapp.processEvents()
+    assert ("error", "STA is not after STD") in p.step_issue_list[1]
+    p.sta.setDateTime(p.std.dateTime().addSecs(3 * 3600))
+    p.wx.setPlainText("TAF LLBG 041100Z 0412/0512 27010KT 9999 FEW030\n"
+                      "TAF LCLK 041100Z 0412/0512 27010KT 9999 FEW030")
+    p.notam_box.setPlainText("NIL")
+    qapp.processEvents()
+    assert p.step_list.item(4).data(STEP_DONE_ROLE()) in ("ok", "warn")  # warn only if the TAFs miss the times
+    assert not any(lv == "error" for lv, _t in p.step_issue_list[4])
     p.next_btn.click()  # Calculate on the last step
     assert p.last is not None and not p.drawer.isVisible()
     win.close()
@@ -1586,3 +1661,40 @@ def STEP_SUB_ROLE():  # noqa: N802 - helpers for the step list roles
 def STEP_DONE_ROLE():  # noqa: N802
     from dispatch_assistant.ui.route_board import STEP_DONE
     return STEP_DONE
+
+
+def test_flights_panel_can_be_hidden(qapp, tmp_path):
+    """Operator 2026-12-04: the saved flights list can be hidden to give the result panel more room."""
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    win = MainWindow(Services(tmp_path / "panel.db"))
+    win.resize(1400, 900)
+    win.show()
+    p = win.page("Dispatch Flow")
+    p._toggle_flights(True, save=False)
+    assert not p.flights_panel.isHidden() and p.show_flights_btn.isHidden()
+    p._toggle_flights(False, save=False)
+    assert p.flights_panel.isHidden() and not p.show_flights_btn.isHidden()
+    p._toggle_flights(True, save=False)
+    assert not p.flights_panel.isHidden()
+    win.close()
+
+
+def test_flow_checklist_order_and_passed_items():
+    """Result panel checklist (operator 2026-12-04): failed first, then not determined, to check, passed."""
+    from dispatch_assistant.core.enums import Status
+    from dispatch_assistant.engine.flow import FlowRow, flow_checklist
+    row = FlowRow("XDST", "DEST", "05 0900Z-1000Z", approach="ILS RWY 13L", final_minima="300 ft / VIS 1500 m (x)")
+    row.wx_status, row.wx_why = Status.INVALID, ["TAF FM050900: visibility 800 m below required visibility 1500 m"]
+    row.other_items = [(Status.CONDITIONAL, "Wind not checked - no runway data for this airport."),
+                       (Status.UNKNOWN, "Approach: minima missing"),
+                       (Status.CONDITIONAL, "NOTAM A1/26 to review: RWY 13L ILS GP U/S"),
+                       (Status.CONDITIONAL, "NOTAM A2/26 to review: TWY B CLSD")]
+    items = flow_checklist(row)
+    assert [i["level"] for i in items] == ["fail", "unknown", "check", "check"]
+    assert items[0]["name"] == "Weather" and "800 m" in items[0]["text"]
+    assert items[1]["name"] == "Approach" and items[2]["name"] == "Wind"
+    assert items[3]["name"] == "NOTAMs" and items[3]["text"].startswith("2 NOTAM(s) to review - A1/26, A2/26")
+    ok = FlowRow("XDST", "DEST", "-", approach="ILS RWY 13L", final_minima="200 ft / VIS 800 m (x)")
+    ok.wx_status = Status.VALID
+    assert flow_checklist(ok) == [{"level": "ok", "name": "Weather", "text": "TAF meets 200 ft / VIS 800 m in the window"}]

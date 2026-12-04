@@ -509,6 +509,45 @@ See git history and `docs/ARCHITECTURE.md`.
   attention' (unsuitable / unconfirmed airports of the latest flights, then the implemented-check issues);
   'Information required from you'. Run demo scenario kept.
 
+### Weather tab import and result panel buttons (2026-12-04)
+- Weather tab: 'Import TAF / METAR file...' (.txt or .pdf with a text layer, several airports); the text is added to
+  the box and decoded at once; 'Clear' empties both boxes.
+- Weather tab online (operator 2026-12-04, rule OPR-WXD-001, DRAFT): type ICAO codes (or 'Use flight airports'), tick
+  TAF and / or METAR, 'Download online' - the latest reports from aviationweather.gov are added with a source line
+  and decoded. Information only: nothing goes to a flight. Missing airports / failures are reported. Requests carry
+  ICAO codes and the generic client name only.
+- Windows title bar in the app colours (white in Day, dark panel in Night) on Windows 11, for the main window and
+  every dialog; snapping, dragging and the min / max / close buttons stay native (older Windows: unchanged).
+- Flight entry steps really checked (operator 2026-12-04: 'green tick even though things are missing'): green tick
+  only when the step is complete and consistent; amber '!' = check it; red '!' = missing or wrong; the worst
+  problem is shown under the step, all of them in its tooltip and on the review step. Checks: departure /
+  destination (ICAO), aircraft type, registration (missing / not in the Ops Specs fleet list / belongs to another
+  type), STA after STD, captain chosen; alternates (ICAO, not the destination); en-route rows (ICAO, WX window HHMM);
+  a TAF for every airport (same splitter as the calculation), not expired, covering its time (DEP at STD, DEST /
+  ALTN at STA, en-route in its WX window); NOTAM box empty; an approach saved for every airport. Heads-up only - the
+  calculation decides the results; Calculate stays possible.
+- Result panel: ceiling / visibility gauges on one line each; the airport table takes at most ~40 % of the height
+  (more airports scroll inside it); 'Larger view' next to the tabs hides the table for full-height TAF / NOTAMs /
+  Checks / Approaches.
+- Dispatch Flow: Route timeline (UTC axis, departure to arrival, each airport weather window as a bar coloured by
+  its result; click a bar = open the airport) with a Timeline | Table switch (remembered). Result panel "Result 1 +
+  checklist": verdict line, Ceiling / Visibility tiles (forecast / required / margin), steps of the required minimum
+  (chart -> company -> NOTAM -> purpose, shared with the report: html_report.minima_rows), checklist (engine
+  flow.flow_checklist: failed, not determined, to check; passed folded), tabs TAF / NOTAMs / Checks / Approaches /
+  Calculation (the former right-hand explanation).
+- Result panel: "Show chart" (chart of the approach used) and "Change approach" menu (recommended / any usable saved approach; not usable ones greyed with the
+  reason). Saved flights can be deleted from the Dispatch Flow flights list (right-click or Delete key, confirmed).
+- EDTO Map: "Show NAT tracks" draws the published North Atlantic tracks (FAA NMS, OPR-NAT-001 - same download as
+  the NAT tracks window), a different colour per track, letter tags at both ends, a legend with points, levels and
+  validity. Named entry/exit points are placed from the Navigraph data / learned waypoints / navaids; without them
+  only the coordinate points are drawn (said in the legend). No track to show (none published or download
+  failed) or none valid now -> "NATS UNAVAILABLE" on the map, nothing drawn (only tracks valid now are drawn).
+  Information only.
+- Flights list on the left of Dispatch Flow can be hidden ("«" next to New flight; "» Flights" brings it back). The
+  choice is remembered in the Windows user settings.
+- Dispatch Flow result panel: Enter approach / Edit approach / Find a new EDTO airport on one compact row - more room
+  for the TAF / NOTAM / Checks / Approaches tabs.
+
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.
 - **Airport data:** most authorised airports have no runway/RFF data yet; approach minima can be imported from the trip kit (NOT VERIFIED until checked).

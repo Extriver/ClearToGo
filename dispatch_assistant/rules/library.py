@@ -84,6 +84,18 @@ def _phase1_rules() -> list[Rule]:
              logic_ref="checks.check_weather (manager_items)",
              parameters={"ceiling_margin_ft": 200, "vis_margin_m": 402, "freezing_codes": ["FZFG", "FZRA"]},
              verification_status=V.DRAFT, severity=Sev.RESTRICTIVE),
+        Rule("OPR-WXD-001", "Online TAF / METAR on the Weather tab (decode only)",
+             "Operator decision 2026-12-04: on the Weather tab the latest TAFs and METARs of the ICAO codes typed by "
+             "the dispatcher may be downloaded from the source below and decoded. Information only: nothing is "
+             "passed to a flight (Dispatch Flow uses the TAF box; its 'Generate TAFs' is rule OPR-WXN-001). The "
+             "downloaded text keeps a source line with the time of the download. METARs are not downloaded anywhere "
+             "else; NOTAMs are never downloaded. A failed download is reported, never replaced by other data.",
+             Src.DISPATCHER, "Weather", source_document="Operator decision (dispatcher, 2026-12-04)",
+             logic_ref="online.taf_fetch.fetch_metars / ui.pages.weather",
+             parameters={"taf_url": "https://aviationweather.gov/api/data/taf",
+                         "metar_url": "https://aviationweather.gov/api/data/metar", "timeout_s": 15,
+                         "max_airports": 40},
+             verification_status=V.DRAFT, severity=Sev.INFO),
         Rule("OPR-WXN-001", "Online TAFs - 'Generate TAFs' and EDTO / alternate suggestions",
              "Operator decision 2026-11-29: to suggest replacement EDTO airports (authorised airports whose 120 min "
              "circle covers the EDTO part of the route the failed airport leaves; EDTO part = beyond 60 min of every "
@@ -120,7 +132,8 @@ def _phase1_rules() -> list[Rule]:
              "in the flight's direction are valid when it crosses 30W. Time at 30W from the flight plan EET/ (a 30W "
              "point, else the oceanic FIR boundary - approximate); without it the whole flight is compared and the "
              "answer is only 'possible'. Information only: never changes a flight status; the oceanic clearance "
-             "decides. A failed download gives 'unknown'.",
+             "decides. A failed download gives 'unknown'. The published tracks can also be drawn on the EDTO Map, one "
+             "colour per track (operator 2026-12-04).",
              Src.DISPATCHER, "En-route", source_document="Operator decision (dispatcher, 2026-11-30)",
              logic_ref="engine.nat / online.nat_fetch",
              parameters={"source_url": "https://nms.aim.faa.gov/datanat/nat.json", "timeout_s": 15},

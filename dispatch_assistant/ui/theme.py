@@ -169,6 +169,13 @@ QLabel#StopIcao {{ font-family: '{HEAD}'; font-weight: 700; font-size: 10.5pt; }
 QLabel#StopWin {{ color: {p['muted']}; font-family: '{MONO}'; font-size: 8pt; }}
 QLabel#StopValue {{ font-family: '{MONO}'; }}
 QPushButton#RowButton {{ padding: 3px 10px; border-radius: 6px; font-size: 8.5pt; }}
+QPushButton#Segment {{ padding: 3px 12px; border-radius: 0; font-size: 8.5pt; color: {p['muted']}; }}
+QPushButton#Segment:checked {{ background: {p['side_sel']}; color: {p['accent']}; font-weight: 600; border-color: {p['accent']}; }}
+QPushButton#LinkButton {{ border: none; background: transparent; color: {p['accent']}; padding: 2px 4px; font-size: 8.5pt; text-align: left; }}
+QPushButton#LinkButton:hover {{ text-decoration: underline; }}
+QWidget#DetailLeft {{ background: transparent; }}
+QFrame#CheckPanel {{ border: none; border-left: 1px solid {p['border']}; border-radius: 0; background: transparent; }}
+QLabel#TileLabel {{ color: {p['muted']}; font-size: 7.5pt; font-weight: 700; }}
 QFrame#DetailPane {{ background-color: {p['panel']}; border: 1px solid {p['border']}; border-radius: {r + 4}px; }}
 QLabel#DetailTitle {{ font-family: '{HEAD}'; font-weight: 700; font-size: 12pt; }}
 QTextBrowser#DetailCalc {{ border: none; border-left: 1px solid {p['border']}; border-radius: 0; }}
@@ -219,10 +226,66 @@ def saved_mode() -> str:
     return m if m in palette.PALETTES else palette.DEFAULT_MODE
 
 
+# ---- Windows title bar in the app colours (operator 2026-12-04: 'make this part of the UI') ----
+# Windows 11 (DWM) colours the native caption: snapping, dragging, min / max / close stay native. Older Windows or
+# other platforms simply keep their own title bar.
+_DWMWA_DARK, _DWMWA_BORDER, _DWMWA_CAPTION, _DWMWA_TEXT = 20, 34, 35, 36
+
+
+def _colorref(hex_colour: str) -> int:
+    h = hex_colour.lstrip("#")
+    r, g, b = int(h[0:2], 16), int(h[2:4], 16), int(h[4:6], 16)
+    return r | (g << 8) | (b << 16)  # COLORREF = 0x00BBGGRR
+
+
+def style_title_bar(widget) -> bool:
+    """Colour the title bar of a top-level window like the app's top bar. True if Windows accepted it."""
+    import sys
+    from PySide6.QtGui import QGuiApplication
+    if sys.platform != "win32" or QGuiApplication.platformName() != "windows" or not widget.isWindow():
+        return False
+    try:
+        import ctypes
+        from ctypes import wintypes
+        hwnd = wintypes.HWND(int(widget.winId()))
+        set_attr = ctypes.windll.dwmapi.DwmSetWindowAttribute
+        ok = True
+        values = ((_DWMWA_DARK, 1 if palette.mode() == "night" else 0), (_DWMWA_CAPTION, _colorref(c("panel"))),
+                  (_DWMWA_TEXT, _colorref(c("text"))), (_DWMWA_BORDER, _colorref(c("border"))))
+        for attr, value in values:
+            v = ctypes.c_int(value)
+            ok = set_attr(hwnd, attr, ctypes.byref(v), ctypes.sizeof(v)) == 0 and ok
+        return ok
+    except (AttributeError, OSError, ValueError):  # no DWM / older Windows: native title bar
+        return False
+
+
+class TitleBarStyler:
+    """Applies ``style_title_bar`` to every window when it is shown (main window, dialogs, chart viewer)."""
+
+    _filter = None
+
+    @classmethod
+    def install(cls, app) -> None:
+        from PySide6.QtCore import QEvent, QObject
+
+        class _Filter(QObject):
+            def eventFilter(self, obj, ev):  # noqa: N802 - Qt API
+                if ev.type() == QEvent.Type.Show and getattr(obj, "isWindow", None) and obj.isWindow():
+                    style_title_bar(obj)
+                return False
+        if cls._filter is None:
+            cls._filter = _Filter(app)
+            app.installEventFilter(cls._filter)
+
+
 def apply_theme(app, mode: str, save: bool = True) -> None:
     """Switch the whole application to ``mode`` ('day' / 'night')."""
     palette.set_mode(mode)
     app.setStyleSheet(build_stylesheet())
+    for w in app.topLevelWidgets():
+        if w.isVisible():
+            style_title_bar(w)
     if save:
         from PySide6.QtCore import QSettings
         QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(SETTINGS_KEY, palette.mode())

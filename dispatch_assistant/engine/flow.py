@@ -56,6 +56,7 @@ class FlowRow:
     conditions: list[str] = field(default_factory=list)
     acknowledged: list[str] = field(default_factory=list)  # 'to check' items ticked 'Checked' by the dispatcher
     assessment: Optional[AirportAssessment] = None
+    other_items: list[tuple[Status, str]] = field(default_factory=list)  # (status, text) of every 'other' item
 
 
 def _vis(v: Optional[int]) -> str:
@@ -81,6 +82,7 @@ def flow_row(a: AirportAssessment, ack: Optional[set] = None) -> FlowRow:
             return
         ot_st.append(status)
         (row.other_why if why else row.other_conditions).append(text)
+        row.other_items.append((status, text))
 
     def conditional_wx(reasons):
         """Weather CONDITIONAL items: acknowledged ones drop out; none left -> weather counts as OK."""
@@ -371,4 +373,61 @@ def approach_overview(a: AirportAssessment) -> list[dict]:
                     "plain_status": plain[0], "plain_reason": plain[1], "tags": tags})
     order = {"USED": 0, "usable": 1, "NOT USABLE": 2}
     out.sort(key=lambda x: (order.get(x["status"], 3), x["approach"]))
+    return out
+
+
+# ---------------------------------------------------------------- result panel checklist (operator 2026-12-04)
+
+_LEVEL = {Status.INVALID: "fail", Status.UNKNOWN: "unknown", Status.CONDITIONAL: "check", Status.VALID: "ok"}
+_ORDER = {"fail": 0, "unknown": 1, "check": 2, "ok": 3}
+
+
+def _item_name(text: str) -> str:
+    t = text.lower()
+    for key, name in (("airport", "Airport"), ("runway", "Runway"), ("wind", "Wind"), ("notam", "NOTAMs"),
+                      ("approach", "Approach"), ("no usable approach", "Approach"), ("rff", "RFF")):
+        if t.startswith(key):
+            return name
+    return "Minimum"
+
+
+def flow_checklist(row: FlowRow) -> list[dict]:
+    """The airport's checks as one list for the result panel: {level: fail / unknown / check / ok, name, text}.
+    Failed items first, then not determined, then to check, then passed. Only what the flow result itself used -
+    nothing is added or assumed."""
+    a = row.assessment
+    out: list[dict] = []
+    dep = row.role == "DEP"
+    wx_name = "Take-off minimum" if dep else "Weather"
+    lvl = _LEVEL.get(row.wx_status, "unknown")
+    if lvl in ("fail", "unknown"):
+        first = next((w for w in row.wx_why if not w.startswith("Not compared")), row.wx_why[0] if row.wx_why else
+                     "not determined")
+        out.append({"level": lvl, "name": wx_name, "text": _short(first, 150)})
+    elif lvl == "check":
+        n = len(row.wx_conditions)
+        out.append({"level": "check", "name": wx_name, "text": f"{n} item(s) to check" + (
+            f" - {_short(row.wx_conditions[0], 110)}" if row.wx_conditions else "")})
+    else:
+        out.append({"level": "ok", "name": wx_name, "text": "TAF meets the take-off minimum" if dep else
+                    f"TAF meets {row.final_minima.split(' (')[0] or 'the minimum'} in the window"})
+    notams = [t for st, t in row.other_items if t.startswith("NOTAM ") and "to review" in t]
+    for st, text in dict.fromkeys(row.other_items):
+        if text in notams:
+            continue
+        out.append({"level": _LEVEL.get(st, "unknown"), "name": _item_name(text), "text": _short(text, 150)})
+    if notams:
+        out.append({"level": "check", "name": "NOTAMs", "text": f"{len(notams)} NOTAM(s) to review - "
+                    + ", ".join(t.split()[1].rstrip(":") for t in notams[:6]) + (" ..." if len(notams) > 6 else "")})
+    named = {i["name"] for i in out if i["level"] != "ok"}
+    if a is not None:
+        pm = a.flags.get("planning_min") or {}
+        if not dep and pm and "Approach" not in named and row.approach not in ("", "-"):
+            out.append({"level": "ok", "name": "Approach", "text": f"{row.approach} usable"})
+        if a.notam_items and "NOTAMs" not in named:
+            out.append({"level": "ok", "name": "NOTAMs", "text": f"{len(a.notam_items)} read - none to review"})
+        wc = a.check(CheckCategory.WIND)
+        if wc and wc.status == Status.VALID and "Wind" not in named:
+            out.append({"level": "ok", "name": "Wind", "text": "wind check passed"})
+    out.sort(key=lambda i: _ORDER.get(i["level"], 9))
     return out

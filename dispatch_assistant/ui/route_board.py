@@ -304,37 +304,42 @@ class Gauge(QWidget):
         self.ftext = forecast_text or ("none" if forecast is None else f"{forecast:.0f} {unit}")
         self.rtext = required_text or f"{required:.0f} {unit}"
         self.note = note
-        self.setMinimumHeight(38)
+        self.setMinimumHeight(22)  # one line: label | bar | values (operator 2026-12-04: more room for the tabs)
         self.setToolTip(note)
 
     def paintEvent(self, _e) -> None:  # noqa: N802 - Qt API
         p = QPainter(self)
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
-        w = self.width()
-        f = self.font()
-        p.setFont(f)
+        w, hgt = self.width(), self.height()
+        p.setFont(self.font())
+        fm = p.fontMetrics()
+        lab_w = 76
         p.setPen(QColor(pal("text")))
-        p.drawText(QRectF(0, 0, w / 2, 16), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.label)
+        p.drawText(QRectF(0, 0, lab_w, hgt), Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, self.label)
         txt = f"forecast {self.ftext}  ·  required {self.rtext}"
+        txt_w = fm.horizontalAdvance(txt) + 4
         p.setPen(QColor(status_color(self.status) if self.status == Status.INVALID else pal("text")))
-        p.drawText(QRectF(w / 2, 0, w / 2, 16), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, txt)
-        top, h = 22.0, 10.0
+        p.drawText(QRectF(w - txt_w, 0, txt_w, hgt), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                   txt)
+        x0, bw = lab_w, max(40.0, w - lab_w - txt_w - 14)
+        h = 8.0
+        top = (hgt - h) / 2
         scale = max(self.required * 2.2, 1.0)
         p.setPen(Qt.PenStyle.NoPen)
         p.setBrush(QColor(pal("panel2")))
-        p.drawRoundedRect(QRectF(0, top, w, h), 2, 2)
+        p.drawRoundedRect(QRectF(x0, top, bw, h), 3, 3)
         frac = 1.0 if self.forecast is None else max(0.0, min(self.forecast / scale, 1.0))
         p.setBrush(QColor(status_bg(self.status)))
         p.setPen(QPen(QColor(status_color(self.status)), 1))
-        p.drawRoundedRect(QRectF(0.5, top + 0.5, max(frac * w - 1, 2), h - 1), 2, 2)
-        x = min(self.required / scale, 1.0) * w
+        p.drawRoundedRect(QRectF(x0 + 0.5, top + 0.5, max(frac * bw - 1, 2), h - 1), 3, 3)
+        x = x0 + min(self.required / scale, 1.0) * bw
         p.setPen(QPen(QColor(pal("text")), 2))
         p.drawLine(QPointF(x, top - 4), QPointF(x, top + h + 4))
         p.end()
 
 
-def gauges_for(row) -> list[Gauge]:
-    """Ceiling and visibility gauges for an arrival airport (none when no minima were determined)."""
+def gauges_for(row) -> list:
+    """Ceiling and visibility tiles for an arrival airport (none when no minima were determined)."""
     a = row.assessment
     if a is None or row.role == "DEP":
         return []
@@ -345,10 +350,10 @@ def gauges_for(row) -> list[Gauge]:
     out = []
     vis_f, ceil_f = fw[0], fw[1]
     if pm.get("ceiling_ft"):
-        out.append(Gauge("Ceiling", ceil_f, pm["ceiling_ft"], "ft", row.wx_status,
+        out.append(MetricTile("Ceiling", ceil_f, pm["ceiling_ft"], "ft", row.wx_status,
                          forecast_text="none" if ceil_f is None else f"{ceil_f} ft"))
     rvr = pm.get("vis_kind") == "RVR"
-    out.append(Gauge("Visibility", vis_f, pm["vis_m"], "m", row.wx_status,
+    out.append(MetricTile("Visibility", vis_f, pm["vis_m"], "m", row.wx_status,
                      forecast_text=("10 km+" if vis_f and vis_f >= 9999 else f"{vis_f} m") if vis_f else "-",
                      required_text=f"{'RVR' if rvr else 'VIS'} {pm['vis_m']} m",
                      note=("Required value is an RVR: the forecast visibility is converted per OM-A 10.1.5.2.8 "
@@ -390,7 +395,10 @@ class StepDelegate(QStyledItemDelegate):
         r = option.rect.adjusted(0, 2, 0, -2)
         sel = bool(option.state & QStyle.StateFlag.State_Selected)
         hov = bool(option.state & QStyle.StateFlag.State_MouseOver)
-        done = bool(index.data(STEP_DONE))
+        state = index.data(STEP_DONE)
+        state = state if isinstance(state, str) else ("ok" if state else "todo")
+        done = state == "ok"
+        flag = state in ("warn", "error")
         p.save()
         p.setRenderHint(QPainter.RenderHint.Antialiasing)
         if sel or hov:
@@ -399,7 +407,18 @@ class StepDelegate(QStyledItemDelegate):
             p.drawRoundedRect(QRectF(r), 10, 10)
         circ = QRectF(r.left() + 12, r.top() + 10, 24, 24)
         accent, valid = QColor(pal("accent")), QColor(pal("valid"))
-        if done and not sel:
+        if flag:  # something missing (red) or to check (amber): an exclamation mark, also on the current step
+            col = QColor(pal("invalid" if state == "error" else "cond"))
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(col)
+            p.drawEllipse(circ)
+            f = QFont(option.font)
+            f.setPointSizeF(10)
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(QColor("#FFFFFF"))
+            p.drawText(circ, Qt.AlignmentFlag.AlignCenter, "!")
+        elif done and not sel:
             p.setPen(Qt.PenStyle.NoPen)
             p.setBrush(valid)
             p.drawEllipse(circ)
@@ -431,7 +450,272 @@ class StepDelegate(QStyledItemDelegate):
             f.setPointSizeF(8)
             f.setWeight(QFont.Weight.Normal)
             p.setFont(f)
-            p.setPen(accent if sel else QColor(pal("muted")))
+            p.setPen(QColor(pal("invalid")) if state == "error" else QColor(pal("cond")) if state == "warn"
+                     else accent if sel else QColor(pal("muted")))
             p.drawText(QRectF(tx, r.top() + 27, r.width() - 52, 18), Qt.AlignmentFlag.AlignVCenter,
                        p.fontMetrics().elidedText(sub, Qt.TextElideMode.ElideRight, int(r.width() - 56)))
         p.restore()
+
+
+# ---------------------------------------------------------------- result panel 'Result 1 + checklist' and the route
+# timeline (operator 2026-12-04). Display only: every value comes from the calculation.
+
+LEVEL_STATUS = {"fail": Status.INVALID, "unknown": Status.UNKNOWN, "check": Status.CONDITIONAL, "ok": Status.VALID}
+
+
+class MetricTile(QFrame):
+    """Forecast against required for one value (ceiling / visibility) with the margin. Same arguments as Gauge."""
+
+    def __init__(self, label: str, forecast: Optional[float], required: float, unit: str, status: Status,
+                 forecast_text: str = "", required_text: str = "", note: str = ""):
+        super().__init__()
+        self.setObjectName("MetricTile")
+        self.label, self.forecast, self.required, self.unit, self.status = label, forecast, required, unit, status
+        ftext = forecast_text or ("none" if forecast is None else f"{forecast:.0f} {unit}")
+        rtext = required_text or f"{required:.0f} {unit}"
+        rvr = rtext.startswith("RVR")
+        if label == "Ceiling" and forecast is None:
+            meets, margin = True, "no ceiling"
+        elif forecast is None or rvr:  # RVR: the visibility is converted first - no plain difference shown
+            meets, margin = None, ""
+        else:
+            meets = forecast >= required
+            d = forecast - required
+            margin = ("10 km+" if forecast >= 9999 else f"+{d:.0f} {unit}") if meets else f"short {-d:.0f} {unit}"
+        self.meets, self.margin = meets, margin
+        if meets is True:
+            st = Status.VALID
+        elif meets is False:  # below: the colour of the weather result (red, or amber for a temporary group)
+            st = status if status != Status.VALID else Status.CONDITIONAL
+        else:
+            st = status
+        self.tile_status = st
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 8, 12, 9)
+        lay.setSpacing(2)
+        top = QHBoxLayout()
+        name = QLabel(label.upper())
+        name.setObjectName("TileLabel")
+        top.addWidget(name)
+        top.addStretch(1)
+        if margin or meets is not None:
+            self.chip = Chip(st, (("OK " if meets else "") + margin).strip() or ("OK" if meets else "BELOW"))
+            top.addWidget(self.chip)
+        lay.addLayout(top)
+        val = QLabel(f"<span style='font-size:17px; font-weight:700; color:{status_color(st) if meets is False else pal('text')}'>"
+                     f"{ftext}</span> <span style='color:{pal('muted')}'>/ {rtext} required</span>")
+        val.setTextFormat(Qt.TextFormat.RichText)
+        lay.addWidget(val)
+        self.setToolTip(note)
+        border = status_color(st) if meets is False else pal("border")
+        bg = status_bg(st) if meets is False else pal("panel")
+        self.setStyleSheet(f"QFrame#MetricTile {{ border:1px solid {border}; border-radius:10px; background:{bg}; }}")
+
+
+class LadderStep(QFrame):
+    """One step of 'how the required minimum was built' (chart -> company -> NOTAM -> purpose)."""
+
+    def __init__(self, title: str, value: str, note: str = "", highlight: bool = False, final: bool = False):
+        super().__init__()
+        self.setObjectName("LadderStep")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(9, 5, 9, 6)
+        lay.setSpacing(0)
+        t = QLabel(title)
+        t.setStyleSheet(f"font-size:11px; color:{pal('accent') if final else pal('muted')};"
+                        + ("font-weight:600;" if final else ""))
+        v = QLabel(value)
+        v.setStyleSheet("font-family:'JetBrains Mono','Consolas',monospace; font-size:12px; font-weight:"
+                        + ("700;" if final else "600;") + (f"color:{pal('cond')};" if highlight else ""))
+        lay.addWidget(t)
+        lay.addWidget(v)
+        self.setToolTip(note)
+        self.setStyleSheet(f"QFrame#LadderStep {{ border:1px solid {pal('accent') if final else pal('border')};"
+                           f" border-radius:8px; background:{pal('side_sel') if final else pal('panel')}; }}")
+
+
+class CheckRow(QWidget):
+    """One line of the airport checklist: coloured mark, name, result."""
+
+    def __init__(self, level: str, name: str, text: str):
+        super().__init__()
+        self.level, self.name = level, name
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(0, 4, 0, 4)
+        lay.setSpacing(8)
+        st = LEVEL_STATUS.get(level, Status.UNKNOWN)
+        mark = {"fail": "✕", "unknown": "?", "check": "!", "ok": "✓"}.get(level, "?")
+        dot = QLabel(mark)
+        dot.setFixedSize(18, 18)
+        dot.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        dot.setStyleSheet(f"background:{status_color(st)}; color:#FFFFFF; border-radius:9px; font-size:11px;"
+                          "font-weight:700;")
+        n = QLabel(f"<b>{name}</b>")
+        t = QLabel(text if len(text) <= 110 else text[:107].rstrip() + "...")  # full text in the tooltip
+        t.setWordWrap(True)
+        t.setStyleSheet(f"color:{pal('muted') if level == 'ok' else pal('text')}; font-size:8.5pt;")
+        col = QVBoxLayout()  # name above the text: the text gets the full width of the column
+        col.setSpacing(0)
+        col.addWidget(n)
+        col.addWidget(t)
+        lay.addWidget(dot, 0, Qt.AlignmentFlag.AlignTop)
+        lay.addLayout(col, 1)
+        self.setToolTip(text)
+
+
+_ROLE_SHORT = {"DEP": "T/O", "DEST": "DEST", "ALTN": "ALTN", "EDTO": "EDTO", "60 MIN": "60 MIN", "T/O ALTN": "T/O ALTN"}
+
+
+class RouteTimeline(QWidget):
+    """The flight on a UTC time axis: departure to arrival, each airport's weather window as a bar coloured by its
+    result (redesign 'Route timeline', operator 2026-12-04). Click a bar to open the airport."""
+
+    clicked = Signal(int)
+    LANE, TOP = 24, 42
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("RouteTimeline")
+        self.rows: list = []
+        self.std = self.sta = None
+        self.sel = -1
+        self._bars: list[tuple[int, QRectF]] = []
+        self.setMinimumHeight(self.TOP + self.LANE + 8)
+        self.setMouseTracking(True)
+
+    def set_rows(self, rows: list, std=None, sta=None, sel: int = -1) -> None:
+        self.rows, self.std, self.sta, self.sel = rows, std, sta, sel
+        self._relayout()
+
+    def set_selected(self, i: int) -> None:
+        self.sel = i
+        self.update()
+
+    def windows(self) -> list[tuple[int, object, object]]:
+        """(row index, start, end) of every airport with a weather window (departure: ETD + 20 min)."""
+        from datetime import timedelta
+        out = []
+        for i, r in enumerate(self.rows):
+            a = r.assessment
+            s = a.window_start if a else None
+            e = a.window_end if a else None
+            if s is None:
+                continue
+            if r.role == "DEP" or e is None or e <= s:
+                e = s + timedelta(minutes=20)
+            out.append((i, s, e))
+        return out
+
+    def _range(self):
+        from datetime import timedelta
+        w = self.windows()
+        times = [t for _i, s, e in w for t in (s, e)] + [t for t in (self.std, self.sta) if t]
+        if not times:
+            return None, None
+        return min(times) - timedelta(minutes=30), max(times) + timedelta(minutes=30)
+
+    def _x(self, t, t0, t1) -> float:
+        span = max((t1 - t0).total_seconds(), 1)
+        return 14 + (self.width() - 28) * (t - t0).total_seconds() / span
+
+    def _label(self, r) -> str:
+        return f"{r.icao}  {_ROLE_SHORT.get(r.role, r.role)}"
+
+    def _relayout(self) -> None:
+        t0, t1 = self._range()
+        self._bars = []
+        lanes: list[float] = []
+        fm = self.fontMetrics()
+        if t0 is not None:
+            for i, s, e in sorted(self.windows(), key=lambda x: x[1]):
+                x0, x1 = self._x(s, t0, t1), self._x(e, t0, t1)
+                x1 = max(x1, x0 + fm.horizontalAdvance(self._label(self.rows[i])) + 18)
+                if x1 > self.width() - 4:  # keep the label inside: shift left
+                    x0, x1 = x0 - (x1 - self.width() + 4), self.width() - 4
+                lane = next((k for k, end in enumerate(lanes) if end + 6 <= x0), len(lanes))
+                if lane == len(lanes):
+                    lanes.append(x1)
+                else:
+                    lanes[lane] = x1
+                self._bars.append((i, QRectF(x0, self.TOP + lane * self.LANE, x1 - x0, self.LANE - 5)))
+        h = self.TOP + max(1, len(lanes)) * self.LANE + 4
+        if self.height() != h:
+            self.setFixedHeight(h)
+        self.update()
+
+    def resizeEvent(self, e) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(e)
+        if e.oldSize().width() != e.size().width():
+            self._relayout()
+
+    def paintEvent(self, _e) -> None:  # noqa: N802 - Qt API
+        from datetime import timedelta
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        t0, t1 = self._range()
+        if t0 is None:
+            p.setPen(QColor(pal("muted")))
+            p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter, "No weather windows to show - calculate the flight.")
+            p.end()
+            return
+        mono = QFont("JetBrains Mono")
+        mono.setStyleHint(QFont.StyleHint.Monospace)
+        mono.setPointSizeF(max(8.5, self.font().pointSizeF() - 0.5))
+        p.setFont(mono)
+        hours = (t1 - t0).total_seconds() / 3600
+        step = 1 if hours <= 8 else 2 if hours <= 16 else 3
+        t = t0.replace(minute=0, second=0, microsecond=0) + timedelta(hours=1)
+        while t.hour % step:
+            t += timedelta(hours=1)
+        grid = QColor(pal("border"))
+        while t < t1:
+            x = self._x(t, t0, t1)
+            p.setPen(QColor(pal("muted")))
+            p.drawText(QRectF(x - 30, 0, 60, 14), Qt.AlignmentFlag.AlignCenter, f"{t:%H}Z")
+            p.setPen(QPen(grid, 1, Qt.PenStyle.DotLine))
+            p.drawLine(QPointF(x, 16), QPointF(x, self.height()))
+            t += timedelta(hours=step)
+        p.setFont(self.font())
+        if self.std and self.sta:  # the flight: departure -> arrival
+            acc = QColor(pal("accent"))
+            xa, xb = self._x(self.std, t0, t1), self._x(self.sta, t0, t1)
+            p.setPen(QPen(acc, 3))
+            p.drawLine(QPointF(xa, 28), QPointF(xb, 28))
+            p.setBrush(acc)
+            p.setPen(Qt.PenStyle.NoPen)
+            for x in (xa, xb):
+                p.drawEllipse(QPointF(x, 28), 5.5, 5.5)
+        f = QFont(self.font())
+        f.setWeight(QFont.Weight.DemiBold)
+        p.setFont(f)
+        for i, rect in self._bars:
+            r = self.rows[i]
+            p.setBrush(QColor(status_bg(r.status)))
+            p.setPen(QPen(QColor(status_color(r.status)), 1, Qt.PenStyle.DashLine if r.status == Status.UNKNOWN
+                          else Qt.PenStyle.SolidLine))
+            p.drawRoundedRect(rect, 6, 6)
+            if i == self.sel:
+                p.setBrush(Qt.BrushStyle.NoBrush)
+                p.setPen(QPen(QColor(pal("accent")), 2))
+                p.drawRoundedRect(rect.adjusted(-2, -2, 2, 2), 7, 7)
+            p.setPen(QColor(status_color(r.status)))
+            p.drawText(rect.adjusted(8, 0, -4, 0), Qt.AlignmentFlag.AlignVCenter | Qt.AlignmentFlag.AlignLeft,
+                       self._label(r))
+        p.end()
+
+    def bar_at(self, pos) -> Optional[int]:
+        return next((i for i, rect in self._bars if rect.adjusted(-2, -2, 2, 2).contains(pos)), None)
+
+    def mouseMoveEvent(self, e) -> None:  # noqa: N802 - Qt API
+        i = self.bar_at(e.position())
+        self.setCursor(Qt.CursorShape.PointingHandCursor if i is not None else Qt.CursorShape.ArrowCursor)
+        if i is not None:
+            r = self.rows[i]
+            self.setToolTip(f"{r.icao} - {ROLE_LONG.get(r.role, r.role)}\n{r.window}\n{r.result}")
+        else:
+            self.setToolTip("")
+
+    def mousePressEvent(self, e) -> None:  # noqa: N802 - Qt API
+        i = self.bar_at(e.position())
+        if i is not None:
+            self.clicked.emit(i)

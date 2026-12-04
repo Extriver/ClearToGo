@@ -13,7 +13,7 @@ from PySide6.QtWidgets import QApplication, QMessageBox
 from .. import APP_NAME
 from .main_window import MainWindow
 from .services import Services
-from .theme import apply_theme, saved_mode
+from .theme import TitleBarStyler, apply_theme, saved_mode
 
 ICON = Path(__file__).resolve().parent.parent / "resources" / "app.ico"
 
@@ -71,6 +71,7 @@ def run(argv: list[str] | None = None) -> int:
     app.setStyle("Fusion")
     app.setWindowIcon(app_icon())
     apply_theme(app, saved_mode(), save=False)
+    TitleBarStyler.install(app)  # title bars in the app colours (Windows 11)
     sys.excepthook = _excepthook
     try:
         services = Services()

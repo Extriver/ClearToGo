@@ -214,3 +214,37 @@ def nat_for_flight(tracks: list[NatTrack], direction: str, std: Optional[datetim
     elif rc:
         ans.notes.append("The flight plan route uses its own coordinates (random route) - not an OTS track.")
     return ans
+
+
+# ---------------------------------------------------------------- map (operator 2026-12-04: show the tracks on the map)
+
+TRACK_COLOURS = ("#E53935", "#1E88E5", "#43A047", "#FB8C00", "#8E24AA", "#00ACC1", "#D81B60", "#8D6E63",
+                 "#9E9D24", "#5C6BC0", "#7CB342", "#FFB300")
+
+
+def track_colour(index: int) -> str:
+    """A different colour per track (repeats after 12 tracks)."""
+    return TRACK_COLOURS[index % len(TRACK_COLOURS)]
+
+
+def track_geometry(track: NatTrack, lookup) -> tuple[list[tuple[str, Optional[float], Optional[float]]], list[str]]:
+    """Track points as (name, lat, lon). Coordinate points (57/20, 5630/20) are exact; named points (PIKIL, HOIST) are
+    placed with ``lookup(ident) -> [(lat, lon, ...)]`` - the candidate nearest the neighbouring coordinate point is
+    used. A named point that cannot be placed keeps lat/lon None and is listed in the returned names."""
+    raw: list[tuple[str, Optional[tuple[float, float]]]] = []
+    for p in track.points:
+        m = _HALF.match(p)
+        raw.append((p, (int(m.group(1)) + int(m.group(2) or 0) / 60, -float(m.group(3))) if m else None))
+    out, missing = [], []
+    for i, (name, pos) in enumerate(raw):
+        if pos is None:
+            near = next((q for _n, q in (raw[i + 1:] + raw[:i][::-1]) if q is not None), None)
+            cands = [(c[0], c[1]) for c in (lookup(name) or []) if c and len(c) >= 2]
+            if cands:
+                pos = min(cands, key=lambda c: ((c[0] - near[0]) ** 2 + (c[1] - near[1]) ** 2) if near else 0)
+                if near and ((pos[0] - near[0]) ** 2 + (pos[1] - near[1]) ** 2) ** 0.5 > 25:
+                    pos = None  # same ident far away (another region): not this point
+            if pos is None:
+                missing.append(name)
+        out.append((name, pos[0] if pos else None, pos[1] if pos else None))
+    return out, missing

@@ -52,16 +52,24 @@ class MapCanvas(QWidget):
         self.circles: list[dict] = []  # {kind, icao, lat, lon, radius_nm}
         self.airports: list[dict] = []  # {icao, lat, lon}
         self.route: list[RoutePoint] = []  # flight route (FPL), placed and unplaced points
+        self.nat: list[dict] = []  # NAT tracks: {ident, colour, points [(name, lat, lon)]} (operator 2026-12-04)
+        self.nat_message = ""  # 'NATS UNAVAILABLE' when no track could be shown (operator 2026-12-04)
         self.proj: Optional[AzimuthalEquidistant] = None
         self.bounds = QRectF(-1000, -1000, 2000, 2000)
         self.zoom = 1.0
         self.pan = QPointF(0, 0)
         self._drag: Optional[QPointF] = None
 
+    def set_nat(self, tracks: list[dict]) -> None:
+        """NAT tracks to draw (empty list = none); the view is fitted to the route, circles and tracks."""
+        self.nat = list(tracks or [])
+        self.set_data(self.circles, self.airports, self.route)
+
     def set_data(self, circles: list[dict], airports: list[dict], route: Optional[list[RoutePoint]] = None) -> None:
         self.circles, self.airports, self.route = circles, airports, list(route or [])
         placed = [r for r in self.route if r.placed]
         pts = [(a["lat"], a["lon"]) for a in airports] + [(r.lat, r.lon) for r in placed]
+        pts += [(la, lo) for t in self.nat for _n, la, lo in t["points"] if la is not None]
         self.proj = AzimuthalEquidistant(*centre_of(pts)) if pts else None
         xs, ys = [], []
         if self.proj:
@@ -129,6 +137,8 @@ class MapCanvas(QWidget):
             p.setPen(QColor(pal("muted")))
             p.drawText(self.rect(), Qt.AlignmentFlag.AlignCenter,
                        "Paste the flight plan (FPL) or enter IA: / EA: lines, then press Draw")
+            self._paint_nat_message(p)
+            p.end()
             return
         # graticule
         p.setPen(QPen(QColor(pal("map_grid")), 1))
@@ -151,6 +161,7 @@ class MapCanvas(QWidget):
                 p.setPen(pen)
                 p.setBrush(QBrush(st["fill"]))
                 p.drawPath(path)
+        self._paint_nat(p)
         self._paint_route(p)
         # airports
         p.setBrush(QBrush(QColor(pal("map_marker"))))
@@ -173,7 +184,73 @@ class MapCanvas(QWidget):
             p.setPen(QPen(QColor(pal("map_route")), 2))
             p.drawLine(QPointF(16, y), QPointF(16 + bar, y))
             p.drawText(QPointF(16, y - 6), "500 NM")
+        self._paint_nat_message(p)
         p.end()
+
+    def _paint_nat_message(self, p: QPainter) -> None:
+        """'NATS UNAVAILABLE' banner at the top of the map - no track is drawn."""
+        if not self.nat_message:
+            return
+        f = QFont(self.font())
+        f.setBold(True)
+        f.setPointSizeF(f.pointSizeF() + 6)
+        p.setFont(f)
+        w = p.fontMetrics().horizontalAdvance(self.nat_message) + 40
+        box = QRectF((self.width() - w) / 2, 16, w, 40)
+        p.setPen(QPen(QColor(pal("invalid")), 1.5))
+        p.setBrush(QBrush(QColor(pal("invalid_bg"))))
+        p.drawRoundedRect(box, 8, 8)
+        p.setPen(QColor(pal("invalid")))
+        p.drawText(box, Qt.AlignmentFlag.AlignCenter, self.nat_message)
+
+    def _paint_nat(self, p: QPainter) -> None:
+        """NAT tracks: one colour per track, the track letter at both ends (operator 2026-12-04)."""
+        if not self.nat:
+            return
+        f = QFont(self.font())
+        f.setBold(True)
+        p.setFont(f)
+        taken: list[QRectF] = []  # letter tags fan out sideways so close tracks stay readable
+        for t in self.nat:
+            col = QColor(t["colour"])
+            pts = [(la, lo) for _n, la, lo in t["points"] if la is not None]
+            if len(pts) < 2:
+                continue
+            path = QPainterPath()
+            for a, b in zip(pts, pts[1:]):
+                path.addPath(self._path(great_circle(a[0], a[1], b[0], b[1])))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            p.setPen(QPen(col, 2.4))
+            p.drawPath(path)
+            p.setBrush(QBrush(col))
+            p.setPen(Qt.PenStyle.NoPen)
+            for la, lo in pts:
+                q = self._geo(la, lo)
+                if q is not None:
+                    p.drawEllipse(q, 2.6, 2.6)
+            ends = [self._geo(*pts[0]), self._geo(*pts[-1])]
+            if None in ends:
+                continue
+            west_first = ends[0].x() <= ends[1].x()
+            for q, outward in ((ends[0], -1 if west_first else 1), (ends[1], 1 if west_first else -1)):
+                # track letter in a coloured tag beyond each end; first free place outwards
+                box = None
+                for k in range(12):
+                    x = q.x() + outward * (8 + 22 * k) - (18 if outward < 0 else 0)
+                    cand = QRectF(x, q.y() - 8, 18, 16)
+                    if not any(cand.intersects(o) for o in taken):
+                        box = cand
+                        break
+                if box is None:
+                    continue
+                taken.append(box)
+                p.setPen(QPen(col, 1))
+                p.drawLine(q, QPointF(box.right() if outward < 0 else box.left(), box.center().y()))
+                p.setPen(Qt.PenStyle.NoPen)
+                p.setBrush(QBrush(col))
+                p.drawRoundedRect(box, 4, 4)
+                p.setPen(QColor("#FFFFFF"))
+                p.drawText(box, Qt.AlignmentFlag.AlignCenter, t["ident"])
 
     def _paint_route(self, p: QPainter) -> None:
         """Great-circle legs between placed points; dashed where unknown points are bridged."""
@@ -284,14 +361,26 @@ class EdtoMapPage(QWidget):
         fit = QPushButton("Fit")
         export = QPushButton("Export PNG…")
         export.clicked.connect(self._export)
+        # operator 2026-12-04: the published NAT tracks on the map (FAA NMS, rule OPR-NAT-001 - information only)
+        self.nat_btn = QPushButton("Show NAT tracks")
+        self.nat_btn.setCheckable(True)
+        self.nat_btn.setToolTip("Download the current North Atlantic tracks (FAA NMS) and draw them, one colour per "
+                                "track. Information only.")
+        self.nat_btn.toggled.connect(lambda on: self.show_nat() if on else self.hide_nat())
         clear_route = QPushButton("Clear route")
         clear_route.clicked.connect(lambda: (self.fpl.clear(), self.draw()))
         lay.addLayout(hbox(self.input, self.fpl))
-        lay.addLayout(hbox(QLabel("Aircraft"), self.type, draw, from_flight, clear_route, None, fit, export))
+        lay.addLayout(hbox(QLabel("Aircraft"), self.type, draw, from_flight, clear_route, self.nat_btn, None, fit,
+                           export))
         self.info = QLabel("")
         self.info.setObjectName("Muted")
         self.info.setWordWrap(True)
         lay.addWidget(self.info)
+        self.nat_legend = QLabel("")
+        self.nat_legend.setWordWrap(True)
+        self.nat_legend.setTextFormat(Qt.TextFormat.RichText)
+        self.nat_legend.hide()
+        lay.addWidget(self.nat_legend)
         self.canvas = MapCanvas()
         fit.clicked.connect(self.canvas.fit)
         lay.addWidget(self.canvas, 1)
@@ -399,6 +488,95 @@ class EdtoMapPage(QWidget):
             legend.append("EA circles include the flight plan en-route alternates (RALT): " + " ".join(ralt) + ".")
         self.info.setText("  ".join(route_msgs + legend + msgs))
         return msgs
+
+    def _nat_lookup(self):
+        """Position of a named NAT point: Navigraph data (if installed), waypoints learned from EFB packages, navaids."""
+        from ...config import data_dir
+        from ...edto_map.navdata import cached
+        from ...edto_map.route import navaids
+        nav = cached(data_dir() / "navdata")
+        store = WaypointStore(data_dir() / "waypoints.json")
+        nv = navaids()
+
+        def lookup(ident: str):
+            if nav:
+                c = nav.candidates(ident)
+                if c:
+                    return c
+            if ident in store.points:
+                return [tuple(store.points[ident][:2])]
+            return nv.get(ident, [])
+        return lookup, nav
+
+    def show_nat(self, fetcher=None, now=None) -> list[dict]:
+        """Download the published NAT tracks (OPR-NAT-001) and draw them, a different colour per track."""
+        from datetime import datetime, timezone
+        from html import escape
+        from PySide6.QtWidgets import QApplication
+        from ...engine.nat import R_NAT, parse_nat_items, track_colour, track_geometry
+        rules = self.services.repo.load_ruleset()
+        url = rules.param(R_NAT, "source_url", "https://nms.aim.faa.gov/datanat/nat.json")
+        timeout = float(rules.param(R_NAT, "timeout_s", 15) or 15)
+        if fetcher is None:
+            from ...online.nat_fetch import fetch_nat
+            fetcher = lambda u, t: fetch_nat(u, t)  # noqa: E731
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            fetch = fetcher(url, timeout)
+        finally:
+            QApplication.restoreOverrideCursor()
+        tracks, notes = parse_nat_items(fetch.items)
+        lookup, nav = self._nat_lookup()
+        drawn, missing = [], []
+        for i, t in enumerate(tracks):
+            pts, miss = track_geometry(t, lookup)
+            missing += [f"{t.ident}: {m}" for m in miss]
+            drawn.append({"ident": t.ident, "colour": track_colour(i), "points": pts, "track": t})
+        now = now or datetime.now(timezone.utc)
+        # operator 2026-12-04: only tracks valid now are drawn; none -> 'NATS UNAVAILABLE' on the map, nothing drawn
+        drawable = [d for d in drawn if sum(1 for _n, la, _lo in d["points"] if la is not None) >= 2
+                    and d["track"].valid_from and d["track"].valid_to
+                    and d["track"].valid_from <= now <= d["track"].valid_to]
+        self.canvas.nat_message = "" if drawable else "NATS UNAVAILABLE"
+        self.canvas.set_nat(drawable)
+        rows = []
+        for d in drawn:  # compact: two tracks per line
+            t = d["track"]
+            lv = (f"E {' '.join(map(str, t.east_levels))}" if t.east_levels else "") + \
+                 ("  " if t.east_levels and t.west_levels else "") + \
+                 (f"W {' '.join(map(str, t.west_levels))}" if t.west_levels else "")
+            when = (f"{t.valid_from:%d %H%MZ}-{t.valid_to:%d %H%MZ}" if t.valid_from and t.valid_to else "validity ?")
+            valid_now = bool(t.valid_from and t.valid_to and t.valid_from <= now <= t.valid_to)
+            rows.append(f"<span style='background:{d['colour']};color:#FFFFFF;font-weight:700;padding:0 5px'>"
+                        f"&nbsp;{escape(t.ident)}&nbsp;</span> {escape(' '.join(t.points))} &middot; "
+                        f"{escape(t.direction.lower() or '?')} {escape(lv)} &middot; {when}"
+                        + ("" if valid_now else " <i>(not valid now - not drawn)</i>"))
+        host = url.split("/")[2] if "//" in url else url
+        head = (f"<b>NAT tracks</b> - {len(drawn)} published, downloaded {fetch.fetched_at:%d %H%MZ} from {escape(host)}"
+                f" (FAA NMS). Information only - check the current track message." if fetch.fetched_at else "")
+        extra = [escape(e) for e in fetch.errors + notes]
+        if missing:
+            extra.append("Named point(s) not placed: " + escape(", ".join(missing)) + " - only the coordinate points "
+                         "of those tracks are drawn" + ("" if nav else " (no Navigraph data installed)") + ".")
+        if not drawn and not fetch.errors:
+            extra.append("No NAT track in the current message.")
+        cells = "".join(f"<td style='padding:1px 14px 1px 0'>{r}</td>" + ("</tr><tr>" if i % 2 else "")
+                        for i, r in enumerate(rows))
+        table = f"<table cellspacing='0'><tr>{cells}</tr></table>" if rows else ""
+        self.nat_legend.setText(head + table + ("<br>" if extra and not table else "") + "<br>".join(extra))
+        self.nat_legend.show()
+        self.nat_btn.blockSignals(True)
+        self.nat_btn.setChecked(True)  # stays pressed while the tracks (or 'NATS UNAVAILABLE') are shown
+        self.nat_btn.blockSignals(False)
+        if hasattr(self.main, "status"):
+            self.main.status(f"NAT tracks: {len(drawn)} drawn" + (f", {len(fetch.errors)} problem(s)" if fetch.errors
+                                                                  else "") + ".")
+        return drawable
+
+    def hide_nat(self) -> None:
+        self.canvas.nat_message = ""
+        self.canvas.set_nat([])
+        self.nat_legend.hide()
 
     def _from_flight(self) -> None:
         fa = self.main.page("Flight Assessment")

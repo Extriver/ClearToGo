@@ -452,20 +452,18 @@ def _clean(text: str) -> str:
     return re.sub(r"\s*\[[^\]]*\]", "", text).strip(" .")
 
 
-def _minima_summary_raw(a: AirportAssessment) -> str:
+def minima_rows(a: AirportAssessment):
+    """Steps of the minimum of the approach used: (chosen calc, planning minimum, rows, checks, hints, calc, wx) or
+    None. rows = (step, ceiling, visibility, what happened (HTML), flag 'raised' / ''). Shared by the summary and the
+    result panel (operator 2026-12-04)."""
     calc = a.flags.get("minima_calc") or []
     pm = a.flags.get("planning_min") or {}
     wx = a.check(CheckCategory.WEATHER)
     used = pm.get("approaches") or []
     chosen = next((c for c in calc if c["approach"] in used), calc[0] if calc else None)
     if chosen is None and not pm:
-        return ""
-    h = [f"<h3 style='margin-bottom:2px'>How the minimum was built</h3>"
-         f"<p style='color:var(--muted); margin-top:0'>Approach used: <b style='color:var(--text)'>"
-         f"{escape(chosen['approach'] if chosen else ', '.join(used) or '-')}</b></p>"]
+        return None
     rows, checks, hints = [], [], []
-    hdr = ("<tr><th align='left'>Step</th><th align='left'>Ceiling / DH</th><th align='left'>Visibility</th>"
-           "<th align='left'>What happened</th></tr>")
     if chosen:
         steps = chosen["steps"]
         pub = next((s for s in steps if s["layer"] == "PUBLISHED"), None)
@@ -562,6 +560,20 @@ def _minima_summary_raw(a: AirportAssessment) -> str:
         if "inexperienced captain" in desc:
             hints.append("Inexperienced captain: the forecast visibility is compared as visibility (no VIS/RVR "
                          "conversion).")
+    return chosen, pm, rows, checks, hints, calc, wx
+
+
+def _minima_summary_raw(a: AirportAssessment) -> str:
+    built = minima_rows(a)
+    if built is None:
+        return ""
+    chosen, pm, rows, checks, hints, calc, wx = built
+    used = pm.get("approaches") or []
+    h = [f"<h3 style='margin-bottom:2px'>How the minimum was built</h3>"
+         f"<p style='color:var(--muted); margin-top:0'>Approach used: <b style='color:var(--text)'>"
+         f"{escape(chosen['approach'] if chosen else ', '.join(used) or '-')}</b></p>"]
+    hdr = ("<tr><th align='left'>Step</th><th align='left'>Ceiling / DH</th><th align='left'>Visibility</th>"
+           "<th align='left'>What happened</th></tr>")
     if not rows:
         return ""
     body = []

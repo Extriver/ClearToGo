@@ -225,3 +225,79 @@ def test_application_icon():
     assert not icon.isNull()
     sizes = {s.width() for s in icon.availableSizes()}
     assert {16, 32, 48, 256} <= sizes
+
+
+def test_weather_page_imports_taf_metar_file(qapp, tmp_path):
+    """Weather tab (operator 2026-12-04): TAFs / METARs imported from a text file, added to the box and decoded."""
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    win = MainWindow(Services(tmp_path / "wx.db"))
+    win.navigate("Weather")
+    w = win.page("Weather")
+    f = tmp_path / "wx.txt"
+    f.write_text("METAR XAAA 041050Z 27010KT 9999 FEW030 15/08 Q1015\n"
+                 "TAF XAAA 041100Z 0412/0512 27010KT 9999 FEW030\n"
+                 "TAF XBBB 041100Z 0412/0512 20008KT 6000 BKN015\n", encoding="utf-8")
+    assert w.import_file(str(f)) == (2, 1)
+    assert "XBBB" in w.input.toPlainText() and "3 reports decoded" in w.output.toPlainText()
+    assert w.import_file(str(f)) == (2, 1)  # a second file is added below the first
+    assert w.input.toPlainText().count("TAF XBBB") == 2
+    win.close()
+
+
+def test_fetch_metars_parses_answer_and_never_raises():
+    import io
+    import json
+    from dispatch_assistant.online.taf_fetch import fetch_metars
+    seen = []
+
+    def opener(req, timeout):
+        seen.append((req.full_url, req.get_header("User-agent")))
+        return io.BytesIO(json.dumps([
+            {"icaoId": "XAAA", "rawOb": "XAAA 041050Z 27010KT 9999 FEW030 15/08 Q1015", "reportTime": "2026-12-04 10:50"},
+            {"icaoId": "XAAA", "rawOb": "XAAA 041020Z 27012KT 9999 FEW030 15/08 Q1015", "reportTime": "2026-12-04 10:20"},
+            {"icaoId": "XBBB", "rawOb": "XBBB 041100Z 20008KT 6000 BKN015 12/10 Q1009", "metarType": "SPECI",
+             "reportTime": "2026-12-04 11:00"},
+        ]).encode())
+    r = fetch_metars(["xaaa", "XBBB", "XCCC", "bad"], opener=opener)
+    assert r.metars["XAAA"].startswith("METAR XAAA 041050Z") and r.metars["XBBB"].startswith("SPECI XBBB")
+    assert r.missing == ["XCCC"] and not r.errors
+    assert "ids=XAAA%2CXBBB%2CXCCC" in seen[0][0] and seen[0][1] == "DispatchAssistant/1.0"  # codes + generic name only
+
+    def broken(req, timeout):
+        raise OSError("offline")
+    assert "offline" in fetch_metars(["XAAA"], opener=broken).errors[0]
+
+
+def test_weather_page_downloads_taf_metar_online(qapp, tmp_path, monkeypatch):
+    """Weather tab (operator 2026-12-04, OPR-WXD-001): latest TAF / METAR downloaded, added with a source line and
+    decoded; problems are reported, nothing is invented."""
+    from datetime import UTC, datetime
+    from types import SimpleNamespace
+    from PySide6.QtWidgets import QMessageBox
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    warnings = []
+    monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warnings.append(a[2]))
+    now = datetime(2026, 12, 4, 11, 5, tzinfo=UTC)
+
+    def tafs(codes, url, timeout_s):
+        return SimpleNamespace(tafs={"XAAA": "TAF XAAA 041100Z 0412/0512 27010KT 9999 FEW030="}, fetched_at=now,
+                               source=url, errors=[], missing=[c for c in codes if c != "XAAA"])
+
+    def metars(codes, url, timeout_s):
+        return SimpleNamespace(metars={c: f"METAR {c} 041050Z 27010KT 9999 FEW030 15/08 Q1015=" for c in codes},
+                               fetched_at=now, source=url, errors=[], missing=[])
+    win = MainWindow(Services(tmp_path / "wxo.db"))
+    win.navigate("Weather")
+    w = win.page("Weather")
+    w.codes.setText("xaaa, XBBB")
+    added, problems = w.download(taf_fetcher=tafs, metar_fetcher=metars)
+    assert len(added) == 3 and problems == ["No TAF online for XBBB."] and warnings
+    text = w.input.toPlainText()
+    assert "-- TAF downloaded online (aviationweather.gov) 041105Z --" in text and "METAR XBBB" in text
+    assert "3 reports decoded" in w.output.toPlainText()
+    w.get_taf.setChecked(False)  # METAR only
+    added, problems = w.download(taf_fetcher=tafs, metar_fetcher=metars)
+    assert len(added) == 2 and not problems
+    win.close()

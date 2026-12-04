@@ -144,3 +144,55 @@ def test_nat_button_colour(tmp_path):
     p.new_flight(confirm=False, open_drawer=False)
     assert p.nat_btn.styleSheet() == ""
     win.close()
+
+
+def test_track_geometry_places_named_points_near_the_track():
+    """Map (operator 2026-12-04): coordinate points exact; a named point takes the candidate nearest the track."""
+    from dispatch_assistant.engine.nat import track_colour, track_geometry
+    tracks, _ = parse_nat_items([WEST])
+    a = tracks[0]
+    lookup = {"GOMUP": [(-33.0, 151.0), (59.0, -10.0)]}.get  # same ident far away is ignored
+    pts, missing = track_geometry(a, lambda i: lookup(i) or [])
+    assert pts[0] == ("GOMUP", 59.0, -10.0) and pts[1] == ("59/20", 59.0, -20.0)
+    assert pts[-1] == ("SAVRY", None, None) and missing == ["SAVRY"]
+    pts, missing = track_geometry(a, lambda i: [(-33.0, 151.0)] if i == "GOMUP" else [])
+    assert pts[0] == ("GOMUP", None, None) and "GOMUP" in missing  # only a far-away candidate: not placed
+    assert len({track_colour(i) for i in range(12)}) == 12
+
+
+def test_nat_tracks_on_the_map(tmp_path):
+    import pytest
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from dispatch_assistant.online.nat_fetch import NatFetch
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    win = MainWindow(Services(tmp_path / "m.db"))
+    m = win.page("EDTO Map")
+    m._nat_lookup = lambda: ((lambda i: []), None)  # no navigation data in tests
+    at = datetime(2026, 11, 30, 12, 0, tzinfo=UTC)  # westbound A, B valid 1130-1900Z; eastbound T ended 0800Z
+    drawn = m.show_nat(fetcher=lambda u, t: NatFetch([EAST, WEST], at, u, []), now=at)
+    assert [d["ident"] for d in drawn] == ["A", "B"]  # only tracks valid now are drawn (operator 2026-12-04)
+    assert len({d["colour"] for d in drawn}) == 2  # a different colour per track
+    assert "not valid now - not drawn" in m.nat_legend.text()
+    assert m.canvas.nat and m.canvas.proj is not None and m.nat_btn.isChecked() and m.canvas.nat_message == ""
+    txt = m.nat_legend.text()
+    assert "3 published" in txt and "FAA NMS" in txt and "not placed" in txt
+    m.canvas.resize(800, 600)
+    m.canvas.grab()  # paints without error
+    m.nat_btn.setChecked(False)
+    assert m.canvas.nat == [] and m.nat_legend.isHidden()
+    # tracks published but none valid now: 'NATS UNAVAILABLE', nothing drawn
+    later = datetime(2026, 11, 30, 21, 0, tzinfo=UTC)
+    assert m.show_nat(fetcher=lambda u, t: NatFetch([EAST, WEST], later, u, []), now=later) == []
+    assert m.canvas.nat == [] and m.canvas.nat_message == "NATS UNAVAILABLE"
+    # download failed / no track published: 'NATS UNAVAILABLE' on the map, nothing drawn (operator 2026-12-04)
+    drawn = m.show_nat(fetcher=lambda u, t: NatFetch([], datetime.now(UTC), u, ["NAT track download failed: x"]))
+    assert drawn == [] and m.canvas.nat == [] and m.canvas.nat_message == "NATS UNAVAILABLE"
+    assert "download failed" in m.nat_legend.text() and m.nat_btn.isChecked()
+    m.canvas.grab()  # the banner paints without a route or circles
+    m.show_nat(fetcher=lambda u, t: NatFetch([], datetime.now(UTC), u, []))
+    assert m.canvas.nat_message == "NATS UNAVAILABLE" and "No NAT track" in m.nat_legend.text()
+    m.nat_btn.setChecked(False)
+    assert m.canvas.nat_message == ""
+    win.close()
