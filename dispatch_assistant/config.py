@@ -34,3 +34,10 @@ def oma_library_dir() -> Path:
     path = data_dir() / "oma_library"
     path.mkdir(parents=True, exist_ok=True)
     return path
+
+
+def tripkit_dir() -> Path:
+    """Jeppesen Trip Kit PDFs (licensed to the operator - local only, never committed or sent anywhere)."""
+    path = data_dir() / "tripkit"
+    path.mkdir(parents=True, exist_ok=True)
+    return path

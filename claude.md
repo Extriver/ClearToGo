@@ -17,12 +17,18 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
 - Business logic stays out of `ui/`. The engine stays pure (no Qt/DB imports).
 - Navigraph data in `data/navdata/` is licensed to the user personally: never commit, copy into the repo or send it
   externally (like the OM-A). Tests use small fictional nav files.
-- **No live data feeds** (operator decision), with TWO exceptions. (1) NAT track messages downloaded from the FAA
+- Jeppesen Trip Kit PDFs in `data/tripkit/` (and their `minima-cache.json`) are licensed to the company: never commit,
+  copy into the repo or send externally. The app only READS them (`data/jeppesen_tripkit.py`, `data/tripkit_import.py`);
+  imported minima are NOT VERIFIED. The trip kit link (access token) is a credential: never store it in the project.
+  Tests draw fictional charts.
+- **No live data feeds** (operator decision), with THREE exceptions. (1) NAT track messages downloaded from the FAA
   NMS (`online/nat_fetch.py`, rule OPR-NAT-001, operator 2026-11-30) for the 'NAT tracks' window - information only.
   (2) TAFs downloaded from aviationweather.gov for 'Generate TAFs' (TAF box, operator 2026-11-30) and the
   'Suggest EDTO airports / alternates' window (operator decision 2026-11-29, rule OPR-WXN-001, `online/taf_fetch.py`).
   Downloaded TAFs reach the flight only when the dispatcher adds the airport, with a source line; they are then
-  acceptable for the dispatch (Q45a). NOTAMs are never downloaded. Weather/NOTAMs are otherwise pasted by the dispatcher; airport minima are entered manually. Requests carry
+  acceptable for the dispatch (Q45a). (3) Jeppesen Trip Kits downloaded with the company trip kit link (`online/tripkit_fetch.py`, rule OPR-TKD-001,
+  operator 2026-12-04) for the minima import; the link is kept only in the Windows user settings if the dispatcher ticks
+  'Remember'; a refused link = 'trip kit link expired' popup. NOTAMs are never downloaded. Weather/NOTAMs are otherwise pasted by the dispatcher; airport minima are entered manually. Requests carry
   ICAO codes and a generic client name only. Do not add any other network data retrieval.
 
 ## Working with the OM-A (Phase 2)

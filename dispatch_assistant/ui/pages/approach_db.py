@@ -1,7 +1,9 @@
-"""Approach Minima Database - published (Jeppesen) approach minima entered manually by the dispatcher.
+"""Approach Minima Database - published (Jeppesen) approach minima entered by the dispatcher.
 
-No chart import, OCR or data retrieval: every value is typed from the chart. The entries are LANDING minima; the
-planning minima (destination / alternate / EDTO) are derived from them by the engine per the OM-A.
+Values are typed from the chart, or read from a Jeppesen Trip Kit PDF on this computer (operator 2026-12-03,
+``data/jeppesen_tripkit.py``: text of the PDF, no OCR, no data retrieval; imported entries are NOT VERIFIED until the
+dispatcher checks them). The entries are LANDING minima; the planning minima (destination / alternate / EDTO) are
+derived from them by the engine per the OM-A.
 """
 
 from __future__ import annotations
@@ -46,9 +48,9 @@ C_DA, C_DH, C_MDA, C_MDH, C_VIS, C_VU, C_RVR, C_RU, C_REM = range(len(MIN_COLS))
 
 
 def default_oma_category(approach_type: str) -> str:
-    """Suggested OM-A table row - the dispatcher can change it. LPV = CAT I row (operator 2026-11-29, Q20)."""
+    """Suggested OM-A table row - the dispatcher can change it. LPV and LNAV/VNAV = NPA (operator 2026-12-04, Q20)."""
     t = approach_type.upper()
-    if t in ("ILS", "GLS", "PAR", "LPV"):
+    if t in ("ILS", "GLS", "PAR"):
         return "CAT I"
     if t == "CIRCLING":
         return "CIRCLING"
@@ -76,8 +78,9 @@ class ApproachMinimaPage(QWidget):
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(page_header(
             "Approach Minima Database",
-            "Published approach minima entered manually from your Jeppesen charts (no import / OCR / live data). "
-            "These are LANDING minima - the planning minima (alternate / EDTO) are calculated from them per the OM-A."))
+            "Published approach minima from your Jeppesen charts: entered manually, or read from a Jeppesen Trip Kit PDF "
+            "on this computer (saved NOT VERIFIED until you check them; no live data). These are LANDING minima - the "
+            "planning minima (alternate / EDTO) are calculated from them per the OM-A."))
 
         # ---- filters
         bar = QHBoxLayout()
@@ -94,9 +97,14 @@ class ApproachMinimaPage(QWidget):
         self.f_verify.toggled.connect(self.refresh)
         new_ap = QPushButton("New airport")
         new_ap.clicked.connect(self._new_airport)
+        self.tripkit_btn = QPushButton("Import Jeppesen trip kit...")
+        self.tripkit_btn.setToolTip("Read the approach minima from Jeppesen Trip Kit PDFs saved on this computer "
+                                    "(data/tripkit). Imported entries are NOT VERIFIED until you check them.")
+        self.tripkit_btn.clicked.connect(self.import_tripkit)
         for w in (self.search, self.f_country, self.f_region, self.f_verify):
             bar.addWidget(w)
         bar.addStretch(1)
+        bar.addWidget(self.tripkit_btn)
         bar.addWidget(new_ap)
         lay.addLayout(bar)
 
@@ -186,7 +194,7 @@ class ApproachMinimaPage(QWidget):
         self.c_oma = QComboBox()
         self.c_oma.addItems(OMA_CATEGORIES)
         self.c_oma.setToolTip("OM-A table row used for planning minima: CAT I/II/III (DH) or NPA / circling (MDH). "
-                              "LPV: CAT I row (operator, Q20); LNAV/VNAV: choose per OM-A.")
+                              "LPV and LNAV/VNAV: NPA row (operator 2026-12-04, Q20).")
         self.c_name = QLineEdit()
         self.c_name.setPlaceholderText("optional, e.g. ILS Z RWY 26")
         self.c_ref = QLineEdit()
@@ -336,6 +344,21 @@ class ApproachMinimaPage(QWidget):
         for r, c in enumerate(charts):
             if c.id == select_id:
                 self.ch_table.selectRow(r)
+
+    def import_tripkit(self):
+        """'Import Jeppesen trip kit' window (non-blocking reading; the list refreshes when it closes)."""
+        from ..tripkit_import_dialog import TripkitImportDialog
+        dlg = TripkitImportDialog(self.services, self)
+        dlg.finished.connect(lambda *_: self._after_tripkit(dlg))
+        dlg.show()
+        self._tripkit_dlg = dlg
+        return dlg
+
+    def _after_tripkit(self, dlg) -> None:
+        if dlg.saved:
+            self.refresh()
+            self.main.status(f"{dlg.saved} approaches imported from the Jeppesen trip kit - NOT VERIFIED until "
+                             "checked against the charts.")
 
     # ------------------------------------------------------------------ airport
     def _region_changed(self, text: str) -> None:

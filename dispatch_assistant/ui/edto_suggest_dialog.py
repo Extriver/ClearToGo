@@ -287,7 +287,7 @@ class EdtoSuggestDialog(QDialog):
     def add_selected(self) -> list[str]:
         rows = sorted({i.row() for i in self.table.selectedIndexes()})
         chosen = [self.suggestions[r] for r in rows if r < len(self.suggestions)]
-        self.added = add_to_flow(self.flow, chosen, self.fetch, self.replace_alt)
+        self.added = add_to_flow(self.flow, chosen, self.fetch, self.replace_alt, self.replace)
         if self.added:
             self.accept()
         return self.added
@@ -314,7 +314,8 @@ def _replace_alternate(flow, old: str, new: str) -> bool:
     return False
 
 
-def add_to_flow(flow, chosen: list[Suggestion], fetch, replace_alt: tuple[str, ...] = ()) -> list[str]:
+def add_to_flow(flow, chosen: list[Suggestion], fetch, replace_alt: tuple[str, ...] = (),
+                replace: tuple[str, ...] = ()) -> list[str]:
     """Put the chosen airports in the flight (operator 2026-11-29: 'replace the existing one'):
     - EDTO: takes over the row of the failed airport it replaces (its WX window is kept - the suggestion was checked
       in it); a second choice for the same airport, or one replacing nothing, is added as a new row (empty window);
@@ -343,7 +344,9 @@ def add_to_flow(flow, chosen: list[Suggestion], fetch, replace_alt: tuple[str, .
         else:
             if icao in have:
                 continue
-            old = s.replaces_icao
+            # the airport it covers the gap of; opened to replace ONE airport -> always that one (operator
+            # 2026-11-30: 'it didn't replace the old one' - e.g. chosen from 'Show all')
+            old = s.replaces_icao or (replace[0] if len(replace) == 1 else "")
             if old and old in have and _replace_edto_row(flow, old, icao):
                 note = f" (replaces {old}, its WX window kept)"
                 have.discard(old)

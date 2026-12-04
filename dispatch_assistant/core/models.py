@@ -115,6 +115,9 @@ class Approach:
         return self.category in ("CAT I", "CAT II", "CAT III", "NPA")
 
 
+BELOW_SEA_LEVEL_FT = 80  # an aerodrome down to 80 ft below MSL (EHAM -11, Atyrau -72) may have DA/MDA below DH/MDH
+
+
 @dataclass
 class ChartMinima:
     """Published minima of one approach for one aircraft category, as entered from the Jeppesen chart."""
@@ -152,9 +155,11 @@ class ChartMinima:
                 out.append(f"{name.split('_')[0].upper()} {v} ft out of range")
         if self.dh_ft is not None and self.mdh_ft is not None:
             out.append("enter DA/DH (precision) OR MDA/MDH (non-precision), not both")
-        if self.da_ft is not None and self.dh_ft is not None and self.da_ft < self.dh_ft:
+        # an altitude below its height only at an aerodrome below sea level (EHAM -11 ft, EHRD -15 ft): allowed
+        # down to BELOW_SEA_LEVEL_FT, beyond that it is an entry error
+        if self.da_ft is not None and self.dh_ft is not None and self.da_ft < self.dh_ft - BELOW_SEA_LEVEL_FT:
             out.append("DA is lower than DH")
-        if self.mda_ft is not None and self.mdh_ft is not None and self.mda_ft < self.mdh_ft:
+        if self.mda_ft is not None and self.mdh_ft is not None and self.mda_ft < self.mdh_ft - BELOW_SEA_LEVEL_FT:
             out.append("MDA is lower than MDH")
         if self.vis_value and (self.vis_unit not in VIS_UNITS or self.visibility() is None):
             out.append(f"visibility '{self.vis_value} {self.vis_unit}' not understood (units {', '.join(VIS_UNITS)})")

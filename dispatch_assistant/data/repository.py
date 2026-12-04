@@ -327,6 +327,12 @@ class Repository:
     AIRPORT_HEADER_FIELDS = ("name", "iata", "country", "jurisdiction", "elevation_ft", "ops_region",
                              "vis_unit_default", "rvr_unit_default")
 
+    def has_airport_record(self, icao: str) -> bool:
+        """True if the airport is saved in the airport database (get_airport also returns a reference stub for
+        airports that are only on an approval list)."""
+        with self.db.session() as s:
+            return s.scalars(select(AirportRow.id).where(AirportRow.icao == icao.upper())).first() is not None
+
     def save_airport_header(self, a: AirportInfo) -> None:
         """Create or update the airport's identification / region fields only - runways, approaches, charts and
         OM-A data are left untouched."""

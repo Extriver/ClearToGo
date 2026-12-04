@@ -203,6 +203,22 @@ def test_calculate_opens_suggestions_when_edto_airport_fails(tmp_path, monkeypat
     assert any("BIKF's WX window" in w for w in birk.why) and dlg.gaps.get("BIKF")
     p.run()
     assert p._suggest_dlg is dlg  # same failure -> not reopened
+    # result panel: 'Find a new EDTO airport...' under the selected EDTO airport (operator 2026-11-30)
+    p.select_airport(next(i for i, r in enumerate(p.rows) if r.icao == "BIKF"))
+    assert p.d_find.isVisibleTo(p) and p.d_find.text() == "Find a new EDTO airport..."
+    p.d_find.click()
+    assert p._suggest_dlg is not dlg and p._suggest_dlg.replace == ("BIKF",) and p._suggest_dlg.roles == ("EDTO",)
+    assert "Replace EDTO airport BIKF" in p._suggest_dlg.info.text()
+    # choose BIRK (from 'Show all'): it replaces BIKF in step 3 with BIKF's window and the board is recalculated
+    win_before = next(r for r in p._edto_rows() if r[0] == "BIKF")[2:]
+    d2 = p._suggest_dlg
+    d2.show_all.setChecked(True)
+    d2.table.selectRow([x.candidate.icao for x in d2.suggestions].index("BIRK"))
+    assert d2.add_selected() == ["BIRK (replaces BIKF, its WX window kept)"]
+    assert [r[0] for r in p._edto_rows()] == ["BIRK"] and p._edto_rows()[0][2:] == win_before
+    assert any(r.icao == "BIRK" for r in p.rows) and not any(r.icao == "BIKF" for r in p.rows)
+    p.select_airport(next(i for i, r in enumerate(p.rows) if r.role == "DEST"))
+    assert not p.d_find.isVisibleTo(p)  # not for the destination
     win.close()
 
 
@@ -319,10 +335,10 @@ def test_edto_area_excludes_route_near_land_airports():
 
 
 def test_lpv_is_cat_i():
-    """Operator 2026-11-29 (Q20): an LPV approach uses the OM-A CAT I row."""
+    """Operator 2026-12-04 (Q20): LPV and LNAV/VNAV use the OM-A NPA row (replaces 2026-11-29 'LPV = CAT I')."""
     from dispatch_assistant.ui.pages.approach_db import default_oma_category
-    assert default_oma_category("LPV") == "CAT I" and default_oma_category("RNAV") == "NPA"
-    assert default_oma_category("LNAV/VNAV") == "NPA"  # not decided - the dispatcher chooses
+    assert default_oma_category("LPV") == "NPA" and default_oma_category("RNAV") == "NPA"
+    assert default_oma_category("LNAV/VNAV") == "NPA" and default_oma_category("ILS") == "CAT I"
 
 
 def test_chosen_edto_airport_replaces_the_failed_one(tmp_path):

@@ -1,6 +1,6 @@
 # Project Status
 
-_Last updated: 2026-11-23 (security test, see docs/SECURITY_TEST_2026-11-23.md)_
+_Last updated: 2026-12-04 (trip kit download in the app, manual minima corrected)_
 
 ## Phase 1: Foundation ✅
 Desktop app, database, METAR/TAF/NOTAM parsers, assessment engine, rule management, history and dashboard.
@@ -428,9 +428,55 @@ See git history and `docs/ARCHITECTURE.md`.
   airports, aircraft, approval lists and deleted assessments - needs a new table (PT-10); database backup (PT-11);
   pinned dependencies (PT-13); may an advisory rule be deactivated without a remark on the result (PT-14).
 
+### Find a new EDTO airport (2026-12-02)
+- Dispatch Flow: 'Find a new EDTO airport' opens the suggestions for the failed EDTO airport. The chosen airport
+  **replaces** the failed one (not added next to it) and the flight is recalculated.
+
+### Jeppesen Trip Kit import (2026-12-03, register Q48)
+- **Approach Minima Database -> 'Import Jeppesen trip kit...'** reads the approach charts (11- to 18- pages) of the
+  trip kit PDFs in `data/tripkit/` and proposes the published minima per approach and category:
+  DA(H) / MDA(H), RVR and VIS (kept separate, units as printed; US/Canada two-digit RVR = hundreds of ft, fractions
+  = SM), 'ALS out' / 'TDZ or CL out' rows as remarks, circling per category, NOT APPLICABLE categories.
+- **Never guessed:** a value that cannot be read with certainty is flagged and goes to 'Pages to enter manually'.
+  A cross-check (threshold elevation = altitude - height must agree between the straight-in minima of a chart)
+  blocks the whole chart when it fails. CAT II/III, SA CAT I and COPTER boxes are not imported (enter manually).
+- Only issue-free categories are imported. Runways that already have entries in the database are **not overwritten**.
+  LNAV/VNAV rows are not ticked by default (Q20). Missing airports are created from the reference airport list.
+- Imported entries are **NOT VERIFIED** (source file, page and chart in the remark); 'Show chart page' shows the
+  chart page next to the proposal for the check.
+- Full trip kit (2,720 chart pages, 5,579 approaches incl. circling): 4,739 (85%) read with no doubt; the other 840
+  are partly read or flagged for manual entry. The first read takes about 8 minutes; the result is cached
+  (`minima-cache.json`).
+- **Trip kit download (one-off, 2026-12-03, at the operator's request):** 18 PDFs (1.1 GB) for the airports on the
+  authorised-airport lists, coverage 'WORLDWIDE TERMINAL CHARTS EFB'. Not in that coverage: EDDT, EZNV, EYKI, KMZJ,
+  LLET, LLOV, LRIQ, UKCC, UTTT, URRR. The app itself does **not** download trip kits (no network); the PDFs are
+  licensed to the company - local only, never in Git. The trip kit link is a credential and is not stored.
+- Q48 answered (2026-12-04): the minima printed on the approach chart are used (as imported).
+- **In-app download (2026-12-04, OPR-TKD-001, Q49):** 'Download with trip kit link...' in the import window downloads
+  the terminal charts of the authorised airports and replaces the previous trip kit only when the whole download
+  succeeded. A link Jeppesen refuses -> popup 'Trip kit link expired'. The link is remembered only in the Windows
+  user settings when 'Remember' is ticked (never in the database / project).
+- City index charts 21-, 31-... (second airport of a city, e.g. KJFK) are now read.
+- **LPV and LNAV/VNAV = NPA (operator 2026-12-04, Q20; replaces 'LPV = CAT I'):** NPA row everywhere (approach entry
+  default, trip kit import); a published DA(H) is kept as MDA(H) with a remark. CYYR LPV 33 converted (MDA 349'(200')).
+  LNAV/VNAV rows are now ticked for import like other approaches.
+- RVR and VIS are separate minima: separate columns in the import window (as in the Approach Minima Database).
+- **Trip kit imported for all authorised airports (operator 2026-12-04):** 4,531 approaches saved as NOT VERIFIED;
+  255 of 267 authorised airports now have charts (4,657 entries in total). No charts: EDDT, EYKI, EZNV, KMZJ, LLET,
+  LLOV, LRIQ, UKCC, URRR, UTTT (not in the Jeppesen coverage), HHMS (values printed without RVR / VIS - enter
+  manually), LGST (minima box not readable - enter manually). 627 approaches remain 'Enter manually'.
+- Reader fixes: US stacked fractions on their own line ('RVR 24 or 1/2' - US airports 36% -> 88% read);
+  approval-list airports are created by the import (get_airport returns a stub); aerodromes below sea level
+  (EHAM, EHRD) accept DA/MDA below DH/MDH (down to 80 ft below MSL).
+- Also corrected to the charts: HTDA ILS Y 05 -> CAT I DA(H) 450'(276'); CYYT duplicate ILS / LOC 16 entries removed.
+- **Existing manual entries corrected to the charts (2026-12-04):** RVR entered as VIS (BIKF, HAAB, HKMO, HTDA, HTZA),
+  missing RVR added (Canada, KJFK), and value errors fixed (operator 2026-12-04: 'fix them according to the charts'): CYYT LOC (GS out) 16
+  1/2 -> 1 1/2 SM, CYYR LOC (GS out) 08 MDH 250 -> 420 ft with RVR 5000 ft / 1 SM, KJFK 21-2 ILS runway 04L -> 04R,
+  KJFK LOC (GS out) 04R 1 1/2 -> 1 SM, HTZA ILS Z 18 1400 -> 700 m, BIKF LOC (GS out) 10 759 -> 750 m.
+
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.
-- **Airport data:** 238 authorised airports have no runway/approach/RFF data in the database yet.
+- **Airport data:** most authorised airports have no runway/RFF data yet; approach minima can be imported from the trip kit (NOT VERIFIED until checked).
 - **The base tailwind limit is not stated in the OM-A** (it refers to OM-B), so the wind check returns UNKNOWN for
   the A320/A330 until the value is entered in rule OMA-10.3.18.3.4.4-02 (question Q8).
 - EDTO: ETP/CP/area geometry and critical-fuel quantities are not computed (taken from the CFP; checklist only).
@@ -466,7 +512,7 @@ See git history and `docs/ARCHITECTURE.md`.
   Step 2 'Suggest alternates...' does the same for destination alternates (authorised airports within the 120 min
   distance of the route, nearest to the destination). EDTO replacements only fill the EDTO part of the route (beyond
   60 min of every authorised airport). Downloaded TAFs are acceptable for the dispatch (Q45a). RFF: A330 below
-  CAT 8 is red in the flow (Q46, OPR-RFF-001). LPV = CAT I (Q20).
+  CAT 8 is red in the flow (Q46, OPR-RFF-001). LPV and LNAV/VNAV = NPA (Q20, operator 2026-12-04).
   **NAT tracks (operator 2026-11-30, Q47):** Dispatch Flow 'NAT tracks' downloads the FAA NMS North Atlantic track
   messages (OPR-NAT-001) and says whether tracks in the flight's direction are valid at the 30W crossing. After Calculate, a failed EDTO airport or alternate opens the suggestions by itself.
 - **Phase 4 – Suitability:** RWYCC input, performance hooks, alternate ETA from distance/route.

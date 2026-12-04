@@ -109,7 +109,7 @@ class ApproachEntryDialog(QDialog):
         self.type.addItems(APPROACH_TYPES)
         self.oma = QComboBox()
         self.oma.addItems(["CAT I", "NPA", "CIRCLING", "CAT II", "CAT III"])
-        from .approach_db import default_oma_category  # LPV = CAT I (operator 2026-11-29, Q20)
+        from .approach_db import default_oma_category  # LPV, LNAV/VNAV = NPA (operator 2026-12-04, Q20)
         self.type.currentTextChanged.connect(lambda t: self.oma.setCurrentText(default_oma_category(t)))
         self.height = QLineEdit()
         self.height.setPlaceholderText("DH / MDH ft, e.g. 200 - or as printed: DA(H) 213'(200')")
@@ -430,12 +430,18 @@ class DispatchFlowPage(QWidget):
         self.d_enter.clicked.connect(lambda: self._approach_for_selected("enter"))
         self.d_edit = QPushButton("Edit approach...")
         self.d_edit.clicked.connect(lambda: self._approach_for_selected("edit"))
+        # operator 2026-11-30: from the result, find a replacement for the selected EDTO airport / alternate
+        self.d_find = QPushButton("Find a new EDTO airport...")
+        self.d_find.setToolTip("Authorised airports that can replace this one (same suggestions as in the flight "
+                               "entry); the one you choose takes its place.")
+        self.d_find.clicked.connect(self.find_replacement)
         ll.addWidget(self.d_title)
         ll.addWidget(self.d_sub)
         ll.addSpacing(4)
         ll.addLayout(self.gauge_box)
         ll.addWidget(self.d_action)
         ll.addLayout(self._hl(self.d_enter, self.d_edit, None))
+        ll.addLayout(self._hl(self.d_find, None))
         # TAF of the selected airport, groups in force during its window highlighted (operator 2026-11-17)
         # TAF / NOTAMs / Checks as tabs: each list gets the full height (operator 2026-11-18)
         self.info_tabs = QTabWidget()
@@ -469,6 +475,7 @@ class DispatchFlowPage(QWidget):
         root.addWidget(det, 1)
         self.d_enter.hide()
         self.d_edit.hide()
+        self.d_find.hide()
 
         # ---- drawer with every input (the previous form)
         form = QWidget()
@@ -906,7 +913,30 @@ class DispatchFlowPage(QWidget):
         if a is not None:
             self.main.status(f"NAT: {a.summary}")
 
-    def suggest_edto(self, reason: str = "", roles: tuple = ("EDTO",), replace: Optional[tuple] = None) -> None:
+    def _after_suggestion(self, added: list[str]) -> None:
+        """A suggestion was used: recalculate at once so the board shows the new airport instead of the old one
+        (operator 2026-11-30). A new airport without a WX window is reported by the calculation as usual."""
+        if not added:
+            return
+        if self.rows:  # a result is on the board - bring it up to date
+            self.run()
+        self.main.status(f"Flight updated: {', '.join(added)} - recalculated. Check the WX windows and paste the "
+                         "NOTAMs of the new airport.")
+
+    def find_replacement(self) -> None:
+        """Result panel button: suggestions to replace the selected EDTO airport / destination alternate."""
+        if not (0 <= self.sel < len(self.rows)):
+            return
+        row = self.rows[self.sel]
+        what = "EDTO airport" if row.role == "EDTO" else "alternate"
+        reason = f"Replace {what} {row.icao} ({escape(row.result or '')}). Relevant authorised airports:"
+        if row.role == "EDTO":
+            self.suggest_edto(reason, roles=("EDTO",), replace=(row.icao,))
+        elif row.role == "ALTN":
+            self.suggest_edto(reason, roles=("ALTN",), replace=(), replace_alt=(row.icao,))
+
+    def suggest_edto(self, reason: str = "", roles: tuple = ("EDTO",), replace: Optional[tuple] = None,
+                     replace_alt: Optional[tuple] = None) -> None:
         """Open the suggestion window for EDTO airports and / or destination alternates (downloads TAFs -
         OPR-WXN-001). Not modal: the board stays usable."""
         from ..edto_suggest_dialog import EdtoSuggestDialog
@@ -919,12 +949,12 @@ class DispatchFlowPage(QWidget):
         if replace is None:  # opened by hand: replace the EDTO airports that failed in the last calculation
             replace = tuple(r.icao for r in self.rows if r.role == "EDTO"
                             and r.status in (Status.INVALID, Status.UNKNOWN))
-        replace_alt = tuple(r.icao for r in self.rows if r.role == "ALTN" and r.status == Status.INVALID)
+        if replace_alt is None:
+            replace_alt = tuple(r.icao for r in self.rows if r.role == "ALTN" and r.status == Status.INVALID)
         dlg = EdtoSuggestDialog(self, reason=reason, roles=roles, replace=replace, replace_alt=replace_alt)
         dlg.setModal(False)
         self._suggest_dlg = dlg
-        dlg.accepted.connect(lambda: dlg.added and self.main.status(
-            f"Flight updated: {', '.join(dlg.added)} - check the WX windows and paste the NOTAMs, then calculate."))
+        dlg.accepted.connect(lambda: self._after_suggestion(dlg.added))
         dlg.show()
         dlg.compute()
 
@@ -1451,6 +1481,7 @@ class DispatchFlowPage(QWidget):
         self.d_action.hide()
         self.d_enter.setVisible(False)
         self.d_edit.setVisible(False)
+        self.d_find.setVisible(False)
         self.detail.clear()
         for w in (self.taf_view, self.notam_view, self.checks_view, self.approaches_view):
             w.clear()
@@ -1528,6 +1559,8 @@ class DispatchFlowPage(QWidget):
         arrival = row.role != "DEP"
         self.d_enter.setVisible(arrival)
         self.d_edit.setVisible(arrival)
+        self.d_find.setVisible(row.role in ("EDTO", "ALTN"))
+        self.d_find.setText("Find a new EDTO airport..." if row.role == "EDTO" else "Find a new alternate...")
         self._fill_info_tabs(row)
         if row.assessment is not None and arrival:
             self._show_calc(row)

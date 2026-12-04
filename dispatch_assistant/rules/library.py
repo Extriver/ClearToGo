@@ -125,7 +125,20 @@ def _phase1_rules() -> list[Rule]:
              logic_ref="engine.nat / online.nat_fetch",
              parameters={"source_url": "https://nms.aim.faa.gov/datanat/nat.json", "timeout_s": 15},
              verification_status=V.DRAFT, severity=Sev.INFO),
-        Rule("OPR-NOTAM-002", "NOTAMs not relevant for the operator (fuel type, publications / contacts)",
+        Rule("OPR-TKD-001", "Jeppesen Trip Kit - downloaded with the company trip kit link (minima import)",
+             "Operator decision 2026-12-04: Approach Minima Database > Import Jeppesen trip kit > 'Download with "
+             "trip kit link' downloads the terminal charts (coverage EJEP02) of the airports on the active "
+             "authorised-airport lists from tripkit.jeppesen.com into the local trip kit folder; the previous "
+             "downloaded trip kit is replaced only when the whole download succeeded. A link Jeppesen refuses is "
+             "reported as expired. The link is a credential: kept only in the Windows user settings when the "
+             "dispatcher ticks 'Remember', never in the database or the project. Minima read from the charts are "
+             "imported only by the dispatcher and are NOT VERIFIED. Chart minima as printed in the approach box "
+             "(register Q48, operator 2026-12-04).",
+             Src.DISPATCHER, "Aerodromes", source_document="Operator decision (dispatcher, 2026-12-04)",
+             logic_ref="online.tripkit_fetch / data.tripkit_import",
+             parameters={"coverage": "EJEP02", "batch": 15},
+             verification_status=V.DRAFT, severity=Sev.INFO),
+        Rule("OPR-NOTAM-002","NOTAMs not relevant for the operator (fuel type, publications / contacts)",
              "Operator decision 2026-11-17: (1) the fleet uses JET A-1 only - fuel NOTAMs that concern only other fuel "
              "types (100LL, AVGAS, MOGAS, UL91) are not relevant; fuel NOTAMs about JET A-1 or fuel in general remain "
              "relevant. (2) Publication amendments about services / contacts and telephone, fax, e-mail or handling "
