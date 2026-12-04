@@ -1,7 +1,8 @@
-"""Route board widgets for the Dispatch Flow (operator 2026-11-17: layout concept 1).
+"""Route board widgets for the Dispatch Flow (redesign concept B "Clean Light", operator 2026-12-04).
 
-The flight is shown as a strip of airport cards in route order; the selected airport opens below with gauges
-(forecast against required) and the minima calculation. Display only - no operational logic here.
+The flight is shown as a table of its airports in route order (role, airport, approach, required, forecast, status,
+chart); the selected airport opens below with gauges (forecast against required) and the minima calculation.
+Display only - no operational logic here.
 """
 
 from __future__ import annotations
@@ -9,9 +10,10 @@ from __future__ import annotations
 import re
 from typing import Optional
 
-from PySide6.QtCore import QPointF, QRectF, Qt, Signal
-from PySide6.QtGui import QColor, QPainter, QPen
-from PySide6.QtWidgets import QFrame, QHBoxLayout, QLabel, QSizePolicy, QVBoxLayout, QWidget
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, Signal
+from PySide6.QtGui import QColor, QFont, QPainter, QPen
+from PySide6.QtWidgets import (QFrame, QHBoxLayout, QLabel, QPushButton, QSizePolicy, QStyle, QStyledItemDelegate,
+                               QVBoxLayout, QWidget)
 
 from ..core.enums import AirportRole, Status
 from ..palette import c as pal
@@ -96,6 +98,9 @@ def short_forecast(text: str) -> str:
 class Chip(QLabel):
     def __init__(self, status: Status = Status.UNKNOWN, text: str = ""):
         super().__init__()
+        self.setSizePolicy(QSizePolicy.Policy.Maximum, QSizePolicy.Policy.Fixed)
+        self.setFixedHeight(20)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
         self.set(status, text)
 
     def set(self, status: Status, text: str = "") -> None:
@@ -105,51 +110,87 @@ class Chip(QLabel):
 
     def restyle(self) -> None:
         self.setStyleSheet(f"background:{status_bg(self.status)}; color:{status_color(self.status)}; font-size:8pt;"
-                           "font-weight:700; padding:1px 7px; border-radius:2px;")
+                           "font-weight:600; padding:0 10px; border-radius:10px;")
+
+
+# route table columns: (title, width; 0 = stretch)
+COLUMNS = [("Role", 104), ("Airport", 64), ("Approach / window", 0), ("Required", 118), ("Forecast", 118),
+           ("Status", 128), ("", 62)]
+
+
+def _cell(lay: QHBoxLayout, w: QWidget, width: int) -> None:
+    if width:
+        w.setFixedWidth(width)
+        lay.addWidget(w)
+    else:
+        w.setMinimumWidth(120)
+        lay.addWidget(w, 1)
+
+
+class RouteHeader(QFrame):
+    """Column titles of the route table."""
+
+    def __init__(self):
+        super().__init__()
+        self.setObjectName("RouteHead")
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(16, 8, 16, 8)
+        lay.setSpacing(10)
+        for title, width in COLUMNS:
+            lab = QLabel(title)
+            lab.setObjectName("ColHead")
+            _cell(lay, lab, width)
 
 
 class AirportCard(QFrame):
-    """One airport of the route: role, ICAO, window, required vs forecast, verdict. Click to select."""
+    """One airport of the route as a table line: role, ICAO, approach and window, required, forecast, verdict and a
+    Chart button. Click to select."""
 
     clicked = Signal(int)
+    chart = Signal(int)
 
-    def __init__(self, index: int, row):
+    def __init__(self, index: int, row, last: bool = False):
         super().__init__()
-        self.index, self.row, self.selected = index, row, False
+        self.index, self.row, self.selected, self.last = index, row, False, last
         self.setObjectName("StopCard")
         self.setCursor(Qt.CursorShape.PointingHandCursor)
         self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setMinimumWidth(170)
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(13, 10, 13, 11)
-        lay.setSpacing(1)
-        role = QLabel(ROLE_TITLE.get(row.role, row.role))
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(16, 7, 16, 7)
+        lay.setSpacing(10)
+        role = QLabel(ROLE_TITLE.get(row.role, row.role).title().replace("Edto", "EDTO").replace("T/O", "T/O"))
         role.setObjectName("StopRole")
         icao = QLabel(row.icao)
         icao.setObjectName("StopIcao")
+        ap = QWidget()
+        av = QVBoxLayout(ap)
+        av.setContentsMargins(0, 0, 0, 0)
+        av.setSpacing(0)
+        a1 = QLabel("Take-off" if row.role == "DEP" else (row.approach or "-"))
+        a1.setToolTip(a1.text())
         win = QLabel(row.window)
         win.setObjectName("StopWin")
-        for w in (role, icao, win):
-            lay.addWidget(w)
-        lay.addSpacing(6)
-        req_label = "T/O min" if row.role == "DEP" else "Required"
+        av.addWidget(a1)
+        av.addWidget(win)
         req, fc = card_values(row)
-        for label, value in ((req_label, req), ("Forecast", fc)):
-            h = QHBoxLayout()
-            k = QLabel(label)
-            k.setObjectName("Muted")
-            v = QLabel(value)
+        req_l, fc_l = QLabel(("T/O " if row.role == "DEP" else "") + req), QLabel(fc)
+        for v in (req_l, fc_l):
             v.setObjectName("StopValue")
-            v.setAlignment(Qt.AlignmentFlag.AlignRight)
-            h.addWidget(k)
-            h.addWidget(v, 1)
-            lay.addLayout(h)
-        lay.addSpacing(6)
-        h = QHBoxLayout()
-        h.addStretch(1)
+        req_l.setToolTip("Required (planning) minimum" + (f": {row.final_minima}" if row.final_minima else ""))
+        fc_l.setToolTip("Worst forecast in the window")
+        chip_box = QWidget()
+        ch = QHBoxLayout(chip_box)
+        ch.setContentsMargins(0, 0, 0, 0)
         self.chip = Chip(row.status)
-        h.addWidget(self.chip)
-        lay.addLayout(h)
+        ch.addWidget(self.chip, 0, Qt.AlignmentFlag.AlignVCenter)
+        ch.addStretch(1)
+        self.chart_btn = QPushButton("Chart")
+        self.chart_btn.setObjectName("RowButton")
+        self.chart_btn.setToolTip(f"Show the Jeppesen chart of {row.icao} (approach chosen or used).")
+        self.chart_btn.clicked.connect(lambda: self.chart.emit(self.index))
+        self.chart_btn.setSizePolicy(QSizePolicy.Policy.Fixed, QSizePolicy.Policy.Fixed)
+        for w, (_t, width) in zip((role, icao, ap, req_l, fc_l, chip_box, self.chart_btn), COLUMNS):
+            _cell(lay, w, width)
         self.setToolTip(row.result + (f" - {row.final_minima}" if row.final_minima else ""))
         self.restyle()
 
@@ -158,12 +199,13 @@ class AirportCard(QFrame):
         self.restyle()
 
     def restyle(self) -> None:
-        sel = pal("accent") if self.selected else pal("border")
-        self.setStyleSheet(
-            f"QFrame#StopCard {{ background:{pal('panel')}; border:1px solid {sel}; "
-            f"border-top:3px solid {status_color(self.row.status)}; border-radius:3px; }}"
-            + (f"QFrame#StopCard {{ border-left:2px solid {sel}; border-right:2px solid {sel}; "
-               f"border-bottom:2px solid {sel}; }}" if self.selected else ""))
+        bg = pal("accent_soft") if self.selected else "transparent"
+        bar = pal("accent") if self.selected else "transparent"
+        line = "none" if self.last else f"1px solid {pal('border')}"
+        rad = f"border-bottom-left-radius:11px; border-bottom-right-radius:11px;" if self.last else ""
+        self.setStyleSheet(f"QFrame#StopCard {{ background:{bg}; border:none; border-bottom:{line}; "
+                           f"border-left:3px solid {bar}; {rad} }}"
+                           f"QFrame#StopCard:hover {{ background:{pal('accent_soft') if self.selected else pal('hover')}; }}")
         self.chip.restyle()
 
     def mousePressEvent(self, e) -> None:  # noqa: N802 - Qt API
@@ -171,19 +213,85 @@ class AirportCard(QFrame):
         super().mousePressEvent(e)
 
 
-class Leg(QWidget):
-    """Thin connector between two airport cards."""
+class VerdictBar(QFrame):
+    """Whole-flight verdict across the page, tinted by its status, with the next action."""
 
     def __init__(self):
         super().__init__()
-        self.setFixedWidth(22)
+        self.setObjectName("VerdictBar")
+        self.status: Optional[Status] = None
+        lay = QHBoxLayout(self)
+        lay.setContentsMargins(16, 10, 12, 10)
+        lay.setSpacing(12)
+        self.icon = QLabel()
+        self.icon.setFixedSize(22, 22)
+        lay.addWidget(self.icon)
+        self.text_box = QHBoxLayout()
+        self.text_box.setSpacing(10)
+        lay.addLayout(self.text_box, 1)
+        self.buttons = QHBoxLayout()
+        self.buttons.setSpacing(8)
+        lay.addLayout(self.buttons)
 
-    def paintEvent(self, _e) -> None:  # noqa: N802 - Qt API
-        p = QPainter(self)
-        p.setPen(QPen(QColor(pal("border")), 1))
-        y = self.height() / 2
-        p.drawLine(QPointF(0, y), QPointF(self.width(), y))
-        p.end()
+    def set_status(self, status: Optional[Status]) -> None:
+        self.status = status
+        self.restyle()
+
+    def restyle(self) -> None:
+        from .main_window import svg_icon
+        st = self.status
+        if st is None:
+            fg, bg, bd = pal("muted"), pal("panel"), pal("border")
+            paths = '<circle cx="12" cy="12" r="9"/><path d="M12 11v5M12 8v.5"/>'
+        else:
+            fg, bg, bd = status_color(st), status_bg(st), status_color(st)
+            paths = ('<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>' if st == Status.VALID else
+                     '<path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17v.5"/>')
+        self.setStyleSheet(f"QFrame#VerdictBar {{ background:{bg}; border:1px solid {bd}; border-radius:12px; }}"
+                           f"QFrame#VerdictBar QLabel {{ color:{fg}; background:transparent; }}")
+        self.icon.setPixmap(svg_icon(paths, fg))
+
+
+def flow_badge(result: dict) -> tuple[str, Status]:
+    """Short status of a saved flight for the flights list."""
+    if not result:
+        return "Draft", Status.NOT_APPLICABLE
+    edto = result.get("edto", "")
+    if edto:
+        return {"GO": ("EDTO GO", Status.VALID), "NO-GO": ("EDTO NO-GO", Status.INVALID)}.get(
+            edto, ("Review", Status.UNKNOWN))
+    if result.get("not_suitable"):
+        return "Review", Status.INVALID
+    if result.get("insufficient"):
+        return "Review", Status.UNKNOWN
+    return "Valid", Status.VALID
+
+
+class FlightItem(QWidget):
+    """One saved flight in the flights list: number and status, route, STD."""
+
+    def __init__(self, flow: dict):
+        super().__init__()
+        self.setAttribute(Qt.WidgetAttribute.WA_TranslucentBackground)
+        self.setStyleSheet("background: transparent;")
+        lay = QVBoxLayout(self)
+        lay.setContentsMargins(12, 9, 12, 9)
+        lay.setSpacing(2)
+        top = QHBoxLayout()
+        no = QLabel(f"<b>{flow.get('flight_number') or 'No flight no.'}</b>")
+        top.addWidget(no)
+        top.addStretch(1)
+        text, st = flow_badge(flow.get("result") or {})
+        self.chip = Chip(st, text)
+        top.addWidget(self.chip)
+        lay.addLayout(top)
+        route = QLabel(flow.get("route") or "-")
+        route.setObjectName("StopRole")
+        lay.addWidget(route)
+        std = flow.get("std")
+        t = QLabel(f"STD {std:%d %b %H%MZ}" if std else "STD -")
+        t.setObjectName("StopWin")
+        lay.addWidget(t)
 
 
 class Gauge(QWidget):
@@ -261,9 +369,69 @@ class Shade(QWidget):
     def paintEvent(self, _e) -> None:  # noqa: N802 - Qt API
         p = QPainter(self)
         col = QColor(pal("shade"))
-        col.setAlpha(80)
+        col.setAlpha(115)
         p.fillRect(self.rect(), col)
         p.end()
 
     def mousePressEvent(self, _e) -> None:  # noqa: N802 - Qt API
         self.clicked.emit()
+
+
+STEP_NO, STEP_SUB, STEP_DONE = (Qt.ItemDataRole.UserRole + k for k in (10, 11, 12))
+
+
+class StepDelegate(QStyledItemDelegate):
+    """Flight entry step: number (or a tick when complete), title and a one-line summary; current = blue tint."""
+
+    def sizeHint(self, option, index):  # noqa: N802 - Qt API
+        return QSize(220, 54)
+
+    def paint(self, p, option, index):
+        r = option.rect.adjusted(0, 2, 0, -2)
+        sel = bool(option.state & QStyle.StateFlag.State_Selected)
+        hov = bool(option.state & QStyle.StateFlag.State_MouseOver)
+        done = bool(index.data(STEP_DONE))
+        p.save()
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        if sel or hov:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(pal("side_sel" if sel else "hover")))
+            p.drawRoundedRect(QRectF(r), 10, 10)
+        circ = QRectF(r.left() + 12, r.top() + 10, 24, 24)
+        accent, valid = QColor(pal("accent")), QColor(pal("valid"))
+        if done and not sel:
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(valid)
+            p.drawEllipse(circ)
+            p.setPen(QPen(QColor("#FFFFFF"), 2.2, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap,
+                          Qt.PenJoinStyle.RoundJoin))
+            c = circ.center()
+            p.drawPolyline([QPointF(c.x() - 5, c.y()), QPointF(c.x() - 1.5, c.y() + 3.5),
+                            QPointF(c.x() + 5, c.y() - 4)])
+        else:
+            p.setPen(QPen(accent if sel else QColor(pal("border")), 1.6))
+            p.setBrush(QColor(pal("panel")))
+            p.drawEllipse(circ)
+            f = QFont(option.font)
+            f.setPointSizeF(8.5)
+            f.setBold(True)
+            p.setFont(f)
+            p.setPen(accent if sel else QColor(pal("muted")))
+            p.drawText(circ, Qt.AlignmentFlag.AlignCenter, str(index.data(STEP_NO) or ""))
+        tx = r.left() + 48
+        f = QFont(option.font)
+        f.setPointSizeF(9.5)
+        f.setWeight(QFont.Weight.Bold if sel else QFont.Weight.Medium)
+        p.setFont(f)
+        p.setPen(accent if sel else QColor(pal("text")))
+        p.drawText(QRectF(tx, r.top() + 7, r.width() - 52, 20), Qt.AlignmentFlag.AlignVCenter,
+                   index.data(Qt.ItemDataRole.DisplayRole) or "")
+        sub = index.data(STEP_SUB) or ""
+        if sub:
+            f.setPointSizeF(8)
+            f.setWeight(QFont.Weight.Normal)
+            p.setFont(f)
+            p.setPen(accent if sel else QColor(pal("muted")))
+            p.drawText(QRectF(tx, r.top() + 27, r.width() - 52, 18), Qt.AlignmentFlag.AlignVCenter,
+                       p.fontMetrics().elidedText(sub, Qt.TextElideMode.ElideRight, int(r.width() - 56)))
+        p.restore()

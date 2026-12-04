@@ -276,7 +276,11 @@ class ApproachMinimaPage(QWidget):
         self.msg.setObjectName("Muted")
         save_ch = QPushButton("Save approach")
         save_ch.clicked.connect(self.save_chart)
-        g3l.addWidget(self.msg, row, 0, 1, 5)
+        show_ch = QPushButton("Show chart")
+        show_ch.setToolTip("Show the Jeppesen chart of this approach (trip kit on this PC)")
+        show_ch.clicked.connect(self.show_chart)
+        g3l.addWidget(self.msg, row, 0, 1, 4)
+        g3l.addWidget(show_ch, row, 4)
         g3l.addWidget(save_ch, row, 5)
         rl.addWidget(g3)
         rl.addStretch(1)
@@ -466,6 +470,13 @@ class ApproachMinimaPage(QWidget):
         self.c_alt_na.setChecked(False)
         self._reset_minima_grid()
         self.msg.setText("New approach - enter the details and the minima, then 'Save approach'.")
+
+    def show_chart(self):
+        """Chart viewer at the selected approach (or the airport's first chart)."""
+        from ..chart_viewer import show_chart
+        if self.current is None:
+            return None
+        return show_chart(self, self.current.icao, getattr(self, "chart", None))
 
     def _chart_selected(self) -> None:
         r = self.ch_table.currentRow()

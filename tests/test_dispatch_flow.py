@@ -1195,6 +1195,7 @@ def test_mouse_wheel_never_changes_a_time(qapp, tmp_path):
     assert p.std.focusPolicy() == Qt.FocusPolicy.StrongFocus and p.wx.focusPolicy() != Qt.FocusPolicy.WheelFocus
     # editable text box not clicked: the wheel scrolls the page around it, the box is not selected
     p.wx.setPlainText(chr(10).join(f"TAF LINE {k}" for k in range(80)))
+    p.open_drawer(p.wx)  # the TAF box is on the 'TAF and NOTAM' step
     qapp.processEvents()
     win.nav.setFocus()
     box_bar = p.wx.verticalScrollBar()
@@ -1205,6 +1206,8 @@ def test_mouse_wheel_never_changes_a_time(qapp, tmp_path):
     qapp.processEvents()
     wheel(p.wx.viewport())
     assert box_bar.value() > 0
+    p.open_drawer(p.std)  # back to the 'Flight' step
+    qapp.processEvents()
     win.nav.setFocus()
     le = p.std.lineEdit()  # even clicked on the day: the wheel does not change it
     QTest.mouseClick(le, Qt.MouseButton.LeftButton, Qt.KeyboardModifier.NoModifier, QPoint(8, le.height() // 2))
@@ -1363,13 +1366,19 @@ def test_captain_is_a_required_choice(qapp, tmp_path, monkeypatch):
     win = MainWindow(Services(tmp_path / "cap.db"))
     p = win.page("Dispatch Flow")
     assert p.captain.currentData() == ""
-    assert "required" in p.captain_lbl.text() and p.captain.styleSheet()  # highlighted until chosen
+    assert "required" in p.captain_lbl.text() and p.cap_exp.styleSheet()  # highlighted until chosen
+    assert not p.cap_exp.isChecked() and not p.cap_inexp.isChecked()
     p.dep.setText("LLBG")
     p.dest.setText("LCLK")
     p.run()
     assert p.last is None and shown and "captain" in shown[-1].lower()
     p.captain.setCurrentIndex(p.captain.findData("INEXPERIENCED"))
-    assert p.captain_lbl.text() == "Captain" and not p.captain.styleSheet()  # normal once chosen
+    assert p.captain_lbl.text() == "Captain" and not p.cap_exp.styleSheet()  # normal once chosen
+    assert p.cap_inexp.isChecked() and not p.cap_exp.isChecked()
+    p.cap_exp.click()  # the choice cards set the captain
+    assert p.captain.currentData() == "EXPERIENCED"
+    p.cap_inexp.click()
+    assert p.captain.currentData() == "INEXPERIENCED"
     p.run()
     assert p.last is not None and p.last.flight.commander_category == "INEXPERIENCED"
     assert p.flow_state()["captain"] == "INEXPERIENCED"
@@ -1505,3 +1514,75 @@ def test_step2_and_step3_lists_show_every_airport(qapp, tmp_path):
     p.load_flow(fid, calculate=False)
     assert p.edto_table.rowCount() == 5 and p.edto_table.height() >= rows_h
     win.close()
+
+
+def test_chart_button_per_approach(qapp, tmp_path, monkeypatch):
+    """Step 5: a 'Chart' button next to each approach opens the chart of the chosen approach (operator 2026-12-04)."""
+    from dispatch_assistant.core.models import AirportInfo
+    from dispatch_assistant.ui import chart_viewer
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    services = Services(tmp_path / "chartbtn.db")
+    repo = services.repo
+    repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
+    repo.save_chart(_chart("KBOS", "04R", "ILS", "CAT I", 200, rvr_value="1800", rvr_unit="FT"))
+    repo.save_chart(_chart("KBOS", "22L", "RNAV", "NPA", 400, vis_value="1", vis_unit="SM"))
+    shown = []
+    monkeypatch.setattr(chart_viewer, "show_chart", lambda parent, icao, ch=None: shown.append((icao, ch)))
+    win = MainWindow(services)
+    p = win.page("Dispatch Flow")
+    p.dest.setText("KBOS")
+    p._refresh_airports()
+    combo = p.ap_table.cellWidget(0, 2)
+    combo.setCurrentIndex(combo.findText("RNAV", flags=__import__("PySide6.QtCore").QtCore.Qt.MatchFlag.MatchStartsWith))
+    p.ap_table.cellWidget(0, 3).click()
+    assert shown[-1][0] == "KBOS" and shown[-1][1].runway == "22L"
+    combo.setCurrentIndex(0)  # 'All saved approaches' before Calculate: the first straight-in approach
+    p.ap_table.cellWidget(0, 3).click()
+    assert shown[-1][1].runway == "04R"
+
+
+def test_flight_entry_is_a_step_window(qapp, tmp_path):
+    """Redesign 'New flight 1' (operator 2026-12-04): a centred window with one step per section; any step can be
+    opened, the step list shows what is complete, the last step reviews the flight and calculates."""
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    win = MainWindow(Services(tmp_path / "steps.db"))
+    win.resize(1400, 900)
+    win.show()
+    win.navigate("Dispatch Flow")
+    p = win.page("Dispatch Flow")
+    p.new_flight(confirm=False)  # a new flight opens on the AFP step
+    qapp.processEvents()
+    assert p.drawer.isVisible() and p.drawer.parentWidget() is win and p.step_stack.currentIndex() == 0
+    assert p.dlg_kind.text() == "NEW FLIGHT" and p.next_btn.text() == "Next: Flight"
+    r = p.drawer.geometry()
+    assert abs(r.center().x() - win.rect().center().x()) <= 2  # centred over the whole window
+    p.open_drawer(p.wx)  # 'Paste TAF / NOTAM' opens the TAF step
+    assert p.step_stack.currentIndex() == 4 and p.wx.isVisible()
+    p.dep.setText("LLBG")
+    p.dest.setText("LCLK")
+    p.wx.setPlainText("TAF LCLK 041100Z 0412/0512 27010KT 9999 FEW030")
+    qapp.processEvents()
+    assert p.step_list.item(1).data(STEP_SUB_ROLE()) == "LLBG → LCLK"
+    assert not p.step_list.item(1).data(STEP_DONE_ROLE())  # captain not chosen yet
+    assert p.step_list.item(4).data(STEP_DONE_ROLE())
+    p.go_step(6)
+    qapp.processEvents()
+    assert p.next_btn.text() == "Calculate" and "Before you calculate" in p.review.toPlainText()
+    p.cap_exp.click()
+    qapp.processEvents()
+    assert p.step_list.item(1).data(STEP_DONE_ROLE())
+    p.next_btn.click()  # Calculate on the last step
+    assert p.last is not None and not p.drawer.isVisible()
+    win.close()
+
+
+def STEP_SUB_ROLE():  # noqa: N802 - helpers for the step list roles
+    from dispatch_assistant.ui.route_board import STEP_SUB
+    return STEP_SUB
+
+
+def STEP_DONE_ROLE():  # noqa: N802
+    from dispatch_assistant.ui.route_board import STEP_DONE
+    return STEP_DONE

@@ -6,7 +6,7 @@ from PySide6.QtCore import Qt
 from PySide6.QtWidgets import QButtonGroup, QFormLayout, QGroupBox, QLabel, QPushButton, QRadioButton, QVBoxLayout, QWidget
 
 from ... import DISCLAIMER, ENGINE_VERSION, __version__
-from ...config import data_dir, oma_library_dir
+from ...config import data_dir, oma_library_dir, tripkit_dir
 from ... import palette
 from ...data.demo import seed_reference_data
 from ..widgets import hbox, page_header
@@ -48,6 +48,24 @@ class SettingsPage(QWidget):
         f.addRow("OM-A library folder", self.lbls["oma"])
         f.addRow("Contents", self.lbls["counts"])
         lay.addWidget(g)
+        gt = QGroupBox("Jeppesen Trip Kit (approach charts)")
+        gtl = QVBoxLayout(gt)
+        tn = QLabel("Download the approach charts of the authorised airports with the company's Jeppesen trip kit "
+                    "link (e.g. on a new PC), then import their minima into the Approach Minima Database. Imported "
+                    "minima are NOT VERIFIED until checked against the charts. The charts are licensed to the "
+                    "company: they stay on this PC.")
+        tn.setWordWrap(True)
+        gtl.addWidget(tn)
+        self.tripkit_lbl = QLabel()
+        self.tripkit_lbl.setObjectName("Muted")
+        self.tripkit_lbl.setWordWrap(True)
+        gtl.addWidget(self.tripkit_lbl)
+        self.tripkit_dl_btn = QPushButton("Download charts with trip kit link...")
+        self.tripkit_dl_btn.clicked.connect(self.download_tripkit)
+        tk_open = QPushButton("Open trip kit import...")
+        tk_open.clicked.connect(lambda: self.open_tripkit(False))
+        gtl.addLayout(hbox(self.tripkit_dl_btn, tk_open, None))
+        lay.addWidget(gt)
         g2 = QGroupBox("Demo data")
         g2l = QVBoxLayout(g2)
         n = QLabel("Re-adds any missing FICTIONAL demo airports (XDMA-XDMD), demo aircraft types (DMO1, DMO2) and "
@@ -76,6 +94,34 @@ class SettingsPage(QWidget):
         self.lbls["counts"].setText(f"{len(repo.airport_codes())} airports, {len(repo.list_aircraft())} aircraft "
                                     f"types, {len(repo.list_rules())} rules, {len(repo.list_assessments(100000))} "
                                     "assessments")
+        folder = tripkit_dir()
+        pdfs = [f for f in folder.iterdir() if f.suffix.lower() == ".pdf"] if folder.is_dir() else []
+        charts = sum(len(a.charts) for a in repo.list_airports())
+        self.tripkit_lbl.setText(f"Trip kit folder: {folder} - {len(pdfs)} trip kit files. Approach Minima "
+                                 f"Database: {charts} approaches.")
+
+    def open_tripkit(self, download: bool):
+        """Trip kit import window; with ``download`` the link dialog opens at once (OPR-TKD-001)."""
+        from ..tripkit_import_dialog import TripkitImportDialog
+        dlg = TripkitImportDialog(self.services, self)
+        dlg.finished.connect(lambda *_: self._after_tripkit(dlg))
+        dlg.show()
+        self._tripkit_dlg = dlg
+        if download:
+            dlg.start_download()
+        return dlg
+
+    def download_tripkit(self):
+        return self.open_tripkit(True)
+
+    def _after_tripkit(self, dlg) -> None:
+        if dlg.saved:
+            self.main.status(f"{dlg.saved} approaches imported from the Jeppesen trip kit - NOT VERIFIED until "
+                             "checked against the charts.")
+        self.refresh()
+        for page in getattr(self.main, "pages", []):
+            if page is not self and type(page).__name__ == "ApproachMinimaPage" and hasattr(page, "refresh"):
+                page.refresh()
 
     def _reseed(self) -> None:
         res = seed_reference_data(self.services.repo)

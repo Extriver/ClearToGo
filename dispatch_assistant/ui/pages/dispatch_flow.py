@@ -9,13 +9,19 @@ All calculations are done by the engine (engine/flow.py); this page only collect
 
 from __future__ import annotations
 
+import re
 from datetime import datetime, timedelta, timezone
 from html import escape
 from typing import Optional
 
 from PySide6.QtCore import QDate, QDateTime, Qt, QTime, QTimer
+from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QApplication,
+    QButtonGroup,
+    QGridLayout,
+    QRadioButton,
+    QStackedWidget,
     QFileDialog,
     QCheckBox,
     QComboBox,
@@ -30,11 +36,13 @@ from PySide6.QtWidgets import (
     QLabel,
     QLineEdit,
     QListWidget,
+    QListWidgetItem,
     QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QScrollArea,
     QSizePolicy,
+    QSplitter,
     QTableWidget,
     QTableWidgetItem,
     QTabWidget,
@@ -47,7 +55,8 @@ from ...core.enums import AirportRole, Status
 from ...palette import c as pal
 from ...palette import resolve, status_bg, status_color, status_var
 from ...core.models import AirportDataInput, AirportInfo, ApproachChart, ChartMinima, Flight
-from ..route_board import ROLE_LONG, AirportCard, Leg, Shade, gauges_for, route_order, verdict
+from ..route_board import (ROLE_LONG, STEP_DONE, STEP_NO, STEP_SUB, AirportCard, FlightItem, RouteHeader, Shade,
+                           StepDelegate, VerdictBar, gauges_for, route_order, verdict)
 from ..widgets import FormScrollArea, page_header
 
 UTC = timezone.utc
@@ -83,6 +92,20 @@ def _dt_edit(h: int) -> QDateTimeEdit:
     w.setDisplayFormat("dd MMM HH:mm 'Z'")
     w.setCalendarPopup(True)
     return w
+
+
+def _field(label: str, w: QWidget) -> QWidget:
+    """A form field with its label above it (flight entry steps)."""
+    box = QWidget()
+    box.setObjectName("FieldBox")
+    v = QVBoxLayout(box)
+    v.setContentsMargins(0, 0, 0, 0)
+    v.setSpacing(5)
+    lab = QLabel(label)
+    lab.setObjectName("FieldLabel")
+    v.addWidget(lab)
+    v.addWidget(w)
+    return box
 
 
 def _from_qdt(q: QDateTime) -> datetime:
@@ -333,71 +356,134 @@ class DispatchFlowPage(QWidget):
         self.flow_id: Optional[int] = None  # saved Dispatch Flow flight being edited (None = new)
         self._restore: dict[str, str] = {}  # approach selections to restore when a saved flight is opened
         self.cards: list[AirportCard] = []
-        root = QVBoxLayout(self)
-        root.setContentsMargins(0, 0, 0, 0)
-        root.setSpacing(10)
+        # redesign concept B (operator 2026-12-04): flights list | header, verdict bar, airport table, detail
+        outer = QHBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.setSpacing(16)
 
-        # ---- header: route, aircraft, times, actions, verdict
+        # ---- saved flights (also on the Dashboard)
+        fp = QFrame()
+        fp.setObjectName("FlightsPanel")
+        fp.setFixedWidth(236)
+        fv = QVBoxLayout(fp)
+        fv.setContentsMargins(12, 14, 12, 12)
+        fv.setSpacing(8)
+        th = QHBoxLayout()
+        ft = QLabel("Flights")
+        ft.setObjectName("PanelTitle")
+        th.addWidget(ft)
+        th.addStretch(1)
+        self.new_btn = QPushButton("New flight")
+        self.new_btn.setObjectName("Primary")
+        self.new_btn.setToolTip("Clear the current flight and start a new one (saved approaches are kept).")
+        self.new_btn.clicked.connect(self.new_flight)
+        th.addWidget(self.new_btn)
+        fv.addLayout(th)
+        self.flight_search = QLineEdit()
+        self.flight_search.setPlaceholderText("Search flight or airport")
+        self.flight_search.setClearButtonEnabled(True)
+        self.flight_search.textChanged.connect(self._filter_flights)
+        fv.addWidget(self.flight_search)
+        lh = QLabel("SAVED FLIGHTS")
+        lh.setObjectName("ListHead")
+        fv.addWidget(lh)
+        self.flight_list = QListWidget()
+        self.flight_list.setObjectName("FlightList")
+        self.flight_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.flight_list.itemClicked.connect(self._open_listed)
+        fv.addWidget(self.flight_list, 1)
+        hint = QLabel("Click a flight to reopen and recalculate it. Delete flights on the Dashboard.")
+        hint.setObjectName("Muted")
+        hint.setWordWrap(True)
+        fv.addWidget(hint)
+        outer.addWidget(fp)
+
+        body = QWidget()
+        root = QVBoxLayout(body)
+        root.setContentsMargins(0, 0, 0, 0)
+        root.setSpacing(12)
+        outer.addWidget(body, 1)
+
+        # ---- header: flight, route, times, actions
         head = QFrame()
         head.setObjectName("BoardHead")
         hl = QHBoxLayout(head)
-        hl.setContentsMargins(18, 10, 18, 10)
-        hl.setSpacing(22)
+        hl.setContentsMargins(2, 0, 0, 0)
+        hl.setSpacing(8)
+        tv = QVBoxLayout()
+        tv.setSpacing(1)
+        self.sub_lbl = QLabel("No flight open")
+        self.sub_lbl.setObjectName("BoardSub")
         self.route_lbl = QLabel("Dispatch Flow")
         self.route_lbl.setObjectName("BoardRoute")
-        hl.addWidget(self.route_lbl)
+        kv_row = QHBoxLayout()
+        kv_row.setSpacing(6)
         self.kv = {}
         for key in ("AIRCRAFT", "STD", "STA"):
-            box = QVBoxLayout()
-            box.setSpacing(0)
             k, v = QLabel(key), QLabel("-")
             k.setObjectName("KvLabel")
             v.setObjectName("KvValue")
-            box.addWidget(k)
-            box.addWidget(v)
-            hl.addLayout(box)
+            kv_row.addWidget(k)
+            kv_row.addWidget(v)
+            kv_row.addSpacing(10)
             self.kv[key] = v
-        self.new_btn = QPushButton("New flight")
-        self.new_btn.setToolTip("Clear the current flight and start a new one (saved approaches are kept).")
-        self.new_btn.clicked.connect(self.new_flight)
-        hl.addWidget(self.new_btn)
+        kv_row.addStretch(1)
+        tv.addWidget(self.sub_lbl)
+        tv.addWidget(self.route_lbl)
+        tv.addLayout(kv_row)
+        hl.addLayout(tv, 1)
         self.edit_btn = QPushButton("Edit flight")
         self.edit_btn.clicked.connect(lambda: self.open_drawer())
         self.paste_btn = QPushButton("Paste TAF / NOTAM")
         self.paste_btn.clicked.connect(lambda: self.open_drawer(self.wx))
-        hl.addWidget(self.edit_btn)
         # operator 2026-11-30: are North Atlantic tracks available for this flight? (FAA NMS, OPR-NAT-001)
         self.nat_btn = QPushButton("NAT tracks")
         self.nat_btn.setToolTip("Download the current North Atlantic tracks (FAA) and check them for this flight.")
         self.nat_btn.clicked.connect(self.show_nat)
-        hl.addWidget(self.nat_btn)
-        hl.addWidget(self.paste_btn)
-        hl.addStretch(1)
-        vb = QVBoxLayout()
-        vb.setSpacing(0)
-        self.verdict_lbl = QLabel("")
-        self.verdict_lbl.setObjectName("Verdict")
-        self.verdict_lbl.setAlignment(Qt.AlignmentFlag.AlignRight)
-        self.summary = QLabel("Press Edit flight to enter the flight.")
-        self.summary.setObjectName("Muted")
-        self.summary.setAlignment(Qt.AlignmentFlag.AlignRight)
-        vb.addWidget(self.verdict_lbl)
-        vb.addWidget(self.summary)
-        hl.addLayout(vb)
+        self.calc_btn = QPushButton("Calculate")
+        self.calc_btn.setObjectName("Primary")
+        self.calc_btn.setToolTip("Calculate the flight with the data entered (opens the flight entry if empty).")
+        self.calc_btn.clicked.connect(lambda: self.run() if self._has_flight() else self.open_drawer())
+        for b_ in (self.edit_btn, self.paste_btn, self.nat_btn, self.calc_btn):
+            hl.addWidget(b_, 0, Qt.AlignmentFlag.AlignTop)
         root.addWidget(head)
 
-        # ---- strip of airport cards (route order)
+        # ---- verdict of the whole flight, with the next action
+        self.verdict_bar = VerdictBar()
+        self.verdict_lbl = QLabel("")
+        self.verdict_lbl.setObjectName("Verdict")
+        self.summary = QLabel("Press Edit flight to enter the flight.")
+        self.summary.setWordWrap(True)
+        self.verdict_bar.text_box.addWidget(self.verdict_lbl)
+        self.verdict_bar.text_box.addWidget(self.summary, 1)
+        self.verdict_find = QPushButton("Find EDTO airport...")
+        self.verdict_find.setToolTip("Suggestions to replace the airport that is not suitable / not confirmed.")
+        self.verdict_find.clicked.connect(self._verdict_action)
+        self.verdict_bar.buttons.addWidget(self.verdict_find)
+        self.verdict_find.hide()
+        self.verdict_bar.set_status(None)
+        root.addWidget(self.verdict_bar)
+
+        # ---- airports of the route as a table (route order)
+        table = QFrame()
+        table.setObjectName("RouteTable")
+        tl = QVBoxLayout(table)
+        tl.setContentsMargins(0, 0, 0, 0)
+        tl.setSpacing(0)
+        tl.addWidget(RouteHeader())
         self.strip = QWidget()
-        self.strip_lay = QHBoxLayout(self.strip)
+        self.strip.setStyleSheet("background: transparent;")
+        self.strip_lay = QVBoxLayout(self.strip)
         self.strip_lay.setContentsMargins(0, 0, 0, 0)
         self.strip_lay.setSpacing(0)
         self.strip_sa = QScrollArea()
         self.strip_sa.setWidgetResizable(True)
         self.strip_sa.setWidget(self.strip)
         self.strip_sa.setFrameShape(QFrame.Shape.NoFrame)
-        self.strip_sa.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.strip_sa.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        root.addWidget(self.strip_sa)
+        self.strip_sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.strip_sa.setStyleSheet("QScrollArea { background: transparent; }")
+        tl.addWidget(self.strip_sa, 1)
+        self.route_table = table
 
         # ---- detail of the selected airport
         det = QFrame()
@@ -471,8 +557,16 @@ class DispatchFlowPage(QWidget):
         self.detail.anchorClicked.connect(self._detail_link)
         self.full_calc = False  # summary by default; 'Show full calculation' switches to the audit table
         dl.addWidget(left, 5)
-        dl.addWidget(self.detail, 5)
-        root.addWidget(det, 1)
+        dl.addWidget(self.detail, 4)
+        split = QSplitter(Qt.Orientation.Vertical)
+        split.setChildrenCollapsible(False)
+        split.addWidget(table)
+        split.addWidget(det)
+        split.setStretchFactor(0, 0)
+        split.setStretchFactor(1, 1)
+        split.setHandleWidth(12)
+        self.split = split
+        root.addWidget(split, 1)
         self.d_enter.hide()
         self.d_edit.hide()
         self.d_find.hide()
@@ -486,7 +580,7 @@ class DispatchFlowPage(QWidget):
         self.afp = QPlainTextEdit()
         self.afp.setPlaceholderText("(FPL-ISR971-IS -A332/H-... -LLBG2230 -N0459F340 DAFNA ... -KJFK1139 KBOS "
                                     "-... REG/4XBAK RALT/BIKF CYYT) - drawn on the EDTO Map as soon as it is pasted.")
-        self.afp.setMaximumHeight(90)
+        self.afp.setMinimumHeight(170)  # its own step (redesign 2026-12-04): room for a whole AFP
         # a pasted AFP goes to the EDTO Map and is drawn there at once (operator 2026-11-20)
         self._afp_timer = QTimer(self)
         self._afp_timer.setSingleShot(True)
@@ -506,7 +600,6 @@ class DispatchFlowPage(QWidget):
         fl.addWidget(g0)
         # 1 flight
         g1 = QGroupBox("1  Flight")
-        f1 = QFormLayout(g1)
         self.dep = QLineEdit()
         self.dest = QLineEdit()
         for w in (self.dep, self.dest):
@@ -533,16 +626,41 @@ class DispatchFlowPage(QWidget):
         self.flight_no = QLineEdit()
         self.flight_no.setMaxLength(12)
         self.flight_no.setPlaceholderText("e.g. 6H123 (optional)")
-        f1.addRow("Flight no.", self.flight_no)
-        f1.addRow("Departure", self.dep)
-        f1.addRow("Destination", self.dest)
-        f1.addRow("Aircraft / reg", self._hb(self.aircraft, self.reg))
-        f1.addRow("STD / ETD", self.std)
-        f1.addRow("STA / ETA", self.sta)
+        # step layout (redesign 'New flight 1', 2026-12-04): labels above the fields, three columns
+        f1 = QGridLayout()
+        f1.setHorizontalSpacing(16)
+        f1.setVerticalSpacing(14)
+        g1.setLayout(f1)
+        self.flight_time = QLabel("-")
+        self.flight_time.setObjectName("ReadOnlyField")
+        self.std.dateTimeChanged.connect(self._show_flight_time)
+        self.sta.dateTimeChanged.connect(self._show_flight_time)
+        for k, (label, w) in enumerate((("Flight number", self.flight_no), ("Departure", self.dep),
+                                        ("Destination", self.dest), ("Aircraft type", self.aircraft),
+                                        ("Registration", self.reg), (None, None),
+                                        ("STD / ETD (UTC)", self.std), ("STA / ETA (UTC)", self.sta),
+                                        ("Flight time", self.flight_time))):
+            if w is not None:
+                f1.addWidget(_field(label, w), k // 3, k % 3)
+        for col in range(3):
+            f1.setColumnStretch(col, 1)
+        # captain: two large choices; the (hidden) combo keeps the value - no default (Q37)
         self.captain_lbl = QLabel("Captain")
-        f1.addRow(self.captain_lbl, self.captain)
+        self.captain_lbl.setObjectName("FieldLabel")
+        f1.addWidget(self.captain_lbl, 3, 0, 1, 3)
+        self.cap_exp = QRadioButton("Experienced\nStandard company minima")
+        self.cap_inexp = QRadioButton("Inexperienced (OM-A 6.1.4)\nHigher minima, crosswind 25 kt, no CAT II/III")
+        self.cap_group = QButtonGroup(self)
+        for k, b_ in enumerate((self.cap_exp, self.cap_inexp)):
+            b_.setObjectName("ChoiceCard")
+            b_.setToolTip(self.captain.toolTip())
+            self.cap_group.addButton(b_, k + 1)
+        self.cap_group.idToggled.connect(lambda i, on: on and self.captain.setCurrentIndex(i))
+        f1.addLayout(self._hl(self.cap_exp, self.cap_inexp), 4, 0, 1, 3)
+        self.captain.hide()
         self.captain.currentIndexChanged.connect(self._style_captain)
         self._style_captain()
+        self._show_flight_time()
         fl.addWidget(g1)
         # 2 destination alternates
         g2 = QGroupBox("2  Destination alternates (window = arrival +/- 1 h)")
@@ -605,7 +723,7 @@ class DispatchFlowPage(QWidget):
         self.wx = QPlainTextEdit()
         self.wx.setPlaceholderText("TAFs - several airports, any order. Company format (header, runway line, FT) is "
                                    "understood. METARs (SA) are ignored - only the TAF is used.")
-        self.wx.setMinimumHeight(110)
+        self.wx.setMinimumHeight(200)
         v4.addWidget(self.wx)
         imp_taf = QPushButton("Import TAFs from .txt / .pdf file...")
         imp_taf.setToolTip("Load a text or PDF file with the TAFs (several airports). Added below what is already in "
@@ -623,7 +741,7 @@ class DispatchFlowPage(QWidget):
         self.notam_box = QPlainTextEdit()
         self.notam_box.setPlaceholderText("NOTAMs - several airports, any order (assigned by their A) location). "
                                           "Leave empty if not checked; type NIL only if checked and none exist.")
-        self.notam_box.setMinimumHeight(90)
+        self.notam_box.setMinimumHeight(160)
         v4.addWidget(self.notam_box)
         imp = QPushButton("Import NOTAMs from .txt / .pdf file...")
         imp.setToolTip("Load a text or PDF file with the NOTAMs (several airports). Added below what is already in the "
@@ -636,12 +754,13 @@ class DispatchFlowPage(QWidget):
         # 5 approaches
         g5 = QGroupBox("5  Approach per airport")
         v5 = QVBoxLayout(g5)
-        self.ap_table = QTableWidget(0, 3)
-        self.ap_table.setHorizontalHeaderLabels(["Airport", "Role", "Approach (chart minima)"])
+        self.ap_table = QTableWidget(0, 4)
+        self.ap_table.setHorizontalHeaderLabels(["Airport", "Role", "Approach (chart minima)", ""])
         hh = self.ap_table.horizontalHeader()
         hh.setSectionResizeMode(0, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(1, QHeaderView.ResizeMode.ResizeToContents)
         hh.setSectionResizeMode(2, QHeaderView.ResizeMode.Stretch)
+        hh.setSectionResizeMode(3, QHeaderView.ResizeMode.ResizeToContents)
         self.ap_table.verticalHeader().setVisible(False)
         self.ap_table.setMinimumHeight(220)
         v5.addWidget(self.ap_table)
@@ -655,39 +774,144 @@ class DispatchFlowPage(QWidget):
         del_ap.setToolTip("Delete the approach chosen for the selected airport from the Approach Minima Database.")
         del_ap.clicked.connect(self._delete_approach)
         v5.addLayout(self._hl(new_ap, edit_ap, del_ap))
-        fl.addWidget(g5)
-        fl.addStretch(1)
-        self.shade = Shade(self)
+        # ---- flight entry: a step-by-step window over the whole application (redesign 'New flight 1',
+        # operator 2026-12-04). Every field of the previous side panel, one section per step; any step can be opened.
+        review = QWidget()
+        rv = QVBoxLayout(review)
+        rv.setContentsMargins(0, 0, 0, 0)
+        self.review = QTextBrowser()
+        self.review.setObjectName("Review")
+        self.review.setOpenLinks(False)
+        self.review.anchorClicked.connect(lambda u: self.go_step(int(u.toString().split(":")[1])))
+        rv.addWidget(self.review)
+        self.steps = [
+            ("Flight plan (AFP)", "Optional - paste the ATC flight plan to fill the flight.", g0),
+            ("Flight", "Route, aircraft, times and captain.", g1),
+            ("Destination alternates", "Window = arrival +/- 1 h.", g2),
+            ("En-route / EDTO airports", "EDTO = 120 min; 60 min = not EDTO. WX window in UTC (HHMM).", g3),
+            ("TAF and NOTAM", "Each box takes all airports, in any order. The raw text is kept.", g4),
+            ("Approaches", "Approach per airport - the chart minima used for the calculation.", g5),
+            ("Review and calculate", "Check the flight, then press Calculate.", review),
+        ]
+        host = self.main if isinstance(self.main, QWidget) else self
+        self.shade = Shade(host)
         self.shade.clicked.connect(self.close_drawer)
-        self.drawer = QFrame(self)
-        self.drawer.setObjectName("Drawer")
-        dv = QVBoxLayout(self.drawer)
-        dv.setContentsMargins(0, 0, 0, 0)
-        dv.setSpacing(0)
-        dh = QHBoxLayout()
-        dh.setContentsMargins(18, 12, 14, 10)
-        dt = QLabel("Edit flight")
-        dt.setObjectName("DrawerTitle")
+        self.drawer = QFrame(host)
+        self.drawer.setObjectName("FlightDialog")
+        dlay = QHBoxLayout(self.drawer)
+        dlay.setContentsMargins(0, 0, 0, 0)
+        dlay.setSpacing(0)
+        nav = QFrame()
+        nav.setObjectName("StepNav")
+        nav.setFixedWidth(258)
+        nv = QVBoxLayout(nav)
+        nv.setContentsMargins(14, 22, 14, 16)
+        nv.setSpacing(6)
+        self.dlg_kind = QLabel("NEW FLIGHT")
+        self.dlg_kind.setObjectName("ListHead")
+        self.dlg_kind.setContentsMargins(10, 0, 0, 6)
+        nv.addWidget(self.dlg_kind)
+        self.step_list = QListWidget()
+        self.step_list.setObjectName("StepList")
+        self.step_list.setItemDelegate(StepDelegate(self.step_list))
+        self.step_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.step_list.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
+        self.step_list.setMouseTracking(True)
+        for k, (title, _hint, _w) in enumerate(self.steps):
+            it = QListWidgetItem(title)
+            it.setData(STEP_NO, k + 1)
+            self.step_list.addItem(it)
+        nv.addWidget(self.step_list, 1)
+        tip = QLabel("Any step can be opened at any time. Calculate when the flight is complete.")
+        tip.setObjectName("Muted")
+        tip.setWordWrap(True)
+        tip.setContentsMargins(10, 0, 6, 0)
+        nv.addWidget(tip)
+        dlay.addWidget(nav)
+        body = QWidget()
+        bv = QVBoxLayout(body)
+        bv.setContentsMargins(0, 0, 0, 0)
+        bv.setSpacing(0)
+        hdr = QFrame()
+        hdr.setObjectName("DialogHead")
+        dh = QHBoxLayout(hdr)
+        dh.setContentsMargins(28, 18, 20, 16)
+        dh.setSpacing(12)
+        tvb = QVBoxLayout()
+        tvb.setSpacing(1)
+        self.step_count = QLabel("")
+        self.step_count.setObjectName("Muted")
+        self.step_title = QLabel("")
+        self.step_title.setObjectName("DrawerTitle")
+        self.step_hint = QLabel("")
+        self.step_hint.setObjectName("Muted")
+        self.step_hint.setWordWrap(True)
+        tvb.addWidget(self.step_count)
+        tvb.addWidget(self.step_title)
+        tvb.addWidget(self.step_hint)
+        dh.addLayout(tvb, 1)
+        self.dlg_route = QLabel("")
+        self.dlg_route.setObjectName("RouteChip")
+        dh.addWidget(self.dlg_route, 0, Qt.AlignmentFlag.AlignTop)
         close = QPushButton("Close")
+        close.setToolTip("Close (Esc). Everything entered is kept.")
         close.clicked.connect(self.close_drawer)
-        dh.addWidget(dt)
-        dh.addStretch(1)
-        dh.addWidget(close)
-        dv.addLayout(dh)
-        sa = FormScrollArea()
-        sa.setWidget(form)
-        dv.addWidget(sa, 1)
-        foot = QHBoxLayout()
-        foot.setContentsMargins(18, 10, 18, 12)
+        dh.addWidget(close, 0, Qt.AlignmentFlag.AlignTop)
+        bv.addWidget(hdr)
+        self.step_stack = QStackedWidget()
+        for _t, _h, w in self.steps:
+            if isinstance(w, QGroupBox):
+                w.setTitle("")
+                w.setObjectName("StepBox")
+            holder = QWidget()
+            hv = QVBoxLayout(holder)
+            hv.setContentsMargins(28, 18, 28, 18)
+            hv.addWidget(w, 1 if w is review else 0)
+            if w is not review:
+                hv.addStretch(1)
+            sa = FormScrollArea()
+            sa.setWidget(holder)
+            self.step_stack.addWidget(sa)
+        bv.addWidget(self.step_stack, 1)
+        foot_w = QFrame()
+        foot_w.setObjectName("DialogFoot")
+        foot = QHBoxLayout(foot_w)
+        foot.setContentsMargins(28, 12, 28, 14)
+        foot.setSpacing(10)
         cancel = QPushButton("Cancel")
+        cancel.setToolTip("Close the window. Everything entered is kept.")
         cancel.clicked.connect(self.close_drawer)
-        run = QPushButton("Calculate")
-        run.setObjectName("Primary")
-        run.clicked.connect(self.run)
+        self.calc_now = QPushButton("Calculate now")
+        self.calc_now.setToolTip("Calculate with what is entered so far.")
+        self.calc_now.clicked.connect(self.run)
+        self.back_btn = QPushButton("Back")
+        self.back_btn.clicked.connect(lambda: self.go_step(self.step_stack.currentIndex() - 1))
+        self.next_btn = QPushButton("Next")
+        self.next_btn.setObjectName("Primary")
+        self.next_btn.clicked.connect(self._next_step)
         foot.addWidget(cancel)
         foot.addStretch(1)
-        foot.addWidget(run)
-        dv.addLayout(foot)
+        foot.addWidget(self.calc_now)
+        foot.addWidget(self.back_btn)
+        foot.addWidget(self.next_btn)
+        bv.addWidget(foot_w)
+        dlay.addWidget(body, 1)
+        self.step_list.currentRowChanged.connect(self.go_step)
+        esc = QShortcut(QKeySequence(Qt.Key.Key_Escape), self.drawer)
+        esc.setContext(Qt.ShortcutContext.WidgetWithChildrenShortcut)
+        esc.activated.connect(self.close_drawer)
+        # step summaries are refreshed once the change is complete (a table row is filled after it is inserted)
+        self._steps_timer = QTimer(self)
+        self._steps_timer.setSingleShot(True)
+        self._steps_timer.setInterval(0)
+        self._steps_timer.timeout.connect(self._update_steps)
+        for sig in (self.afp.textChanged, self.dep.textChanged, self.dest.textChanged, self.wx.textChanged,
+                    self.notam_box.textChanged, self.captain.currentIndexChanged, self.flight_no.textChanged):
+            sig.connect(lambda *_a: self._steps_timer.start())  # (the signal value is not a delay)
+        for m in (self.alt_list.model(), self.edto_table.model(), self.ap_table.model()):
+            m.rowsInserted.connect(lambda *_a: self._steps_timer.start())
+            m.rowsRemoved.connect(lambda *_a: self._steps_timer.start())
+        self.go_step(0)
         self.shade.hide()
         self.drawer.hide()
         self._empty_state()
@@ -712,6 +936,7 @@ class DispatchFlowPage(QWidget):
         return w
 
     def refresh(self) -> None:
+        self.refresh_flights()
         cur = self.aircraft.currentText()
         self.aircraft.clear()
         for a in self.services.repo.list_aircraft():
@@ -1088,6 +1313,10 @@ class DispatchFlowPage(QWidget):
                 if i >= 0:
                     combo.setCurrentIndex(i)
             self.ap_table.setCellWidget(r, 2, combo)
+            chart_b = QPushButton("Chart")
+            chart_b.setToolTip(f"Show the Jeppesen chart of the chosen approach at {icao} (trip kit on this PC)")
+            chart_b.clicked.connect(lambda _=False, i=icao, ro=role: self.show_chart(i, ro))
+            self.ap_table.setCellWidget(r, 3, chart_b)
         self._fit_ap_table()
 
     def _fit_lists(self) -> None:
@@ -1100,6 +1329,31 @@ class DispatchFlowPage(QWidget):
         a = self.alt_list
         rh = a.sizeHintForRow(0) if a.count() else a.fontMetrics().height() + 6
         a.setFixedHeight(max(a.count(), 2) * rh + 2 * a.frameWidth() + 4)
+
+    def show_chart(self, icao: str, role: str = ""):
+        """Chart viewer at the approach chosen in step 5 (or the recommended / first one) - operator 2026-12-04."""
+        from ..chart_viewer import show_chart
+        a = self.services.repo.get_airport(icao)
+        charts = a.charts if a and not a.reference_stub else []
+        data = ""
+        for r in range(self.ap_table.rowCount()):
+            if self.ap_table.item(r, 0).text() == icao and (not role or self.ap_table.item(r, 1).text() == role):
+                data = str(self.ap_table.cellWidget(r, 2).currentData() or "")
+                break
+        ch = next((c for c in charts if data == f"chart:{c.id}"), None)
+        if ch is None:  # 'All saved approaches': the approach the calculation used, if any
+            used = next((row for row in self.rows if row.icao == icao and row.assessment is not None), None)
+            if used is not None:
+                from ...engine.flow import approach_overview
+                from ...engine.charts import chart_labels
+                cat = "C" if used.role == "EDTO" else self._cat()
+                by_label = {v: k for k, v in chart_labels(charts, cat).items()}
+                cid = next((by_label.get(o["approach"]) for o in approach_overview(used.assessment)
+                            if o["status"] == "USED"), None)
+                ch = next((c for c in charts if c.id == cid), None)
+        if ch is None:
+            ch = next((c for c in charts if c.approach_type != "CIRCLING"), None)
+        return show_chart(self, icao, ch)
 
     def _fit_ap_table(self) -> None:
         """Step 5 table as tall as its rows (the form scrolls, not the table) - operator 2026-11-28: 'very small'."""
@@ -1357,6 +1611,7 @@ class DispatchFlowPage(QWidget):
                   "airports": [[r.icao, r.role, r.result] for r in self.rows]}
         try:
             self.flow_id = self.services.repo.save_flow(self.flow_id, self.flow_state(), result)
+            self.refresh_flights()
             self.main.status(f"Flight saved ({self.flight_no.text().strip() or 'no flight no.'} "
                              f"{self.dep.text().strip()}-{self.dest.text().strip()}) - reopen it from the Dashboard.")
         except Exception as exc:  # saving must never hide the result
@@ -1406,6 +1661,7 @@ class DispatchFlowPage(QWidget):
         self._refresh_airports()
         self._restore = {}
         self.flow_id = flow_id
+        self.refresh_flights()
         if calculate and self.dep.text() and self.dest.text():
             if not self.captain.currentData():  # not recalculated before the captain is chosen (Q37)
                 self.rows, self.last = [], None
@@ -1422,22 +1678,124 @@ class DispatchFlowPage(QWidget):
         self._place_drawer()
 
     def _place_drawer(self) -> None:
-        w = min(720, max(420, self.width() - 80))
-        self.shade.setGeometry(self.rect())
-        self.drawer.setGeometry(self.width() - w, 0, w, self.height())
+        host = self.drawer.parentWidget()
+        r = host.rect()
+        w, h = min(1140, r.width() - 48), min(800, r.height() - 36)
+        self.shade.setGeometry(r)
+        self.drawer.setGeometry(r.x() + (r.width() - w) // 2, r.y() + (r.height() - h) // 2, w, h)
 
     def open_drawer(self, focus: Optional[QWidget] = None) -> None:
+        """Open the flight entry window at the step holding ``focus`` (default: the departure field)."""
         self._refresh_airports()
+        focus = focus or self.dep
+        k = next((i for i, (_t, _h, w) in enumerate(self.steps) if w is focus or w.isAncestorOf(focus)), 1)
+        new = self.flow_id is None and not self.rows
+        self.dlg_kind.setText("NEW FLIGHT" if new else "EDIT FLIGHT")
         self._place_drawer()
         self.shade.show()
         self.drawer.show()
         self.shade.raise_()
         self.drawer.raise_()
-        (focus or self.dep).setFocus()
+        self.go_step(k)
+        focus.setFocus()
 
     def close_drawer(self) -> None:
         self.drawer.hide()
         self.shade.hide()
+
+    def go_step(self, k: int) -> None:
+        if not (0 <= k < len(self.steps)):
+            return
+        self.step_stack.setCurrentIndex(k)
+        if self.step_list.currentRow() != k:
+            self.step_list.blockSignals(True)
+            self.step_list.setCurrentRow(k)
+            self.step_list.blockSignals(False)
+        title, hint, _w = self.steps[k]
+        self.step_count.setText(f"Step {k + 1} of {len(self.steps)}")
+        self.step_title.setText(title)
+        self.step_hint.setText(hint)
+        last = k == len(self.steps) - 1
+        self.back_btn.setEnabled(k > 0)
+        self.next_btn.setText("Calculate" if last else f"Next: {self.steps[k + 1][0]}")
+        self.calc_now.setVisible(not last)
+        self._update_steps()
+
+    def _next_step(self) -> None:
+        k = self.step_stack.currentIndex()
+        if k == len(self.steps) - 1:
+            self.run()
+        else:
+            self.go_step(k + 1)
+
+    def _step_state(self) -> list[tuple[str, bool]]:
+        """(summary, complete) of each step for the step list."""
+        dep, dest = self.dep.text().strip().upper(), self.dest.text().strip().upper()
+        n_alt, n_er, n_ap = self.alt_list.count(), self.edto_table.rowCount(), self.ap_table.rowCount()
+        wx = self.wx.toPlainText().strip()
+        notam = self.notam_box.toPlainText().strip()
+        return [
+            ("Pasted" if self.afp.toPlainText().strip() else "Optional", bool(self.afp.toPlainText().strip())),
+            (f"{dep} \u2192 {dest}" if dep and dest else "Route, aircraft, times, captain",
+             bool(dep and dest and self.captain.currentData())),
+            (f"{n_alt} added" if n_alt else "None added", n_alt > 0),
+            (f"{n_er} added" if n_er else "None added", n_er > 0),
+            (("TAF pasted" if wx else "No TAF") + " · "
+             + ("NOTAM pasted" if notam else "no NOTAM"), bool(wx)),
+            (f"{n_ap} airport{'s' if n_ap != 1 else ''}" if n_ap else "Airports appear here", n_ap > 0),
+            ("", False),
+        ]
+
+    def _update_steps(self, *_a) -> None:
+        if not hasattr(self, "step_list"):
+            return
+        for k, (summary, done) in enumerate(self._step_state()):
+            it = self.step_list.item(k)
+            it.setData(STEP_SUB, summary)
+            it.setData(STEP_DONE, done)
+        dep, dest = self.dep.text().strip().upper(), self.dest.text().strip().upper()
+        fno = self.flight_no.text().strip().upper()
+        self.dlg_route.setText(" · ".join(x for x in (fno, f"{dep} \u2192 {dest}" if dep and dest else "") if x))
+        self.dlg_route.setVisible(bool(self.dlg_route.text()))
+        if self.step_stack.currentIndex() == len(self.steps) - 1:
+            self._render_review()
+
+    def _render_review(self) -> None:
+        """Last step: everything entered, with what is missing - each line links back to its step."""
+        st = self.flow_state()
+        missing = []
+        if not (st["dep"] and st["dest"]):
+            missing.append(("Departure and destination are required.", 1))
+        if not st["captain"]:
+            missing.append(("Choose the captain (Experienced / Inexperienced).", 1))
+        if not st["briefing"].strip():
+            missing.append(("No TAF pasted - airports will be INSUFFICIENT DATA.", 4))
+        if not st["notams"].strip():
+            missing.append(("No NOTAM pasted - leave empty only if not checked; type NIL if checked and none.", 4))
+        cap = {"EXPERIENCED": "Experienced", "INEXPERIENCED": "Inexperienced"}.get(st["captain"], "not chosen")
+        er = ", ".join(f"{e[0]} ({e[1]}{' ' + e[2] + '-' + e[3] if len(e) > 3 and e[2] else ''})"
+                       for e in st["enroute"]) or "none"
+        rows = [("Flight", f"{st['flight_no'] or '-'}  {st['dep'] or '?'} \u2192 {st['dest'] or '?'}", 1),
+                ("Aircraft", f"{self.aircraft.currentText()}  {st['reg']}", 1),
+                ("STD / STA", f"{self.std.text()}  \u2192  {self.sta.text()}", 1),
+                ("Captain", cap, 1),
+                ("Destination alternates", ", ".join(st["alternates"]) or "none", 2),
+                ("En-route airports", er, 3),
+                ("TAF / NOTAM", self.step_list.item(4).data(STEP_SUB) or "", 4),
+                ("Approaches", self.step_list.item(5).data(STEP_SUB) or "", 5)]
+        html = ["<table width='100%' cellspacing='0' cellpadding='7'>"]
+        for label, value, k in rows:
+            html.append(f"<tr><td width='190' style='color:var(--muted)'>{escape(label)}</td>"
+                        f"<td><b>{escape(value)}</b></td><td align='right'><a href='step:{k}' "
+                        f"style='color:var(--accent); text-decoration:none'>Edit</a></td></tr>")
+        html.append("</table>")
+        if missing:
+            html.append("<h4 style='color:var(--invalid)'>Before you calculate</h4><ul>")
+            html += [f"<li><a href='step:{k}' style='color:var(--invalid)'>{escape(t)}</a></li>" for t, k in missing]
+            html.append("</ul>")
+        else:
+            html.append("<p style='color:var(--valid)'><b>The flight is complete - press Calculate.</b></p>")
+        self.review.setHtml(resolve("".join(html)))
 
     def _has_flight(self) -> bool:
         return bool(self.last or self.dep.text().strip() or self.dest.text().strip() or self.alt_list.count()
@@ -1489,24 +1847,42 @@ class DispatchFlowPage(QWidget):
         self.info_tabs.setTabText(1, "NOTAMs")
         self.info_tabs.setTabText(2, "Checks")
         self._empty_state()
+        self.flight_list.clearSelection()
         if open_drawer:
-            self.open_drawer(self.dep)
+            self.open_drawer(self.afp)
 
     # ------------------------------------------------------------------ board
     def _clear_strip(self) -> None:
         _clear_layout(self.strip_lay)
         self.cards = []
 
+    def _fit_table(self) -> None:
+        """Airport table as tall as its lines (up to 7 lines; more scroll inside it)."""
+        n = max(1, len(self.cards))
+        line = max((c.sizeHint().height() for c in self.cards), default=60)
+        h = min(n, 7) * line + 2
+        self.strip_sa.setMinimumHeight(min(h, 3 * line + 2))
+        self.strip_sa.setMaximumHeight(h)
+        self.route_table.setMaximumHeight(h + 36)
+        total = self.split.height() or 700
+        self.split.setSizes([h + 36, max(260, total - h - 36)])
+
     def _empty_state(self) -> None:
         self._clear_strip()
         lab = QLabel("No flight calculated yet. Press <b>Edit flight</b>, enter the flight, paste the briefing "
-                     "and press Calculate.")
+                     "and press Calculate - or reopen a saved flight on the left.")
         lab.setObjectName("Muted")
         lab.setTextFormat(Qt.TextFormat.RichText)
-        lab.setContentsMargins(4, 18, 4, 18)
+        lab.setWordWrap(True)
+        lab.setContentsMargins(18, 18, 18, 18)
         self.strip_lay.addWidget(lab)
         self.strip_lay.addStretch(1)
-        self.strip_sa.setFixedHeight(64)
+        self.strip_sa.setMinimumHeight(64)
+        self.strip_sa.setMaximumHeight(64)
+        self.route_table.setMaximumHeight(100)
+        self.sub_lbl.setText("No flight open")
+        self.verdict_bar.set_status(None)
+        self.verdict_find.hide()
 
     def _show_rows(self) -> None:
         self.rows = route_order(self.rows)
@@ -1517,23 +1893,79 @@ class DispatchFlowPage(QWidget):
             self.kv["AIRCRAFT"].setText(f"{fl.registration or '-'} {fl.aircraft_type}".strip())
             self.kv["STD"].setText(f"{fl.etd:%d %H%MZ}" if fl.etd else "-")
             self.kv["STA"].setText(f"{fl.eta:%d %H%MZ}" if fl.eta else "-")
+            sub = [fl.flight_number or "No flight no.", fl.aircraft_type, fl.registration]
+            if fl.edto and fl.edto_diversion_time_min:
+                sub.append(f"EDTO {fl.edto_diversion_time_min} min")
+            self.sub_lbl.setText("  \u00b7  ".join(x for x in sub if x))
         head, st, counts = verdict(self.rows)
         self.verdict_lbl.setText(head)
-        self.verdict_lbl.setStyleSheet(f"color:{status_color(st)};")
+        self.verdict_lbl.setStyleSheet("")
         self.summary.setText(counts)
+        self.verdict_bar.set_status(st)
+        bad = self._replace_target()
+        self.verdict_find.setVisible(bad is not None)
+        if bad is not None:
+            self.verdict_find.setText("Find EDTO airport..." if self.rows[bad].role == "EDTO"
+                                      else "Find alternate...")
         for i, row in enumerate(self.rows):
-            if i:
-                self.strip_lay.addWidget(Leg())
-            card = AirportCard(i, row)
+            card = AirportCard(i, row, last=i == len(self.rows) - 1)
             card.clicked.connect(self.select_airport)
+            card.chart.connect(lambda k: self.show_chart(self.rows[k].icao, self.rows[k].role))
             self.strip_lay.addWidget(card)
             self.cards.append(card)
-        self.strip_sa.setFixedHeight(max((c.sizeHint().height() for c in self.cards), default=60) + 14)
+        self.strip_lay.addStretch(1)
+        self._fit_table()
         if self.rows:
             # open on the most serious problem: not suitable, then insufficient data, else the first airport
             worst = next((i for st in (Status.INVALID, Status.UNKNOWN)
                           for i, r in enumerate(self.rows) if r.status == st), 0)
             self.select_airport(worst)
+
+    def _replace_target(self) -> Optional[int]:
+        """First EDTO airport, then destination alternate, that is not suitable / not confirmed (verdict button)."""
+        for role in ("EDTO", "ALTN"):
+            for st in (Status.INVALID, Status.UNKNOWN):
+                i = next((k for k, r in enumerate(self.rows) if r.role == role and r.status == st), None)
+                if i is not None:
+                    return i
+        return None
+
+    def _verdict_action(self) -> None:
+        i = self._replace_target()
+        if i is not None:
+            self.select_airport(i)
+            self.find_replacement()
+
+    # ---- saved flights list (left)
+    def refresh_flights(self) -> None:
+        try:
+            flows = self.services.repo.list_flows(200)
+        except Exception:  # noqa: BLE001 - the list is a convenience; never block the page
+            flows = []
+        self.flight_list.clear()
+        for f in flows:
+            it = QListWidgetItem()
+            it.setData(Qt.ItemDataRole.UserRole, f["id"])
+            it.setData(Qt.ItemDataRole.UserRole + 1, f"{f['flight_number'] or ''} {f['route'] or ''}".upper())
+            w = FlightItem(f)
+            it.setSizeHint(w.sizeHint())
+            self.flight_list.addItem(it)
+            self.flight_list.setItemWidget(it, w)
+            if f["id"] == self.flow_id:
+                it.setSelected(True)
+                self.flight_list.setCurrentItem(it)
+        self._filter_flights(self.flight_search.text())
+
+    def _filter_flights(self, text: str) -> None:
+        t = (text or "").strip().upper()
+        for r in range(self.flight_list.count()):
+            it = self.flight_list.item(r)
+            it.setHidden(bool(t) and t not in (it.data(Qt.ItemDataRole.UserRole + 1) or ""))
+
+    def _open_listed(self, it) -> None:
+        fid = it.data(Qt.ItemDataRole.UserRole)
+        if fid is not None and fid != self.flow_id:
+            self.load_flow(int(fid))
 
     def select_airport(self, i: int) -> None:
         from ...reports.html_report import notam_section, taf_section
@@ -1802,7 +2234,8 @@ class DispatchFlowPage(QWidget):
             mins = f"{o['landing_ft']} ft / {o['landing_m']} m" if o["landing_ft"] is not None else "-"
             note = escape(o["plain_reason"]) + (f" <span style='color:{muted};'>({escape(', '.join(o['tags']))})"
                                                 "</span>" if o["tags"] else "")
-            edit = f"<a href='edit:{cid}' style='color:{accent};'>Edit</a>" if cid else ""
+            edit = (f"<a href='chart:{cid}' style='color:{accent};'>Chart</a> &nbsp; "
+                    f"<a href='edit:{cid}' style='color:{accent};'>Edit</a>") if cid else ""
             status_link = (f"<a href='why:{k}' style='color:{col}; text-decoration:none;'><b>{escape(st)}</b></a>"
                            f" <span style='color:{muted}; font-size:small;'>&#9432;</span>")
             rows.append(f"<tr><td>{name}</td><td>{escape(mins)}</td><td style='color:{col};'>{status_link}"
@@ -1810,7 +2243,8 @@ class DispatchFlowPage(QWidget):
         for c in missing:
             rows.append(f"<tr><td><b>{escape(c.label)}</b></td><td>-</td><td style='color:{red};'><b>Not usable</b>"
                         f"<br><span style='color:{muted};'>minima missing for this aircraft category</span></td>"
-                        f"<td><a href='edit:{c.id}' style='color:{accent};'>Edit</a></td></tr>")
+                        f"<td><a href='chart:{c.id}' style='color:{accent};'>Chart</a> &nbsp; "
+                        f"<a href='edit:{c.id}' style='color:{accent};'>Edit</a></td></tr>")
         n_ok = sum(1 for o in ov if o["status"] in ("USED", "usable"))
         self.info_tabs.setTabText(3, f"Approaches ({n_ok}/{len(ov) + len(missing)})")
         self.info_tabs.setTabToolTip(3, f"{n_ok} usable of {len(ov) + len(missing)} saved approaches")
@@ -1843,6 +2277,13 @@ class DispatchFlowPage(QWidget):
             return
         if txt.startswith(("use:", "auto")):
             self.use_approach(self.rows[self.sel], txt.split(":", 1)[1] if ":" in txt else None)
+            return
+        if txt.startswith("chart:"):
+            from ..chart_viewer import show_chart
+            icao = self.rows[self.sel].icao
+            a = self.services.repo.get_airport(icao)
+            ch = next((c for c in (a.charts if a else []) if str(c.id) == txt.split(":", 1)[1]), None)
+            show_chart(self, icao, ch)
             return
         if not txt.startswith("edit:"):
             return
@@ -1943,16 +2384,23 @@ class DispatchFlowPage(QWidget):
 
     def _style_captain(self, *_a) -> None:
         """Captain not chosen: highlighted so it cannot be missed (operator 2026-11-21); normal once chosen."""
-        if self.captain.currentData():
-            self.captain.setStyleSheet("")
-            self.captain_lbl.setText("Captain")
-            self.captain_lbl.setStyleSheet("")
-            return
-        red, bg = pal("invalid"), pal("invalid_bg")
-        self.captain.setStyleSheet(f"QComboBox {{ border: 2px solid {red}; background: {bg}; color: {red}; "
-                                   "font-weight: bold; padding: 2px 6px; border-radius: 3px; }")
-        self.captain_lbl.setText("Captain – required")
-        self.captain_lbl.setStyleSheet(f"color: {red}; font-weight: bold;")
+        i = self.captain.currentIndex()
+        self.cap_group.setExclusive(False)
+        for k, b_ in enumerate((self.cap_exp, self.cap_inexp)):
+            b_.blockSignals(True)
+            b_.setChecked(i == k + 1)
+            b_.blockSignals(False)
+        self.cap_group.setExclusive(True)
+        missing = not self.captain.currentData()
+        red = pal("invalid")
+        for b_ in (self.cap_exp, self.cap_inexp):
+            b_.setStyleSheet(f"QRadioButton#ChoiceCard {{ border: 1.5px solid {red}; }}" if missing else "")
+        self.captain_lbl.setText("Captain – required" if missing else "Captain")
+        self.captain_lbl.setStyleSheet(f"color: {red}; font-weight: bold;" if missing else "")
+
+    def _show_flight_time(self, *_a) -> None:
+        mins = int((_from_qdt(self.sta.dateTime()) - _from_qdt(self.std.dateTime())).total_seconds() // 60)
+        self.flight_time.setText(f"{mins // 60} h {mins % 60:02d} min" if mins > 0 else "STA before STD")
 
     def on_theme(self) -> None:
         """Day / Night switched: redraw the board."""
@@ -1961,6 +2409,7 @@ class DispatchFlowPage(QWidget):
             card.restyle()
         if self.rows:
             head, st, _ = verdict(self.rows)
-            self.verdict_lbl.setStyleSheet(f"color:{status_color(st)};")
             self.select_airport(self.sel)
+        self.verdict_bar.restyle()
+        self.refresh_flights()
         self.strip.update()

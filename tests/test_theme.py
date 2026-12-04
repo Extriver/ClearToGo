@@ -44,13 +44,13 @@ def test_switch_restyles_app_and_is_saved(qapp, tmp_path, temp_settings):
     win = MainWindow(Services(tmp_path / "theme.db"))
     win.navigate("Settings")
     page = win.page("Settings")
-    day = next(b for b in page.theme_group.buttons() if b.property("mode") == "day")
-    day.setChecked(True)
-    assert palette.mode() == "day" and saved_mode() == "day"
-    assert palette.PALETTES["day"]["bg"] in qapp.styleSheet()
     night = next(b for b in page.theme_group.buttons() if b.property("mode") == "night")
+    day = next(b for b in page.theme_group.buttons() if b.property("mode") == "day")
     night.setChecked(True)
-    assert palette.mode() == "night" and palette.PALETTES["night"]["bg"] in qapp.styleSheet()
+    assert palette.mode() == "night" and saved_mode() == "night"
+    assert palette.PALETTES["night"]["bg"] in qapp.styleSheet()
+    day.setChecked(True)
+    assert palette.mode() == "day" and saved_mode() == "day" and palette.PALETTES["day"]["bg"] in qapp.styleSheet()
     win.close()
 
 

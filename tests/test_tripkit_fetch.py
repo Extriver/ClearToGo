@@ -116,3 +116,28 @@ def test_dialog_expired_popup(tmp_path, monkeypatch):
     assert "expired" in shown["critical"][1]
     dlg.close()
     del app
+
+
+def test_settings_download_button(tmp_path, monkeypatch):
+    """Settings > Jeppesen Trip Kit > 'Download charts with trip kit link...' opens the import window and asks for
+    the link at once."""
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    app = QApplication.instance() or QApplication([])
+    from dispatch_assistant.ui.pages.settings import SettingsPage
+    from dispatch_assistant.ui.services import Services
+    from dispatch_assistant.ui import tripkit_import_dialog as tid
+    called = []
+    monkeypatch.setattr(tid.TripkitImportDialog, "start_download", lambda self: called.append(self))
+
+    class Main:
+        pages = []
+        def status(self, msg):
+            pass
+    page = SettingsPage(Services(tmp_path / "s.db"), Main())
+    page.refresh()
+    assert "trip kit files" in page.tripkit_lbl.text()
+    dlg = page.download_tripkit()
+    assert called == [dlg] and dlg.isVisible()
+    dlg.close()
+    del app

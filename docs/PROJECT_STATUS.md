@@ -465,6 +465,13 @@ See git history and `docs/ARCHITECTURE.md`.
   255 of 267 authorised airports now have charts (4,657 entries in total). No charts: EDDT, EYKI, EZNV, KMZJ, LLET,
   LLOV, LRIQ, UKCC, URRR, UTTT (not in the Jeppesen coverage), HHMS (values printed without RVR / VIS - enter
   manually), LGST (minima box not readable - enter manually). 627 approaches remain 'Enter manually'.
+- **Settings > Jeppesen Trip Kit (operator 2026-12-04):** 'Download charts with trip kit link...' (new PC: download,
+  read, import) and 'Open trip kit import...'; shows the trip kit files and the number of approaches.
+- **Chart viewer (operator 2026-12-04):** 'Chart' button next to each approach in Dispatch Flow step 5, 'Chart' link
+  per approach in the Approaches tab after Calculate, 'Show chart' in the Approach Minima Database. Opens the trip kit
+  page of the approach (page recorded by the import, else chart reference, else runway + type) in a separate window
+  with all charts of the airport, zoom and previous / next. Page index cached in `data/tripkit/chart-index.json`
+  (built once, about 3 min for the full trip kit).
 - Reader fixes: US stacked fractions on their own line ('RVR 24 or 1/2' - US airports 36% -> 88% read);
   approval-list airports are created by the import (get_airport returns a stub); aerodromes below sea level
   (EHAM, EHRD) accept DA/MDA below DH/MDH (down to 80 ft below MSL).
@@ -473,6 +480,34 @@ See git history and `docs/ARCHITECTURE.md`.
   missing RVR added (Canada, KJFK), and value errors fixed (operator 2026-12-04: 'fix them according to the charts'): CYYT LOC (GS out) 16
   1/2 -> 1 1/2 SM, CYYR LOC (GS out) 08 MDH 250 -> 420 ft with RVR 5000 ft / 1 SM, KJFK 21-2 ILS runway 04L -> 04R,
   KJFK LOC (GS out) 04R 1 1/2 -> 1 SM, HTZA ILS Z 18 1400 -> 700 m, BIKF LOC (GS out) 10 759 -> 750 m.
+
+### Redesign "Clean Light" (2026-12-04, operator chose concept B of three mock-ups)
+- Every page, button and option kept; layout and look changed (`palette.py`, `ui/theme.py`, `ui/main_window.py`,
+  `ui/route_board.py`, `ui/pages/dispatch_flow.py`).
+- Shell: white icon rail (icon + short label per page, groups separated by a line, full name in the tooltip),
+  Day / Night switch at the bottom of the rail (also in Settings). Slim top bar: the safety disclaimer in full on every
+  page (red when rules were changed outside the app), version, UTC clock.
+- Colours: cool grey page, white cards, one blue accent, pill status labels. Day is the default; the first start with
+  the new design opens in Day once (Night is one click away and is remembered).
+- Dispatch Flow: saved flights list on the left (search, New flight, status of each flight; click to reopen and
+  recalculate); header with flight / route / times and Edit flight, Paste TAF / NOTAM, NAT tracks, Calculate; a
+  verdict bar tinted by the result with a 'Find EDTO airport / alternate' button when one fails; the airports as a
+  table in route order (role, airport, approach and window, required, forecast, status, Chart button per airport);
+  below it the selected airport (gauges, action, TAF / NOTAMs / Checks / Approaches) and the minima calculation.
+  The table / detail split can be dragged. Still fits 1280 px at 150 % scaling.
+
+### New flight window and Home page (2026-12-04, operator chose 'New flight 1' and 'Home 1')
+- Flight entry is a centred window over the whole app (no more side panel), one step per section: Flight plan (AFP),
+  Flight, Destination alternates, En-route / EDTO airports, TAF and NOTAM, Approaches, Review and calculate. The step
+  list shows a tick and a one-line summary when a step is complete; any step can be opened at any time; Back / Next,
+  'Calculate now' on every step, Esc or Close keeps what was entered. Flight step: fields in a grid with labels above,
+  flight time shown, captain as two large choices (still required, red until chosen). The review step lists
+  everything with 'Edit' links and what is missing (route, captain, TAF, NOTAM). Every field is unchanged.
+- Home: date, 'Today's operations'; shortcuts (New flight, Continue the last flight, EDTO Map, Approach minima);
+  key numbers (flights saved 24 h, not suitable / NO-GO, cannot be confirmed, rules waiting for you); recent flights
+  (Dispatch Flow flights with Open / Delete, and the Flight Assessment results of 24 h as a second tab); 'Needs your
+  attention' (unsuitable / unconfirmed airports of the latest flights, then the implemented-check issues);
+  'Information required from you'. Run demo scenario kept.
 
 ### Known limitations
 - All OM-A rules are **DRAFT** until you verify them, so assessments remain non-operational.

@@ -42,7 +42,7 @@ def test_main_workflow(qapp, tmp_path):
     win.navigate("Dashboard")
     dash = win.page("Dashboard")
     assert dash.recent.rowCount() == 1
-    assert dash.issues.rowCount() > 0
+    assert dash.attention.count() > 0 and dash.attention.itemWidget(dash.attention.item(0)) is not None
 
     win.navigate("Assessment History")
     hist = win.page("Assessment History")
