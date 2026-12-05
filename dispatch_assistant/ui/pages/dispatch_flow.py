@@ -2120,14 +2120,12 @@ class DispatchFlowPage(QWidget):
         self.flights_panel.setVisible(show)
         self.show_flights_btn.setVisible(not show)
         if save:
-            from PySide6.QtCore import QSettings
-            from ..theme import SETTINGS_APP, SETTINGS_ORG
-            QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(self.FLIGHTS_KEY, not show)
+            from ..theme import app_settings
+            app_settings().setValue(self.FLIGHTS_KEY, not show)
 
     def _restore_flights_panel(self) -> None:
-        from PySide6.QtCore import QSettings
-        from ..theme import SETTINGS_APP, SETTINGS_ORG
-        hidden = QSettings(SETTINGS_ORG, SETTINGS_APP).value(self.FLIGHTS_KEY, False)
+        from ..theme import app_settings
+        hidden = app_settings().value(self.FLIGHTS_KEY, False)
         self._toggle_flights(str(hidden).lower() not in ("true", "1"), save=False)
 
     VIEW_KEY = "ui/route_view"
@@ -2139,15 +2137,13 @@ class DispatchFlowPage(QWidget):
         (self.view_timeline if timeline else self.view_table).setChecked(True)
         self.route_title.setText("ROUTE TIMELINE (UTC)" if timeline else "AIRPORTS OF THE ROUTE")
         if save:
-            from PySide6.QtCore import QSettings
-            from ..theme import SETTINGS_APP, SETTINGS_ORG
-            QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(self.VIEW_KEY, "timeline" if timeline else "table")
+            from ..theme import app_settings
+            app_settings().setValue(self.VIEW_KEY, "timeline" if timeline else "table")
         self._fit_table()
 
     def _restore_route_view(self) -> None:
-        from PySide6.QtCore import QSettings
-        from ..theme import SETTINGS_APP, SETTINGS_ORG
-        self.set_route_view(str(QSettings(SETTINGS_ORG, SETTINGS_APP).value(self.VIEW_KEY, "timeline")), save=False)
+        from ..theme import app_settings
+        self.set_route_view(str(app_settings().value(self.VIEW_KEY, "timeline")), save=False)
 
     def _fit_table(self) -> None:
         """Route area as tall as its content: the timeline, or the table lines (up to 7; more scroll inside it)."""

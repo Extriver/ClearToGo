@@ -214,11 +214,17 @@ def status_color(status: str) -> str:
 DESIGN_KEY, DESIGN = "ui/design", "B"
 
 
+def app_settings():
+    """Per-user settings of the theme. Uses the default settings format (registry in the application; tests point it
+    at a temporary INI file, so they never touch the user's real settings)."""
+    from PySide6.QtCore import QSettings
+    return QSettings(QSettings.defaultFormat(), QSettings.Scope.UserScope, SETTINGS_ORG, SETTINGS_APP)
+
+
 def saved_mode() -> str:
     """Theme chosen in Settings (per Windows user), default Day. The first start with the new design (concept B,
     a light design, operator 2026-12-04) opens it in Day once; Night stays one click away."""
-    from PySide6.QtCore import QSettings
-    st = QSettings(SETTINGS_ORG, SETTINGS_APP)
+    st = app_settings()
     if st.value(DESIGN_KEY, "") != DESIGN:
         st.setValue(DESIGN_KEY, DESIGN)
         st.setValue(SETTINGS_KEY, palette.DEFAULT_MODE)
@@ -287,8 +293,9 @@ def apply_theme(app, mode: str, save: bool = True) -> None:
         if w.isVisible():
             style_title_bar(w)
     if save:
-        from PySide6.QtCore import QSettings
-        QSettings(SETTINGS_ORG, SETTINGS_APP).setValue(SETTINGS_KEY, palette.mode())
+        st = app_settings()
+        st.setValue(SETTINGS_KEY, palette.mode())
+        st.setValue(DESIGN_KEY, DESIGN)  # a choice made with this design is never reset by the first-start rule
 
 
 # backwards compatibility (stylesheet of the default theme)

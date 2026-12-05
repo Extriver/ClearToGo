@@ -99,9 +99,8 @@ class _Downloader(QObject):
 
 
 def _settings():
-    from PySide6.QtCore import QSettings
-    from .theme import SETTINGS_APP, SETTINGS_ORG
-    return QSettings(SETTINGS_ORG, SETTINGS_APP)
+    from .theme import app_settings
+    return app_settings()
 
 
 class TripkitLinkDialog(QDialog):

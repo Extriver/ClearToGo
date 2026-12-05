@@ -66,3 +66,18 @@ def _no_reference_runways(request, monkeypatch):
     except ImportError:
         return
     monkeypatch.setattr(geodata, "reference_runways", lambda icao: [])
+
+
+@pytest.fixture(autouse=True)
+def _fresh_user_settings(tmp_path_factory):
+    """Every test gets empty per-user settings in a temporary INI file: the user's real settings (registry: theme,
+    panels, remembered trip kit link) are never read or changed, and the tests behave as on a new computer (the
+    GitHub release build)."""
+    try:
+        from PySide6.QtCore import QSettings
+    except ImportError:
+        yield
+        return
+    QSettings.setDefaultFormat(QSettings.Format.IniFormat)
+    QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path_factory.mktemp("settings")))
+    yield
