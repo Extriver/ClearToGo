@@ -6,8 +6,9 @@ import sys
 from pathlib import Path
 
 from PySide6.QtCore import QProcess, Qt
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFormLayout, QGroupBox, QLabel, QMessageBox,
-                               QPushButton, QRadioButton, QVBoxLayout, QWidget)
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFormLayout, QFrame, QGroupBox, QLabel,
+                               QMessageBox, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QVBoxLayout,
+                               QWidget)
 
 from ... import DISCLAIMER, ENGINE_VERSION, __version__
 from ...config import data_dir, oma_library_dir, tripkit_dir
@@ -21,9 +22,20 @@ class SettingsPage(QWidget):
         super().__init__()
         self.services = services
         self.main = main
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
-        lay.addWidget(page_header("Settings", "Application configuration and data locations."))
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(0, 0, 0, 0)
+        outer.addWidget(page_header("Settings", "Application configuration and data locations."))
+        # the sections are taller than the window: scroll instead of squeezing them (operator 2026-12-05)
+        self.scroll = QScrollArea()
+        self.scroll.setWidgetResizable(True)
+        self.scroll.setFrameShape(QFrame.Shape.NoFrame)
+        self.scroll.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)  # text wraps to the width
+        body = QWidget()
+        body.setObjectName("DetailLeft")  # transparent background (theme)
+        self.scroll.setWidget(body)
+        outer.addWidget(self.scroll, 1)
+        lay = QVBoxLayout(body)
+        lay.setContentsMargins(0, 0, 12, 0)
         ga = QGroupBox("Appearance")
         gal = QVBoxLayout(ga)
         self.theme_group = QButtonGroup(self)
@@ -45,6 +57,9 @@ class SettingsPage(QWidget):
         self.lbls = {k: QLabel() for k in ("version", "engine", "data", "db", "oma", "counts")}
         for lbl in self.lbls.values():
             lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+            lbl.setWordWrap(True)
+            # long paths never widen the page: cut at the window edge (full text in the tooltip)
+            lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
         f.addRow("Version", self.lbls["version"])
         f.addRow("Engine", self.lbls["engine"])
         f.addRow("Data directory", self.lbls["data"])
@@ -70,6 +85,24 @@ class SettingsPage(QWidget):
         tk_open.clicked.connect(lambda: self.open_tripkit(False))
         gtl.addLayout(hbox(self.tripkit_dl_btn, tk_open, None))
         lay.addWidget(gt)
+        gr = QGroupBox("Runway records (OurAirports reference list)")
+        grl = QVBoxLayout(gr)
+        rn = QLabel("Used only for airports without runways entered in the Airport Database: true heading, length "
+                    "and width from OurAirports (public). NOT VERIFIED - a wind result using them is 'check' at best. "
+                    "'Import runway records' downloads the current list (no data is sent); without internet, "
+                    "download runways.csv from ourairports.com/data on another computer and use 'From file...'.")
+        rn.setWordWrap(True)
+        grl.addWidget(rn)
+        self.runway_lbl = QLabel()
+        self.runway_lbl.setObjectName("Muted")
+        self.runway_lbl.setWordWrap(True)
+        grl.addWidget(self.runway_lbl)
+        self.runway_btn = QPushButton("Import Runway Records")
+        self.runway_btn.clicked.connect(lambda: self.import_runways())
+        self.runway_file_btn = QPushButton("From file...")
+        self.runway_file_btn.clicked.connect(lambda: self.import_runways_file())
+        grl.addLayout(hbox(self.runway_btn, self.runway_file_btn, None))
+        lay.addWidget(gr)
         go = QGroupBox("OM-A rules")
         gol = QVBoxLayout(go)
         on = QLabel("The installer is public, so it carries no OM-A content. On a work computer, import the OM-A rules "
@@ -132,6 +165,8 @@ class SettingsPage(QWidget):
         self.lbls["data"].setText(str(data_dir()))
         self.lbls["db"].setText(self.services.db_path)
         self.lbls["oma"].setText(str(oma_library_dir()))
+        for lbl in self.lbls.values():
+            lbl.setToolTip(lbl.text())
         self.lbls["counts"].setText(f"{len(repo.airport_codes())} airports, {len(repo.list_aircraft())} aircraft "
                                     f"types, {len(repo.list_rules())} rules, {len(repo.list_assessments(100000))} "
                                     "assessments")
@@ -142,8 +177,50 @@ class SettingsPage(QWidget):
                                  f"Database: {charts} approaches.")
         self._refresh_oma()
         self._refresh_updates()
+        from ...data.geodata import runway_list_summary
+        self.runway_lbl.setText(runway_list_summary())
 
     # ------------------------------------------------------------------ OM-A rules / backup / updates
+
+    def import_runways(self, fetcher=None) -> bool:
+        """Download the current OurAirports runway list (OPR-RWY-001) and use it on this computer."""
+        from ...online import runway_fetch
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            res = (fetcher or runway_fetch.fetch_runways)()
+        finally:
+            QApplication.restoreOverrideCursor()
+        if res.errors:
+            QMessageBox.warning(self, "Import runway records", res.errors[0] + chr(10) * 2 + "Nothing was changed. "
+                                "Without internet: download runways.csv from ourairports.com/data and use 'From "
+                                "file...'.")
+            return False
+        return self._install_runways(res.data, "downloaded from OurAirports")
+
+    def import_runways_file(self, path: str | None = None) -> bool:
+        if path is None:
+            path, _ = QFileDialog.getOpenFileName(self, "Import runway records", "",
+                                                  "OurAirports runways (runways.csv *.csv)")
+            if not path:
+                return False
+        try:
+            data = Path(path).read_bytes()
+        except OSError as exc:
+            QMessageBox.warning(self, "Import runway records", f"The file cannot be read: {exc}")
+            return False
+        return self._install_runways(data, f"file {Path(path).name}")
+
+    def _install_runways(self, data: bytes, source: str) -> bool:
+        from ...data.geodata import airport_icaos
+        from ...data.runway_ref import RunwayListError, install
+        try:
+            info = install(data, data_dir(), airport_icaos(), source)
+        except (RunwayListError, OSError) as exc:
+            QMessageBox.warning(self, "Import runway records", str(exc))
+            return False
+        self.main.status(f"Runway records imported: {info.text}. Used where no runways are entered - NOT VERIFIED.")
+        self.refresh()
+        return True
 
     def _refresh_oma(self) -> None:
         from ...rules.library import oma_source

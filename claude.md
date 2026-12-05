@@ -21,7 +21,7 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   copy into the repo or send externally. The app only READS them (`data/jeppesen_tripkit.py`, `data/tripkit_import.py`);
   imported minima are NOT VERIFIED. The trip kit link (access token) is a credential: never store it in the project.
   Tests draw fictional charts.
-- **No live data feeds** (operator decision), with FOUR exceptions. (1) NAT track messages downloaded from the FAA
+- **No live data feeds** (operator decision), with FIVE exceptions. (1) NAT track messages downloaded from the FAA
   NMS (`online/nat_fetch.py`, rule OPR-NAT-001, operator 2026-11-30) for the 'NAT tracks' window and the EDTO Map track overlay (2026-12-04) - information only.
   (2) TAFs downloaded from aviationweather.gov for 'Generate TAFs' (TAF box, operator 2026-11-30) and the
   'Suggest EDTO airports / alternates' window (operator decision 2026-11-29, rule OPR-WXN-001, `online/taf_fetch.py`),
@@ -33,8 +33,11 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   'Remember'; a refused link = 'trip kit link expired' popup. NOTAMs are never downloaded. Weather/NOTAMs are otherwise pasted by the dispatcher; airport minima are entered manually. Requests carry
   ICAO codes and a generic client name only. (4) Application updates: the installed application reads the release
   list of the public repo Extriver/Dispatch-releases (Velopack, `online/app_update.py`, rule OPR-UPD-001, operator
-  2026-12-04) at start / daily / 'Check for updates now' - no flight, weather or user data is sent. Do not add any
-  other network data retrieval.
+  2026-12-04) at start / daily / 'Check for updates now' - no flight, weather or user data is sent. (5) The
+  OurAirports runway list (`online/runway_fetch.py`, rule OPR-RWY-001, operator 2026-12-05) on Settings > 'Import
+  Runway Records' (or from a file). Reference runways (bundled `resources/runways.csv` or the imported
+  `<data>/runways.csv`) are used only where no runways are entered, NOT VERIFIED, never stored, and wind on them is at
+  most CONDITIONAL. Do not add any other network data retrieval.
 - **Installed application / public releases (operator 2026-12-04).** Every push to main runs
   `.github/workflows/release.yml` -> PUBLIC repo Extriver/Dispatch-releases. The installer must carry NO OM-A content:
   `rules/oma_rev41.py` is excluded from the build and `packaging/check_no_oma.py` stops the release if OM-A rule text,

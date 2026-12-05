@@ -346,6 +346,10 @@ def check_availability(ctx: AirportContext) -> CheckResult:
     return r
 
 
+REFERENCE_NOTE = ("Runway data from the OurAirports reference list (NOT VERIFIED; operator 2026-12-05) - check "
+                  "heading, length and width against the chart.")
+
+
 def check_runways(ctx: AirportContext) -> CheckResult:
     r = CheckResult(CheckCategory.RUNWAY, Status.VALID, rule_refs=["DEMO-RWY-001", "SYS-001"])
     ctx.rules.get("DEMO-RWY-001")
@@ -404,6 +408,8 @@ def check_runways(ctx: AirportContext) -> CheckResult:
     else:
         r.status = Status.INVALID
         r.reasons.append("No usable runway (closed or below aircraft-type dimensions).")
+    if any(rw.is_reference for rw in a.runways):
+        r.reasons.append(REFERENCE_NOTE)
     return r
 
 
@@ -710,6 +716,11 @@ def check_wind(ctx: AirportContext) -> CheckResult:
     if problems and r.status == Status.VALID:
         r.status = Status.CONDITIONAL
         r.reasons.append("Some wind data sources were not usable (see details).")
+    if any(rw.is_reference for rw in runways):
+        # headings not verified: a wind result based on them is never more than CONDITIONAL (SYS-001)
+        if r.status == Status.VALID:
+            r.status = Status.CONDITIONAL
+        r.reasons.append(REFERENCE_NOTE)
     return r
 
 

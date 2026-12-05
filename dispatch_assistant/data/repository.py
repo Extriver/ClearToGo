@@ -200,8 +200,11 @@ class Repository:
         with self.db.session() as s:
             return list(s.scalars(select(AirportRow.icao).order_by(AirportRow.icao)).all())
 
-    def get_airport(self, icao: str) -> Optional[AirportInfo]:
+    def get_airport(self, icao: str, reference_runways: bool = True) -> Optional[AirportInfo]:
         """Airport record merged with its type approvals.
+
+        No runways entered -> the runways of the bundled OurAirports list (NOT VERIFIED, operator 2026-12-05) unless
+        ``reference_runways`` is False (editing / saving: they are never stored).
 
         If the airport is not in the airport database but appears on an approval list, a reference stub
         (no runways/approaches) is returned so the authorisation can still be assessed.
@@ -224,6 +227,9 @@ class Repository:
         info.type_approvals = approvals
         info.approval_lists_loaded = loaded
         _fill_country(info)
+        if reference_runways and not info.runways:
+            from .geodata import reference_runways as ref_rwys
+            info.runways = ref_rwys(code)
         return info
 
     # ---------------------------------------------------------------- type approval lists (OM-A 2.3.7.2)
@@ -313,7 +319,7 @@ class Repository:
             row.runways = [RunwayRow(designator=r.designator, true_heading_deg=r.true_heading_deg,
                                      length_m=r.length_m, width_m=r.width_m, tora_m=r.tora_m, toda_m=r.toda_m,
                                      asda_m=r.asda_m, lda_m=r.lda_m, surface=r.surface, lighting=r.lighting)
-                           for r in a.runways]
+                           for r in a.runways if not r.is_reference]  # reference list: never stored
             row.approaches = [ApproachRow(runway=p.runway, approach_type=p.approach_type, name=p.name,
                                           minimum_height_ft=p.minimum_height_ft,
                                           minimum_visibility_m=p.minimum_visibility_m,

@@ -56,7 +56,7 @@ class AirportEditorDialog(QDialog):
         self.icao = icao.upper()
         self.setWindowTitle(f"Airport data & minima - {self.icao}")
         self.resize(1000, 820)
-        existing = services.repo.get_airport(self.icao)
+        existing = services.repo.get_airport(self.icao, reference_runways=False)  # only entered runways
         self.existing = existing
         lay = QVBoxLayout(self)
         note = QLabel("Enter runways and approach minima from the approved charts (Jeppesen). Fields marked * are "

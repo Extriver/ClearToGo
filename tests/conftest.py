@@ -50,3 +50,19 @@ def _no_network(monkeypatch):
     def nat_offline(url=nat_fetch.DEFAULT_URL, timeout_s=15.0, **_k):
         return nat_fetch.NatFetch([], datetime.now(UTC), url, ["network disabled in tests"])
     monkeypatch.setattr(nat_fetch, "fetch_nat", nat_offline)
+    from dispatch_assistant.online import runway_fetch
+    monkeypatch.setattr(runway_fetch, "fetch_runways",
+                        lambda *a, **k: runway_fetch.RunwayFetch(source="offline", errors=["network disabled in tests"]))
+
+
+@pytest.fixture(autouse=True)
+def _no_reference_runways(request, monkeypatch):
+    """The bundled OurAirports runway list (operator 2026-12-05) is off in tests unless a test is marked
+    ``reference_runways``: most tests use real ICAO codes with runways entered (or deliberately none)."""
+    if request.node.get_closest_marker("reference_runways"):
+        return
+    try:
+        from dispatch_assistant.data import geodata
+    except ImportError:
+        return
+    monkeypatch.setattr(geodata, "reference_runways", lambda icao: [])

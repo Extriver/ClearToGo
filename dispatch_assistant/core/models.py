@@ -22,6 +22,9 @@ def utcnow() -> datetime:
 # --------------------------------------------------------------------------- reference data
 
 
+REFERENCE_RUNWAYS = "OurAirports reference list (NOT VERIFIED)"
+
+
 @dataclass
 class Runway:
     designator: str  # e.g. "09" or "27L" (single runway direction)
@@ -34,6 +37,12 @@ class Runway:
     lda_m: Optional[int] = None
     surface: str = ""
     lighting: str = ""  # free text, tokens recognised: HIRL MIRL LIRL REDL (edge), CL RCLL (centreline), RCLM
+    # "" = entered by the dispatcher; REFERENCE_RUNWAYS = bundled OurAirports list (NOT VERIFIED, never saved)
+    data_source: str = ""
+
+    @property
+    def is_reference(self) -> bool:
+        return self.data_source == REFERENCE_RUNWAYS
 
     @property
     def lighting_tokens(self) -> set[str]:

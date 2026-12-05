@@ -232,7 +232,7 @@ def seed_reference_data(repo) -> dict[str, int]:
     added_ap = 0
     existing = set(repo.airport_codes())
     for a in demo_airports():
-        current = repo.get_airport(a.icao) if a.icao in existing else None
+        current = repo.get_airport(a.icao, reference_runways=False) if a.icao in existing else None
         if current is None:
             repo.save_airport(a)
             added_ap += 1

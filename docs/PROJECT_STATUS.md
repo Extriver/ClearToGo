@@ -563,6 +563,22 @@ See git history and `docs/ARCHITECTURE.md`.
 - RWYCC is not an input: precipitation is assessed at RWYCC 5 and flagged.
 - Open interpretation questions Q1–Q7 are listed in the requirements register.
 
+### Runways from the OurAirports reference list (operator 2026-12-05)
+- Only 4 demo airports had runway records, so the wind check said "no runway data" at all 255 charted airports.
+- Where no runways are entered, the app now uses the bundled OurAirports runway list (public domain):
+  - file `resources/runways.csv`, about 32,500 runway directions at 13,019 airports;
+  - built by `tools/make_runways.py`, with no download by the app;
+  - true heading, plus length and width in metres.
+- They are marked NOT VERIFIED (`Runway.data_source`) and are never stored. The editor and `save_airport` skip them.
+- A wind result based on them is at most CONDITIONAL, with the note "check heading, length and width against the
+  chart". The runway check shows the same note.
+- Runways the dispatcher enters always replace the list for that airport.
+- **Settings > 'Import Runway Records'** (operator 2026-12-05, rule OPR-RWY-001, network exception 5) downloads the
+  current OurAirports list. Without internet, use 'From file...'.
+  - The list is checked first: the expected columns must be present, with at least 1000 airports.
+  - It is saved as `<data>/runways.csv` and replaces the built-in list on this computer.
+  - A failed or incomplete download changes nothing.
+
 ### Installed application for work computers (operator 2026-12-04)
 - **Installer and updates.** A push to main runs `.github/workflows/release.yml`, which tests, builds
   (`packaging/build.ps1`: PyInstaller + Velopack) and publishes to the PUBLIC repo Extriver/Dispatch-releases.

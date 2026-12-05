@@ -1608,6 +1608,10 @@ def test_flight_entry_is_a_step_window(qapp, tmp_path):
     opened, the step list shows what is complete, the last step reviews the flight and calculates."""
     from dispatch_assistant.ui.main_window import MainWindow
     from dispatch_assistant.ui.services import Services
+    from datetime import UTC, datetime, timedelta
+    t0 = datetime.now(UTC) - timedelta(hours=1)  # TAFs valid from an hour ago for 30 h (any day the suite runs)
+    t1 = t0 + timedelta(hours=30)
+    taf_valid = f"{t0:%d%H}00Z {t0:%d%H}/{t1:%d%H}"
     win = MainWindow(Services(tmp_path / "steps.db"))
     win.resize(1400, 900)
     win.show()
@@ -1623,7 +1627,7 @@ def test_flight_entry_is_a_step_window(qapp, tmp_path):
     assert p.step_stack.currentIndex() == 4 and p.wx.isVisible()
     p.dep.setText("LLBG")
     p.dest.setText("LCLK")
-    p.wx.setPlainText("TAF LCLK 041100Z 0412/0512 27010KT 9999 FEW030")
+    p.wx.setPlainText(f"TAF LCLK {taf_valid} 27010KT 9999 FEW030")
     qapp.processEvents()
     # not reached yet / being edited: no red before the dispatcher got there (operator 2026-12-04)
     assert p.step_list.item(1).data(STEP_DONE_ROLE()) == "todo"
@@ -1649,8 +1653,8 @@ def test_flight_entry_is_a_step_window(qapp, tmp_path):
     qapp.processEvents()
     assert ("error", "STA is not after STD") in p.step_issue_list[1]
     p.sta.setDateTime(p.std.dateTime().addSecs(3 * 3600))
-    p.wx.setPlainText("TAF LLBG 041100Z 0412/0512 27010KT 9999 FEW030\n"
-                      "TAF LCLK 041100Z 0412/0512 27010KT 9999 FEW030")
+    p.wx.setPlainText(f"TAF LLBG {taf_valid} 27010KT 9999 FEW030\n"
+                      f"TAF LCLK {taf_valid} 27010KT 9999 FEW030")
     p.notam_box.setPlainText("NIL")
     qapp.processEvents()
     assert p.step_list.item(4).data(STEP_DONE_ROLE()) in ("ok", "warn")  # warn only if the TAFs miss the times

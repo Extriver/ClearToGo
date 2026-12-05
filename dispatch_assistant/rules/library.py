@@ -164,6 +164,18 @@ def _phase1_rules() -> list[Rule]:
              logic_ref="online.app_update / ui.updates",
              parameters={"releases_repo": "https://github.com/Extriver/Dispatch-releases", "check_every_h": 24},
              verification_status=V.DRAFT, severity=Sev.INFO),
+        Rule("OPR-RWY-001", "Runway reference list - OurAirports (where no runways are entered)",
+             "Operator decision 2026-12-05: where the airport database has no runways, the runways of the "
+             "OurAirports list (public domain; true heading, length, width) are used, marked NOT VERIFIED and never "
+             "stored; a wind result based on them is at most CONDITIONAL ('check against the chart'). The list is "
+             "bundled with the application; Settings > 'Import runway records' downloads the current list from "
+             "OurAirports (plain request, no data sent) or reads a downloaded file, and replaces it for this "
+             "computer. A failed or incomplete download changes nothing.",
+             Src.DISPATCHER, "Runway", source_document="Operator decision (dispatcher, 2026-12-05)",
+             logic_ref="data.geodata.reference_runways / data.runway_ref / online.runway_fetch",
+             parameters={"source_url": "https://davidmegginson.github.io/ourairports-data/runways.csv",
+                         "timeout_s": 60},
+             verification_status=V.DRAFT, severity=Sev.INFO),
         Rule("OPR-TKD-001", "Jeppesen Trip Kit - downloaded with the company trip kit link (minima import)",
              "Operator decision 2026-12-04: Approach Minima Database > Import Jeppesen trip kit > 'Download with "
              "trip kit link' downloads the terminal charts (coverage EJEP02) of the airports on the active "

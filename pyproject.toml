@@ -11,4 +11,5 @@ dev = ["pytest>=8"]
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
-markers = ["captain_not_chosen: Dispatch Flow test where the captain is deliberately not chosen (Q37)"]
+markers = ["captain_not_chosen: Dispatch Flow test where the captain is deliberately not chosen (Q37)",
+           "reference_runways: test uses the bundled OurAirports runway list (off by default)"]
