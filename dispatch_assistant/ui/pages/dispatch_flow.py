@@ -824,6 +824,12 @@ class DispatchFlowPage(QWidget):
         self.suggest_btn.setToolTip("Authorised airports within the 120 min distance of the route, checked with TAFs "
                                     "downloaded online (aviationweather.gov). You choose which to add.")
         self.suggest_btn.clicked.connect(lambda: self.suggest_edto())
+        # operator 2026-12-05: 60-min en-route airports (not EDTO) from the authorised list as well
+        self.suggest60_btn = QPushButton("Suggest 60-min airports...")
+        self.suggest60_btn.setToolTip("Authorised airports within the 60 min distance of the route (en-route "
+                                      "airports, not EDTO), checked with TAFs downloaded online (aviationweather.gov). "
+                                      "You choose which to add.")
+        self.suggest60_btn.clicked.connect(lambda: self.suggest_edto(roles=("60 MIN",)))
         e3.addLayout(self._hl(self.edto_in, self.edto_kind, QLabel("WX"), self.edto_from, QLabel("-"), self.edto_to,
                               add_e, rem_e))
         self.edto_table = QTableWidget(0, 4)
@@ -834,7 +840,7 @@ class DispatchFlowPage(QWidget):
         self.edto_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.edto_table.itemChanged.connect(lambda _i: self._refresh_airports())
         e3.addWidget(self.edto_table)
-        e3.addLayout(self._hl(self.suggest_btn, None))
+        e3.addLayout(self._hl(self.suggest_btn, self.suggest60_btn, None))
         fl.addWidget(g3)
         # 4 TAF and NOTAM - separate boxes (operator 2026-11-17)
         g4 = QGroupBox("4  TAF and NOTAM (each box: all airports)")
@@ -1211,8 +1217,39 @@ class DispatchFlowPage(QWidget):
         for r in range(self.edto_table.rowCount()):
             cells = [self.edto_table.item(r, c).text().strip().upper() if self.edto_table.item(r, c) else ""
                      for c in range(4)]
-            out.append((cells[0], "60 MIN" if cells[1].startswith("60") else "EDTO", cells[2], cells[3]))
+            combo = self.edto_table.cellWidget(r, 1)
+            kind = combo.currentData() if isinstance(combo, QComboBox) else cells[1]
+            out.append((cells[0], "60 MIN" if str(kind).startswith("60") else "EDTO", cells[2], cells[3]))
         return out
+
+    def _put_edto_row(self, r: int, icao: str, kind: str, frm: str, to: str) -> None:
+        """Fill step 3 row ``r``. The type is a drop-down in the row, so it can be changed after adding (operator
+        2026-12-05) - e.g. a flight plan RALT airport that is a 60-min airport, not EDTO."""
+        t = self.edto_table
+        was = t.blockSignals(True)
+        for col, val in ((0, icao), (1, kind), (2, frm), (3, to)):
+            it = QTableWidgetItem(val)
+            if col == 1:
+                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
+            t.setItem(r, col, it)
+        t.blockSignals(was)
+        combo = QComboBox()
+        combo.addItem("EDTO (120 min)", "EDTO")
+        combo.addItem("60 min (not EDTO)", "60 MIN")
+        combo.setCurrentIndex(max(combo.findData("60 MIN" if str(kind).upper().startswith("60") else "EDTO"), 0))
+        combo.setToolTip("EDTO alternate (120 min) or 60-min en-route airport (not EDTO) - changes the minima and the "
+                         "TAF rules used for this airport.")
+
+        def changed(_i: int, c: QComboBox = combo) -> None:
+            for row in range(t.rowCount()):
+                if t.cellWidget(row, 1) is c and t.item(row, 1) is not None:
+                    t.blockSignals(True)
+                    t.item(row, 1).setText(c.currentData())
+                    t.blockSignals(False)
+            self._refresh_airports()
+
+        combo.currentIndexChanged.connect(changed)
+        t.setCellWidget(r, 1, combo)
 
     def _add_alt(self) -> None:
         c = self.alt_in.text().strip().upper()
@@ -1277,10 +1314,10 @@ class DispatchFlowPage(QWidget):
         if not (0 <= self.sel < len(self.rows)):
             return
         row = self.rows[self.sel]
-        what = "EDTO airport" if row.role == "EDTO" else "alternate"
+        what = {"EDTO": "EDTO airport", "60 MIN": "60-min airport"}.get(row.role, "alternate")
         reason = f"Replace {what} {row.icao} ({escape(row.result or '')}). Relevant authorised airports:"
-        if row.role == "EDTO":
-            self.suggest_edto(reason, roles=("EDTO",), replace=(row.icao,))
+        if row.role in ("EDTO", "60 MIN"):
+            self.suggest_edto(reason, roles=(row.role,), replace=(row.icao,))
         elif row.role == "ALTN":
             self.suggest_edto(reason, roles=("ALTN",), replace=(), replace_alt=(row.icao,))
 
@@ -1295,8 +1332,11 @@ class DispatchFlowPage(QWidget):
                 old.close()
             except RuntimeError:  # already deleted
                 pass
-        if replace is None:  # opened by hand: replace the EDTO airports that failed in the last calculation
-            replace = tuple(r.icao for r in self.rows if r.role == "EDTO"
+        # one kind of en-route airport per window (EDTO or 60 min): their route gaps are worked out separately
+        if "EDTO" in roles and "60 MIN" in roles:
+            roles = tuple(r for r in roles if r != "60 MIN")
+        if replace is None:  # opened by hand: replace the step 3 airports of that type that failed last time
+            replace = tuple(r.icao for r in self.rows if r.role in roles and r.role in ("EDTO", "60 MIN")
                             and r.status in (Status.INVALID, Status.UNKNOWN))
         if replace_alt is None:
             replace_alt = tuple(r.icao for r in self.rows if r.role == "ALTN" and r.status == Status.INVALID)
@@ -1314,13 +1354,9 @@ class DispatchFlowPage(QWidget):
         r = self.edto_table.rowCount()
         self.edto_table.blockSignals(True)
         self.edto_table.insertRow(r)
-        kind = self.edto_kind.currentData() or "EDTO"
-        for col, val in enumerate((c, kind, self.edto_from.text().strip(), self.edto_to.text().strip())):
-            it = QTableWidgetItem(val)
-            if col == 1:
-                it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
-            self.edto_table.setItem(r, col, it)
         self.edto_table.blockSignals(False)
+        self._put_edto_row(r, c, self.edto_kind.currentData() or "EDTO", self.edto_from.text().strip(),
+                           self.edto_to.text().strip())
         for w in (self.edto_in, self.edto_from, self.edto_to):
             w.clear()
         self._refresh_airports()
@@ -1360,10 +1396,16 @@ class DispatchFlowPage(QWidget):
         self.alt_list.clear()
         for a in fpl.alternates:
             self.alt_list.addItem(a)
-        # RALT airports -> EDTO (120 min) rows; the dispatcher's own rows (and their windows) are kept
+        edto_map = self.main.page("EDTO Map") if hasattr(self.main, "page") else None
+        if edto_map is not None and hasattr(edto_map, "fpl"):
+            edto_map.fpl.setPlainText(text)
+        # RALT airports -> step 3 rows; the dispatcher's own rows (and their windows) are kept. Type (operator
+        # 2026-12-05): 60 min (not EDTO) only when the route has no EDTO part (everywhere within 60 min of an
+        # authorised airport); otherwise, or when that cannot be worked out, EDTO (stricter) - changeable in the row
         have = {x[0] for x in self._edto_rows()}
         kind = self.edto_kind.currentIndex()
-        self.edto_kind.setCurrentIndex(max(self.edto_kind.findData("EDTO"), 0))
+        ralt_kind, ralt_note = self._ralt_kind(fpl) if fpl.enroute_alternates else ("EDTO", "")
+        self.edto_kind.setCurrentIndex(max(self.edto_kind.findData(ralt_kind), 0))
         for icao in fpl.enroute_alternates:
             if icao not in have:
                 self.edto_in.setText(icao)
@@ -1377,20 +1419,37 @@ class DispatchFlowPage(QWidget):
         if arr is not None:
             self.sta.setDateTime(QDateTime(QDate(arr.year, arr.month, arr.day), QTime(arr.hour, arr.minute)))
         self._refresh_airports()
-        edto_map = self.main.page("EDTO Map") if hasattr(self.main, "page") else None
         if edto_map is not None and hasattr(edto_map, "fpl"):
-            edto_map.fpl.setPlainText(text)
             edto_map.draw()
-        todo = (["STD"] if off is None else []) + (["STA"] if arr is None else []) +             (["EDTO WX windows"] if fpl.enroute_alternates else [])
+        what = "EDTO" if ralt_kind == "EDTO" else "60-min"
+        todo = (["STD"] if off is None else []) + (["STA"] if arr is None else []) +             ([f"{what} WX windows"] if fpl.enroute_alternates else [])
         times = (f", STD {off:%d %H%MZ}" if off else "") + (f", STA {arr:%d %H%MZ}" if arr else "")
         self.afp_note.setText(
             f"Filled {fpl.callsign} {fpl.departure}-{fpl.destination}{times}"
             + (f", {self.reg.text()}" if reg else "")
             + (f", alternate {' '.join(fpl.alternates)}" if fpl.alternates else "")
-            + (f", EDTO {' '.join(fpl.enroute_alternates)}" if fpl.enroute_alternates else "")
-            + f" ({time_note})."
+            + (f", {what} {' '.join(fpl.enroute_alternates)}" if fpl.enroute_alternates else "")
+            + f" ({time_note})." + (f" {ralt_note}" if ralt_note else "")
             + (f" Enter: {', '.join(todo)}." if todo else "") + " Route sent to the EDTO Map.")
         return []
+
+    def _ralt_kind(self, fpl) -> tuple[str, str]:
+        """Type for the flight plan's RALT airports: '60 MIN' when the route has no EDTO part, else 'EDTO'."""
+        from ..edto_suggest_dialog import edto_part, family_for
+        # the flight plan's own aircraft type first (item 9), else the type chosen in the flight
+        fam = family_for(self.services.repo, fpl.aircraft) or             family_for(self.services.repo, self.aircraft.currentData() or "")
+        try:
+            area, why = edto_part(self, fam)
+        except Exception as exc:  # noqa: BLE001 - never block the fill; EDTO is the stricter choice
+            area, why = None, str(exc)
+        if area is None:
+            return "EDTO", (f"En-route airports set as EDTO: EDTO part of the route not checked ({why}) - change the "
+                            "type in step 3 if they are 60-min airports.")
+        if area:
+            parts = ", ".join(f"{a:.0f}-{b:.0f} NM" for a, b in area)
+            return "EDTO", f"En-route airports set as EDTO: the route has an EDTO part ({parts} from departure)."
+        return "60 MIN", (f"En-route airports set as 60 min (not EDTO): the whole route is within {why} of an "
+                          f"authorised {fam} airport - change the type in step 3 if this is an EDTO flight.")
 
     def _rem_edto(self) -> None:
         for r in sorted({i.row() for i in self.edto_table.selectedIndexes()}, reverse=True):
@@ -1697,15 +1756,20 @@ class DispatchFlowPage(QWidget):
                              "airports...' lists other authorised airports.")
         # operator 2026-11-29: an EDTO airport or destination alternate that does not meet the conditions ->
         # suggestions open by themselves (once per set of failed airports, so recalculating does not reopen them)
-        failed = [r for r in self.rows if r.role in ("EDTO", "ALTN") and r.status == Status.INVALID]
+        failed = [r for r in self.rows if r.role in ("EDTO", "60 MIN", "ALTN") and r.status == Status.INVALID]
         key = tuple(sorted(f"{r.role}:{r.icao}" for r in failed))
         if failed and key != getattr(self, "_suggested_for", None):
             self._suggested_for = key
-            roles = tuple(x for x in ("ALTN", "EDTO") if any(r.role == x for r in failed))
-            self.suggest_edto("After Calculate - not usable: " + "; ".join(
-                f"{r.icao} {'EDTO' if r.role == 'EDTO' else 'alternate'} ({escape(r.result or 'conditions not met')})"
-                for r in failed) + ". Relevant authorised airports:", roles=roles,
-                replace=tuple(r.icao for r in failed if r.role == "EDTO"))
+            # EDTO first; failed 60-min airports in the window after (one en-route type per window)
+            enr = "EDTO" if any(r.role == "EDTO" for r in failed) else "60 MIN"
+            roles = tuple(x for x in ("ALTN", enr) if any(r.role == x for r in failed))
+            shown = [r for r in failed if r.role in roles]
+            if roles:
+                self.suggest_edto("After Calculate - not usable: " + "; ".join(
+                    f"{r.icao} {({'EDTO': 'EDTO', '60 MIN': '60-min airport'}).get(r.role, 'alternate')} "
+                    f"({escape(r.result or 'conditions not met')})" for r in shown)
+                    + ". Relevant authorised airports:", roles=roles,
+                    replace=tuple(r.icao for r in shown if r.role == enr))
         elif not failed:
             self._suggested_for = None
 
@@ -1770,11 +1834,7 @@ class DispatchFlowPage(QWidget):
         for icao, kind, frm, to in st.get("enroute", []):
             r = self.edto_table.rowCount()
             self.edto_table.insertRow(r)
-            for col, val in enumerate((icao, kind, frm, to)):
-                it = QTableWidgetItem(val)
-                if col == 1:
-                    it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
-                self.edto_table.setItem(r, col, it)
+            self._put_edto_row(r, icao, kind, frm, to)
         self.edto_table.blockSignals(False)
         self.wx.setPlainText(st.get("briefing", ""))
         self.notam_box.setPlainText(st.get("notams", ""))
@@ -2209,8 +2269,8 @@ class DispatchFlowPage(QWidget):
         bad = self._replace_target()
         self.verdict_find.setVisible(bad is not None)
         if bad is not None:
-            self.verdict_find.setText("Find EDTO airport..." if self.rows[bad].role == "EDTO"
-                                      else "Find alternate...")
+            self.verdict_find.setText({"EDTO": "Find EDTO airport...", "60 MIN": "Find 60-min airport..."}.get(
+                self.rows[bad].role, "Find alternate..."))
         for i, row in enumerate(self.rows):
             card = AirportCard(i, row, last=i == len(self.rows) - 1)
             card.clicked.connect(self.select_airport)
@@ -2238,7 +2298,7 @@ class DispatchFlowPage(QWidget):
 
     def _replace_target(self) -> Optional[int]:
         """First EDTO airport, then destination alternate, that is not suitable / not confirmed (verdict button)."""
-        for role in ("EDTO", "ALTN"):
+        for role in ("EDTO", "60 MIN", "ALTN"):
             for st in (Status.INVALID, Status.UNKNOWN):
                 i = next((k for k, r in enumerate(self.rows) if r.role == role and r.status == st), None)
                 if i is not None:
@@ -2341,8 +2401,9 @@ class DispatchFlowPage(QWidget):
         self.d_chart.setVisible(True)  # departure too: the airport's approach charts (e.g. for a return)
         self.d_enter.setVisible(arrival)
         self.d_edit.setVisible(arrival)
-        self.d_find.setVisible(row.role in ("EDTO", "ALTN"))
-        self.d_find.setText("Find a new EDTO airport..." if row.role == "EDTO" else "Find a new alternate...")
+        self.d_find.setVisible(row.role in ("EDTO", "60 MIN", "ALTN"))
+        self.d_find.setText({"EDTO": "Find a new EDTO airport...", "60 MIN": "Find a new 60-min airport..."}.get(
+            row.role, "Find a new alternate..."))
         self._fill_info_tabs(row)
         if row.assessment is not None and arrival:
             self._show_calc(row)

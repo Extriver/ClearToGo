@@ -64,6 +64,8 @@ jobs:
             Write-Output "::error title=RELEASES_TOKEN rejected::GitHub refused the token ($($_.Exception.Message)). Create a fine-grained token for Dispatch-releases with Contents: Read and write, and update the secret."
             exit 1
           }
+          # note: 'permissions' is what the token's OWNER may do; a fine-grained token also needs Contents: Read and
+          # write on Dispatch-releases - checked only when the release is created (Publish release step)
           if (-not $r.permissions.push) {
             Write-Output "::error title=RELEASES_TOKEN cannot publish::The token can read Dispatch-releases but cannot write to it. Give it Repository permissions > Contents: Read and write."
             exit 1
@@ -109,5 +111,5 @@ jobs:
           $v = "${{ steps.version.outputs.version }}"
           vpk upload github --repoUrl $env:RELEASES_REPO --token $env:RELEASES_TOKEN -o build/releases `
             --publish --tag "v$v" --releaseName "Dispatch Assistant $v"
-          if ($LASTEXITCODE -ne 0) { Write-Output "::error title=Upload failed::vpk could not create the release in Dispatch-releases. Open the Publish release step for details."; exit 1 }
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error title=Upload failed::vpk could not create the release in Dispatch-releases. 'Resource not accessible by personal access token' = the token needs Repository access: Dispatch-releases and Contents: Read and write. Then Re-run all jobs."; exit 1 }
           Write-Host "Published $v - installer: $env:RELEASES_REPO/releases/latest"

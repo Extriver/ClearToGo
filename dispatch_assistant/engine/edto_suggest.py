@@ -35,7 +35,7 @@ class Candidate:
     dist_nm: float  # EDTO: closest distance to the route; ALTN: distance from the destination
     cover_from_nm: float = 0  # EDTO: part of the route (distance from departure) within the 120 min distance
     cover_to_nm: float = 0
-    role: str = "EDTO"  # 'EDTO' (step 3) or 'ALTN' (destination alternate, step 2)
+    role: str = "EDTO"  # 'EDTO' / '60 MIN' (step 3 en-route airports) or 'ALTN' (destination alternate, step 2)
 
 
 @dataclass
@@ -122,15 +122,22 @@ def evaluate(flight: Flight, candidates: list[Candidate], airport_lookup: Callab
         return []
     whole = [0, max(int((flight.eta - flight.etd).total_seconds() // 60), 1)]
     edto_c = [c for c in candidates if c.role == "EDTO"]
+    enr_c = [c for c in candidates if c.role == "60 MIN"]
     altn_c = [c for c in candidates if c.role == "ALTN"]
     extra = [c.icao for c in edto_c if c.icao not in flight.edto_alternates]
+    extra_enr = [c.icao for c in enr_c if c.icao not in flight.enroute_alternates]
     extra_alt = [c.icao for c in altn_c if c.icao not in flight.alternates]
     wins = dict(flight.edto_alternate_windows)
+    enr_wins = dict(flight.enroute_alternate_windows)
     windows = windows or {}
     for c in extra:
         wins[c] = list(windows[c][0]) if c in windows else whole
+    for c in extra_enr:  # 60-min airports (not EDTO): same rule for the WX window as an EDTO candidate
+        enr_wins[c] = list(windows[c][0]) if c in windows else whole
     fl = replace(flight, edto=flight.edto or bool(extra), edto_alternates=list(flight.edto_alternates) + extra,
-                 edto_alternate_windows=wins, alternates=list(flight.alternates) + extra_alt)
+                 edto_alternate_windows=wins, alternates=list(flight.alternates) + extra_alt,
+                 enroute_alternates=list(flight.enroute_alternates) + extra_enr,
+                 enroute_alternate_windows=enr_wins)
     data = dict(inputs)
     src: dict[str, str] = {}
     for c in candidates:
@@ -147,7 +154,7 @@ def evaluate(flight: Flight, candidates: list[Candidate], airport_lookup: Callab
                                             **({"entered_at": fetched_at} if fetched_at else {}))
             src[c.icao] = f"online {taf_source}".strip()
     fa = assess_flight(fl, airport_lookup, aircraft, data, rules, now=now)
-    rows = {(r.icao, r.role): r for r in flow_summary(fa) if r.role in ("EDTO", "ALTN")}
+    rows = {(r.icao, r.role): r for r in flow_summary(fa) if r.role in ("EDTO", "60 MIN", "ALTN")}
     out = []
     for c in candidates:
         r = rows.get((c.icao, c.role))
@@ -158,9 +165,11 @@ def evaluate(flight: Flight, candidates: list[Candidate], airport_lookup: Callab
             continue
         st = r.status
         why = list(r.why)
-        if c.role == "EDTO" and c.icao in extra and flight.edto_alternate_windows.get(c.icao) is None:
+        if c.role in ("EDTO", "60 MIN") and c.icao in extra + extra_enr:
+            what = "EDTO" if c.role == "EDTO" else "60-min"
             why.append(f"WX checked in {windows[c.icao][1]} - adjust the window after choosing." if c.icao in windows
-                       else "WX checked for the whole flight (STD-STA) - enter the real EDTO window after choosing.")
+                       else f"WX checked for the whole flight (STD-STA) - enter the real {what} window after "
+                            "choosing.")
         if not notams:
             why.append("NOTAMs not checked - paste the NOTAMs before using this airport.")
             if st == Status.VALID:
@@ -235,7 +244,8 @@ def gaps_left(failed: dict[str, Interval], kept: list[Interval],
 
 
 def gap_cover(c: Candidate, gaps: dict[str, list[Interval]]) -> tuple[float, str]:
-    """Best share (0-1) of a failed airport's gap that the candidate's 120 min circle covers, and which airport."""
+    """Best share (0-1) of a failed airport's gap that the candidate's circle (120 min EDTO / 60 min) covers, and
+    which airport."""
     best, who = 0.0, ""
     for icao, parts in gaps.items():
         total = sum(b - a for a, b in parts) or 1.0
@@ -259,7 +269,7 @@ def pick_relevant(suggestions: list[Suggestion], gaps: Optional[dict[str, list[I
     approach is simply not entered yet (to be entered and checked). ``limit`` per role, except EDTO
     replacements: every airport covering part of the gap is shown."""
     out: list[Suggestion] = []
-    for role in ("ALTN", "EDTO"):
+    for role in ("ALTN", "EDTO", "60 MIN"):
         rs = [s for s in suggestions if s.candidate.role == role
               and (s.status in (Status.VALID, Status.CONDITIONAL) or needs_approach_only(s))]
         for s in rs:  # rebuilt on every call (the list may be filtered again)
@@ -267,7 +277,7 @@ def pick_relevant(suggestions: list[Suggestion], gaps: Optional[dict[str, list[I
                           if needs_approach_only(s) else "")
             s.overlap = 0.0
             s.replaces_icao = ""
-        if role == "EDTO" and gaps:
+        if role in ("EDTO", "60 MIN") and gaps:
             keep = []
             for s in rs:
                 f, who = gap_cover(s.candidate, gaps)

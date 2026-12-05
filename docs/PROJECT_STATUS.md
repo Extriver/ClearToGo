@@ -579,6 +579,21 @@ See git history and `docs/ARCHITECTURE.md`.
   - It is saved as `<data>/runways.csv` and replaces the built-in list on this computer.
   - A failed or incomplete download changes nothing.
 
+### 60-min en-route airports in step 3 (operator 2026-12-05)
+- **Type in each row.** Every step 3 row has a Type drop-down: "EDTO (120 min)" or "60 min (not EDTO)". The type can
+  be changed after adding, and it is saved with the flight.
+- **Flight plan RALT airports** are typed from the route, using the EDTO part of the route (beyond 60 min of every
+  authorised airport and of the departure / destination).
+  - No EDTO part: they come in as 60 min.
+  - An EDTO part, or a route that cannot be checked (no authorised list, no 60 min distance, no route): they come in
+    as EDTO, the stricter choice. The fill note says why.
+- **'Suggest 60-min airports...'** lists authorised airports within the 60 min distance of the route, checked by the
+  same engine as a 60-min airport: published minima, ALTERNATE row of the TAF table. The TAFs are downloaded under
+  OPR-WXN-001.
+  - A failed 60-min airport opens these suggestions after Calculate, and the result panel offers "Find a new 60-min
+    airport...". A chosen airport takes the failed row with its WX window.
+  - One window shows either EDTO or 60-min suggestions, never both. If both kinds fail, EDTO comes first.
+
 ### Installed application for work computers (operator 2026-12-04)
 - **Installer and updates.** A push to main runs `.github/workflows/release.yml`, which tests, builds
   (`packaging/build.ps1`: PyInstaller + Velopack) and publishes to the PUBLIC repo Extriver/Dispatch-releases.

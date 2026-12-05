@@ -1,7 +1,8 @@
-"""'Suggest EDTO airports' window (Dispatch Flow step 3, operator 2026-11-29).
+"""'Suggest EDTO airports' window (Dispatch Flow step 3, operator 2026-11-29) and 'Suggest 60-min airports'
+(en-route airports that are not EDTO, operator 2026-12-05).
 
-Gathers the inputs (authorised list, route, 120 min distance, flight data), downloads the TAFs (OPR-WXN-001) and
-shows the engine's assessment of each candidate. The dispatcher chooses; nothing is added otherwise.
+Gathers the inputs (authorised list, route, 120 min / 60 min distance, flight data), downloads the TAFs (OPR-WXN-001)
+and shows the engine's assessment of each candidate. The dispatcher chooses; nothing is added otherwise.
 """
 
 from __future__ import annotations
@@ -73,7 +74,36 @@ def short_why(s: Suggestion, n: int = 3) -> str:
     return text + (f"  (+{len(items) - n} more - hover)" if len(items) > n else "")
 
 
-ROLE_TEXT = {"EDTO": "EDTO (step 3)", "ALTN": "Dest. alternate (step 2)"}
+ROLE_TEXT = {"EDTO": "EDTO (step 3)", "60 MIN": "60 min (step 3)", "ALTN": "Dest. alternate (step 2)"}
+TITLE = {"EDTO": "EDTO airports", "60 MIN": "60-min airports", "ALTN": "destination alternates"}
+ENROUTE_ROLES = ("EDTO", "60 MIN")  # step 3 rows; one of them per window (their route gaps are separate)
+
+
+def family_for(repo, aircraft_type: str) -> str:
+    """OM-A aircraft family (A320 / A330 ...) of the flight's aircraft type."""
+    from ..edto_map.route import aircraft_family
+    aircraft = repo.get_aircraft(aircraft_type) if aircraft_type else None
+    return aircraft.oma_family if aircraft and getattr(aircraft, "oma_family", "") else aircraft_family(aircraft_type)
+
+
+def edto_part(flow, family: str) -> tuple[Optional[list[tuple[float, float]]], str]:
+    """The EDTO part of the route (NM from departure): beyond the 60 min distance of every authorised airport and of
+    the departure / destination (operator 2026-11-29). None when it cannot be worked out - with the reason."""
+    from ..data.geodata import airport_position
+    repo = flow.services.repo
+    m = flow.main.page("EDTO Map") if hasattr(flow.main, "page") else None
+    r60 = m.radii(family).get("IA") if m is not None and hasattr(m, "radii") and family else None
+    if not r60:
+        return None, f"no 60 min distance configured for {family or 'this aircraft'}"
+    airports, _msgs = authorised_airports(repo, family)
+    if not airports:
+        return None, f"the {family} authorised airports list is not loaded"
+    route, _text = route_for(flow)
+    if not route:
+        return None, "route not known"
+    ends = [airport_position(x, repo) for x in (flow.dep.text().strip(), flow.dest.text().strip())]
+    adequate = [(a[2], a[3]) for a in airports] + [(e[0], e[1]) for e in ends if e]
+    return edto_area(route, adequate, r60), f"{r60:.0f} NM = 60 min"
 
 
 class EdtoSuggestDialog(QDialog):
@@ -87,8 +117,7 @@ class EdtoSuggestDialog(QDialog):
         self.replace = tuple(replace)  # failed EDTO airports: suggestions must cover their part of the route
         self.reason = reason  # why it opened (e.g. after Calculate: which airport failed)
         self.roles = tuple(roles)
-        self.setWindowTitle("Suggest " + " and ".join(
-            {"EDTO": "EDTO airports", "ALTN": "destination alternates"}[r] for r in self.roles))
+        self.setWindowTitle("Suggest " + " and ".join(TITLE[r] for r in self.roles))
         self.resize(1150, 560)
         lay = QVBoxLayout(self)
         self.info = QLabel()
@@ -130,7 +159,6 @@ class EdtoSuggestDialog(QDialog):
     def compute(self, fetcher=None) -> list[Suggestion]:
         """Find, download and assess. ``fetcher(codes, url, timeout_s)`` replaces the download (tests)."""
         from ..data.geodata import airport_position
-        from ..edto_map.route import aircraft_family
         flow, repo = self.flow, self.flow.services.repo
         fl, problems = flow.build_flight()
         if not fl.departure or not fl.destination or not fl.commander_category:
@@ -138,8 +166,7 @@ class EdtoSuggestDialog(QDialog):
             return []
         rules = repo.load_ruleset()
         aircraft = repo.get_aircraft(fl.aircraft_type)
-        fam = aircraft.oma_family if aircraft and getattr(aircraft, "oma_family", "") else aircraft_family(
-            fl.aircraft_type)
+        fam = family_for(repo, fl.aircraft_type)
         airports, msgs = authorised_airports(repo, fam)
         heads: list[str] = []
         cands = []
@@ -164,29 +191,37 @@ class EdtoSuggestDialog(QDialog):
                 heads.append(f"Destination alternates: {fam} authorised airports within {r120:.0f} NM (120 min) of the "
                              f"route, nearest to {fl.destination} first; WX for arrival +/- 1 h as in step 2 (check "
                              "fuel and alternate time).")
-        if "EDTO" in self.roles:
+        for kind in (k for k in ENROUTE_ROLES if k in self.roles):
+            edto = kind == "EDTO"
             m = flow.main.page("EDTO Map") if hasattr(flow.main, "page") else None
-            radius = m.radii(fam)["EA"] if m is not None and hasattr(m, "radii") else None
+            radius = (m.radii(fam)["EA" if edto else "IA"] if m is not None and hasattr(m, "radii") else None)
+            mins = "120 min" if edto else "60 min"
             if not radius:
-                msgs.append(f"No 120 min distance configured for {fam or 'this aircraft'} (OM-A 10.5.2) - no EDTO "
-                            "airports suggested.")
-            else:
-                route, route_text = route_for(flow)
-                limit = int(rules.param(R_WXN, "max_airports", 60) or 60)
-                found = find_candidates(airports, route, radius, exclude=tuple(r[0] for r in flow._edto_rows()),
-                                        limit=limit)
-                # sections of the route: failed EDTO airports (to replace) and the other step 3 airports (kept)
-                failed, kept = {}, []
-                for icao in [r[0] for r in flow._edto_rows()]:
-                    pos = airport_position(icao, repo)
-                    own = find_candidates([(icao, "", pos[0], pos[1])], route, radius) if pos else []
-                    if own:
-                        seg = (own[0].cover_from_nm, own[0].cover_to_nm)
-                        if icao in self.replace:
-                            failed[icao] = seg
-                        else:
-                            kept.append(seg)
-                self.ranges = failed
+                msgs.append(f"No {mins} distance configured for {fam or 'this aircraft'} "
+                            + ("(OM-A 10.5.2)" if edto else "(aircraft limitations)") + f" - no {TITLE[kind]} "
+                            "suggested.")
+                continue
+            route, route_text = route_for(flow)
+            limit = int(rules.param(R_WXN, "max_airports", 60) or 60)
+            found = find_candidates(airports, route, radius, exclude=tuple(r[0] for r in flow._edto_rows()),
+                                    limit=limit)
+            for c in found:
+                c.role = kind
+            # sections of the route: failed airports of this type (to replace) and the other step 3 airports
+            # of this type (kept)
+            failed, kept = {}, []
+            for icao in [r[0] for r in flow._edto_rows() if r[1] == kind]:
+                pos = airport_position(icao, repo)
+                own = find_candidates([(icao, "", pos[0], pos[1])], route, radius) if pos else []
+                if own:
+                    seg = (own[0].cover_from_nm, own[0].cover_to_nm)
+                    if icao in self.replace:
+                        failed[icao] = seg
+                    else:
+                        kept.append(seg)
+            self.ranges = failed
+            self.area = None
+            if edto:
                 # the EDTO part of the route: beyond the 60 min distance of every authorised airport (and the
                 # departure / destination) - over land no EDTO alternate is needed (operator 2026-11-29)
                 r60 = m.radii(fam).get("IA")
@@ -197,23 +232,25 @@ class EdtoSuggestDialog(QDialog):
                     heads.append("EDTO part of the route (beyond " + f"{r60:.0f} NM = 60 min of every authorised "
                                  "airport): " + (", ".join(f"{a:.0f}-{b:.0f} NM" for a, b in self.area) or "none")
                                  + " from departure.")
-                self.gaps = gaps_left(failed, kept, self.area) if failed else {}
-                for icao, g in list(self.gaps.items()):
-                    if not g:
-                        msgs.append(f"{icao}'s part of the route is not in the EDTO area (within 60 min of authorised "
-                                    "airports) - no replacement needed there.")
-                        del self.gaps[icao]
-                # a replacement is checked in the WX window of the airport it replaces (not the whole flight)
-                for c in found:
-                    f, who = gap_cover(c, self.gaps) if self.gaps else (0, "")
-                    w = fl.edto_alternate_windows.get(who) if who else None
-                    if f > 0 and w:
-                        rows = {r[0]: r for r in flow._edto_rows()}
-                        self.windows[c.icao] = (w, f"{who}'s WX window ({rows[who][2]}-{rows[who][3]}Z)")
-                cands += found
-                heads.append(f"EDTO airports: {len(found)} {fam} authorised airports within {radius:.0f} NM (120 min) "
-                             f"of the {route_text}, WX for the whole flight (STD-STA) - enter the real window after "
-                             "choosing.")
+            self.gaps = gaps_left(failed, kept, self.area) if failed else {}
+            for icao, g in list(self.gaps.items()):
+                if not g:
+                    msgs.append(f"{icao}'s part of the route is not in the EDTO area (within 60 min of authorised "
+                                "airports) - no replacement needed there.")
+                    del self.gaps[icao]
+            # a replacement is checked in the WX window of the airport it replaces (not the whole flight)
+            own_windows = fl.edto_alternate_windows if edto else fl.enroute_alternate_windows
+            for c in found:
+                f, who = gap_cover(c, self.gaps) if self.gaps else (0, "")
+                w = own_windows.get(who) if who else None
+                if f > 0 and w:
+                    rows = {r[0]: r for r in flow._edto_rows()}
+                    self.windows[c.icao] = (w, f"{who}'s WX window ({rows[who][2]}-{rows[who][3]}Z)")
+            cands += found
+            heads.append(f"{TITLE[kind][0].upper() + TITLE[kind][1:]}: {len(found)} {fam} authorised airports "
+                         f"within {radius:.0f} NM ({mins}) of the {route_text}, WX for the whole flight (STD-STA) - "
+                         "enter the real window after choosing."
+                         + ("" if edto else " Planned on the published minima, not EDTO."))
         if not cands:
             self._show([], "<br>".join(heads + msgs) or "Nothing to suggest.")
             return []
@@ -244,7 +281,7 @@ class EdtoSuggestDialog(QDialog):
         gap_txt = "; ".join(f"{k}: " + ", ".join(f"{a:.0f}-{b:.0f} NM" for a, b in v) for k, v in self.gaps.items())
         rel = (f"Shown: {len(self.relevant)} relevant of {len(self.checked)} checked - usable (VALID / CONDITIONAL) "
                "or with only the approach missing"
-               + (f", whose 120 min circle covers the gap left in the route ({gap_txt} from departure), checked in "
+               + (f", whose {'60' if '60 MIN' in self.roles else '120'} min circle covers the gap left in the route ({gap_txt} from departure), checked in "
                   "the WX window of the airport they replace" if self.gaps else "")
                + (". Best first (whole gap covered first)." if self.gaps else f". Best first, at most {limit_show} each.")
                if self.relevant else
@@ -265,7 +302,7 @@ class EdtoSuggestDialog(QDialog):
         self.table.setRowCount(len(sugg))
         for r, s in enumerate(sugg):
             c = s.candidate
-            edto = c.role == "EDTO"
+            edto = c.role in ENROUTE_ROLES
             cells = [ROLE_TEXT.get(c.role, c.role), f"{c.icao}  {c.name}", s.status.value,
                      f"{c.dist_nm:.0f} NM " + ("from route" if edto else "from dest."),
                      f"{c.cover_from_nm:.0f} - {c.cover_to_nm:.0f}" if edto else "-",
@@ -326,7 +363,6 @@ def add_to_flow(flow, chosen: list[Suggestion], fetch, replace_alt: tuple[str, .
     failed_alts = [a for a in replace_alt if a in alts]
     added, tafs = [], []
     kind = flow.edto_kind.currentIndex()
-    flow.edto_kind.setCurrentIndex(max(flow.edto_kind.findData("EDTO"), 0))
     for s in chosen:
         icao = s.candidate.icao
         note = ""
@@ -351,6 +387,7 @@ def add_to_flow(flow, chosen: list[Suggestion], fetch, replace_alt: tuple[str, .
                 note = f" (replaces {old}, its WX window kept)"
                 have.discard(old)
             else:
+                flow.edto_kind.setCurrentIndex(max(flow.edto_kind.findData(s.candidate.role), 0))
                 flow.edto_in.setText(icao)
                 flow.edto_from.clear()
                 flow.edto_to.clear()
@@ -370,4 +407,5 @@ def add_to_flow(flow, chosen: list[Suggestion], fetch, replace_alt: tuple[str, .
     return added
 
 
-__all__ = ["EdtoSuggestDialog", "add_to_flow", "authorised_airports", "route_for", "Status"]
+__all__ = ["EdtoSuggestDialog", "add_to_flow", "authorised_airports", "edto_part", "family_for", "route_for",
+           "Status"]
