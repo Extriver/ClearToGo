@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from dispatch_assistant.parsers.taf import parse_taf
+from cleartogo.parsers.taf import parse_taf
 
 REF = datetime(2026, 11, 16, 11, 0, tzinfo=timezone.utc)
 UTC = timezone.utc

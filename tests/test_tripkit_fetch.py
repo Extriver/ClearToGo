@@ -10,7 +10,7 @@ import urllib.parse
 
 import pytest
 
-from dispatch_assistant.online import tripkit_fetch as tf
+from cleartogo.online import tripkit_fetch as tf
 
 LINK = ("https://tripkit.jeppesen.com/?access_token=FAKETOKEN&company=Demo%20Air&company_code=DMO&hash=FAKEHASH")
 
@@ -106,8 +106,8 @@ def test_dialog_expired_popup(tmp_path, monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication, QMessageBox
     app = QApplication.instance() or QApplication([])
-    from dispatch_assistant.ui.services import Services
-    from dispatch_assistant.ui import tripkit_import_dialog as tid
+    from cleartogo.ui.services import Services
+    from cleartogo.ui import tripkit_import_dialog as tid
     shown = {}
     monkeypatch.setattr(QMessageBox, "critical", lambda *a, **k: shown.setdefault("critical", a[1:3]))
     dlg = tid.TripkitImportDialog(Services(tmp_path / "t.db"), folder=str(tmp_path))
@@ -124,9 +124,9 @@ def test_settings_download_button(tmp_path, monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication
     app = QApplication.instance() or QApplication([])
-    from dispatch_assistant.ui.pages.settings import SettingsPage
-    from dispatch_assistant.ui.services import Services
-    from dispatch_assistant.ui import tripkit_import_dialog as tid
+    from cleartogo.ui.pages.settings import SettingsPage
+    from cleartogo.ui.services import Services
+    from cleartogo.ui import tripkit_import_dialog as tid
     called = []
     monkeypatch.setattr(tid.TripkitImportDialog, "start_download", lambda self: called.append(self))
 

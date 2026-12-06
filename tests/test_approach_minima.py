@@ -7,10 +7,10 @@ from datetime import date, timedelta
 
 import pytest
 
-from dispatch_assistant.core.enums import AirportRole, CheckCategory, Status
-from dispatch_assistant.core.models import AirportInfo, ApproachChart, ChartMinima
-from dispatch_assistant.core.units import make_visibility, parse_entry, parse_number, region_defaults
-from dispatch_assistant.engine.charts import apply_charts, chart_approach
+from cleartogo.core.enums import AirportRole, CheckCategory, Status
+from cleartogo.core.models import AirportInfo, ApproachChart, ChartMinima
+from cleartogo.core.units import make_visibility, parse_entry, parse_number, region_defaults
+from cleartogo.engine.charts import apply_charts, chart_approach
 
 from test_oma_rules import ETD, NOW, ap, base, chk, metar, run, taf
 
@@ -132,8 +132,8 @@ def test_cat2_rvr_minimum_cannot_use_converted_visibility():
 
 
 def test_reported_rvr_takes_precedence():
-    from dispatch_assistant.engine.checks import _effective_visibility
-    from dispatch_assistant.engine.minima import MinimaOption
+    from cleartogo.engine.checks import _effective_visibility
+    from cleartogo.engine.minima import MinimaOption
     opt = MinimaOption(400, 1350, "x", vis_kind="RVR", rvr_factor=1.5, vis_note="VIS x 1.5")
     u = []
     assert _effective_visibility(5000, 1000, opt, u)[0] == 1000  # reported RVR used, not 5000 x 1.5
@@ -148,8 +148,8 @@ def test_reported_rvr_takes_precedence():
 # ------------------------------------------------------------------ persistence
 
 def test_repository_charts_roundtrip(tmp_path):
-    from dispatch_assistant.data.database import Database
-    from dispatch_assistant.data.repository import Repository
+    from cleartogo.data.database import Database
+    from cleartogo.data.repository import Repository
     repo = Repository(Database(tmp_path / "m.db"))
     with pytest.raises(ValueError):
         repo.save_chart(ils([ChartMinima("C", dh_ft=200, rvr_value="550", rvr_unit="M")]))  # airport missing
@@ -189,8 +189,8 @@ def _alt(apps, taf_body, country, metar_body=None, charts=None):
 
 
 def test_usa_cat3_visibility_or_reported_rvr():
-    from dispatch_assistant.engine.checks import _effective_requirement
-    from dispatch_assistant.engine.minima import MinimaOption
+    from cleartogo.engine.checks import _effective_requirement
+    from cleartogo.engine.minima import MinimaOption
     # USA CAT III row: 200 ft, 1/2 SM (800 m) or RVR 1800 ft (550 m)
     opt = MinimaOption(200, 800, "CAT III", vis_kind="VIS", rvr_alt_m=550)
     u = []
@@ -208,7 +208,7 @@ def test_usa_table_uses_visibility_without_conversion():
 
 
 def test_canada_each_approach_own_hat_and_visibility():
-    from dispatch_assistant.core.models import Approach
+    from cleartogo.core.models import Approach
     # ILS: HAT 200 / 2400 m; LOC: HAT 400 / 800 m. Lowest HAT (200) must not be combined with lowest vis (800).
     apps = [Approach("27", "ILS", "ILS 27", 200, 2400, [], True, "CAT I"),
             Approach("27", "LOC", "LOC 27", 400, 800, [], False, "NPA")]
@@ -225,7 +225,7 @@ def test_alternate_minima_not_authorised_chart_excluded():
 
 
 def test_country_not_recorded_is_unknown():
-    from dispatch_assistant.core.models import Approach
+    from cleartogo.core.models import Approach
     apps = [Approach("27", "ILS", "ILS 27", 200, 800, [], True, "CAT I")]
     w = _alt(apps, "27008KT 9999 SCT040", "")
     assert w.status == Status.UNKNOWN and any("country not recorded" in r for r in w.reasons)
@@ -234,8 +234,8 @@ def test_country_not_recorded_is_unknown():
 # ------------------------------------------------------------------ country from the bundled reference list
 
 def test_country_filled_from_reference_list(tmp_path):
-    from dispatch_assistant.data.database import Database
-    from dispatch_assistant.data.repository import Repository
+    from cleartogo.data.database import Database
+    from cleartogo.data.repository import Repository
     repo = Repository(Database(tmp_path / "c.db"))
     for code in ("CYYR", "KBOS", "BIKF", "TJSJ"):
         repo.save_airport_header(AirportInfo(code, f"{code} test"))  # country left empty
@@ -249,7 +249,7 @@ def test_country_filled_from_reference_list(tmp_path):
 
 
 def test_alternate_table_selection_is_explained():
-    from dispatch_assistant.core.models import Approach
+    from cleartogo.core.models import Approach
     apps = [Approach("27", "ILS", "ILS 27", 200, 800, [], True, "CAT I")]
     w = _alt(apps, "27008KT 9999 SCT040", "CA")
     assert any("Canada table selected: airport country 'CA'" in d for d in w.details)
@@ -268,7 +268,7 @@ def test_fraction_means_statute_miles():
 
 
 def test_same_name_approaches_get_unique_labels():
-    from dispatch_assistant.engine.charts import chart_labels
+    from cleartogo.engine.charts import chart_labels
     a = ApproachChart("KJFK", "04L", "ILS", "CAT I", chart_ref="11-1", id=1)
     b = ApproachChart("KJFK", "04L", "ILS", "CAT I", chart_ref="11-2", id=2)
     c = ApproachChart("KJFK", "04L", "ILS", "CAT I", id=3)

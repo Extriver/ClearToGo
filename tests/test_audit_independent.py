@@ -22,8 +22,8 @@ from datetime import timedelta
 
 import pytest
 
-from dispatch_assistant.core.enums import AirportRole, CheckCategory, Status
-from dispatch_assistant.core.models import Approach, Runway
+from cleartogo.core.enums import AirportRole, CheckCategory, Status
+from cleartogo.core.models import Approach, Runway
 
 from test_oma_rules import ETD, NOW, ap, base, run, taf
 

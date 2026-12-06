@@ -2,8 +2,8 @@ import math
 
 import pytest
 
-from dispatch_assistant.data.geodata import airport_position
-from dispatch_assistant.edto_map.geo import AzimuthalEquidistant, circle, distance_nm, parse_spec
+from cleartogo.data.geodata import airport_position
+from cleartogo.edto_map.geo import AzimuthalEquidistant, circle, distance_nm, parse_spec
 
 
 def test_parse_spec():
@@ -34,8 +34,8 @@ def test_bundled_airport_positions():
 def test_map_page_draw(tmp_path):
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
 
     win = MainWindow(Services(tmp_path / "m.db"))
     pg = win.page("EDTO Map")

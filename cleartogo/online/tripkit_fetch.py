@@ -24,7 +24,7 @@ from datetime import UTC, datetime
 from typing import Callable, Optional
 
 BASE = "https://tripkit.jeppesen.com/"
-USER_AGENT = "DispatchAssistant/1.0"
+USER_AGENT = "ClearToGo/1.0"
 COVERAGE = "EJEP02"          # WORLDWIDE TERMINAL CHARTS EFB COVERAGE
 BATCH = 15                   # airports per trip kit job
 POLL_S = 7.0

@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from dispatch_assistant.parsers.metar import parse_metar
+from cleartogo.parsers.metar import parse_metar
 
 REF = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
 

@@ -14,9 +14,9 @@ def qapp():
 
 
 def test_editor_creates_airport_from_stub(qapp, tmp_path):
-    from dispatch_assistant.data.approval_list import ApprovalEntry, validate
-    from dispatch_assistant.ui.airport_editor import AirportEditorDialog
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.data.approval_list import ApprovalEntry, validate
+    from cleartogo.ui.airport_editor import AirportEditorDialog
+    from cleartogo.ui.services import Services
 
     s = Services(tmp_path / "e.db")
     s.repo.store_approval_list("A320", validate([ApprovalEntry(1, "LLBG", "TLV")]), "T", "x", "0")
@@ -37,8 +37,8 @@ def test_editor_creates_airport_from_stub(qapp, tmp_path):
 
 
 def test_editor_gs_out_minima(qapp, tmp_path):
-    from dispatch_assistant.ui.airport_editor import AirportEditorDialog
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.airport_editor import AirportEditorDialog
+    from cleartogo.ui.services import Services
 
     d = AirportEditorDialog(Services(tmp_path / "g.db"), "ZZZZ")
     d.name.setText("TEST")
@@ -53,8 +53,8 @@ def test_editor_gs_out_minima(qapp, tmp_path):
 
 
 def test_editor_validation(qapp, tmp_path):
-    from dispatch_assistant.ui.airport_editor import AirportEditorDialog
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.airport_editor import AirportEditorDialog
+    from cleartogo.ui.services import Services
 
     d = AirportEditorDialog(Services(tmp_path / "v.db"), "ZZZZ")
     d.name.setText("TEST")
@@ -66,11 +66,11 @@ def test_editor_validation(qapp, tmp_path):
 
 def test_heading_from_runway_number():
     from datetime import datetime, timedelta, timezone
-    from dispatch_assistant.core.enums import CheckCategory, Status
-    from dispatch_assistant.core.models import AirportDataInput, AirportInfo, Approach, Flight, Runway
-    from dispatch_assistant.data.demo import demo_aircraft
-    from dispatch_assistant.engine import assess_flight
-    from dispatch_assistant.rules import RuleSet, default_rules
+    from cleartogo.core.enums import CheckCategory, Status
+    from cleartogo.core.models import AirportDataInput, AirportInfo, Approach, Flight, Runway
+    from cleartogo.data.demo import demo_aircraft
+    from cleartogo.engine import assess_flight
+    from cleartogo.rules import RuleSet, default_rules
 
     now = datetime(2026, 11, 16, 10, tzinfo=timezone.utc)
     ap = AirportInfo("ZZZZ", "TEST", operating_hours="H24", rff_category=9,

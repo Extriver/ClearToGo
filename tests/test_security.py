@@ -11,17 +11,17 @@ from datetime import timedelta
 
 import pytest
 
-from dispatch_assistant.core.enums import AirportRole, Status, VerificationStatus
-from dispatch_assistant.core.models import AircraftType, AirportDataInput, AirportInfo, ApproachChart, ChartMinima, Flight
-from dispatch_assistant.core.units import make_visibility, parse_entry, parse_height, parse_number, split_minimum
-from dispatch_assistant.data.database import Database
-from dispatch_assistant.data.demo import seed_reference_data
-from dispatch_assistant.data.orm import OmaDocumentRow, OmaPageRow
-from dispatch_assistant.data.repository import Repository
-from dispatch_assistant.engine import assess_flight
-from dispatch_assistant.parsers.briefing import _PB_START, convert_pilot_briefing, is_pilot_briefing, split_briefing
-from dispatch_assistant.rules import RuleSet, default_rules
-from dispatch_assistant.rules.rule import clean_parameters, parameter_problems
+from cleartogo.core.enums import AirportRole, Status, VerificationStatus
+from cleartogo.core.models import AircraftType, AirportDataInput, AirportInfo, ApproachChart, ChartMinima, Flight
+from cleartogo.core.units import make_visibility, parse_entry, parse_height, parse_number, split_minimum
+from cleartogo.data.database import Database
+from cleartogo.data.demo import seed_reference_data
+from cleartogo.data.orm import OmaDocumentRow, OmaPageRow
+from cleartogo.data.repository import Repository
+from cleartogo.engine import assess_flight
+from cleartogo.parsers.briefing import _PB_START, convert_pilot_briefing, is_pilot_briefing, split_briefing
+from cleartogo.rules import RuleSet, default_rules
+from cleartogo.rules.rule import clean_parameters, parameter_problems
 
 import test_oma_rules as T
 
@@ -200,8 +200,8 @@ def test_pt04_rule_without_history_is_reported(repo):
 
 def test_pt04_main_window_shows_the_warning(repo, tmp_path):
     from PySide6.QtWidgets import QApplication, QLabel
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     app = QApplication.instance() or QApplication([])  # noqa: F841 - kept alive for the window
     services = Services(tmp_path / "ui.db")
     _tamper(services.repo, R_INEXP, max_crosswind_kt=99)
@@ -287,7 +287,7 @@ def test_pt06_pilot_briefing_start_is_still_found():
 # ------------------------------------------------------------------ PT-07 LOW: errors must reach the dispatcher
 
 def test_pt07_error_hook_works_without_a_console(monkeypatch):
-    from dispatch_assistant.ui import app
+    from cleartogo.ui import app
 
     class Legacy:  # a console that cannot print the character
         def write(self, _):
@@ -300,7 +300,7 @@ def test_pt07_error_hook_works_without_a_console(monkeypatch):
 
 
 def test_pt07_damaged_database_is_explained(tmp_path):
-    from dispatch_assistant.ui import app
+    from cleartogo.ui import app
     bad = tmp_path / "bad.db"
     bad.write_bytes(b"not a database" * 500)
     with pytest.raises(Exception) as exc:
@@ -335,7 +335,7 @@ def test_pt08_oma_search_takes_wildcards_literally(repo):
 
 
 def test_pt08_only_a_pdf_is_read_as_pdf(tmp_path):
-    from dispatch_assistant.parsers.pdf_text import PdfTextError, pdf_text
+    from cleartogo.parsers.pdf_text import PdfTextError, pdf_text
     fake = tmp_path / "briefing.pdf"  # HTML named .pdf: was opened as an HTML document and its text imported
     fake.write_text("<html><body>TAF XDMA 161000Z 1610/1710 27008KT 9999 SCT040</body></html>", encoding="utf-8")
     with pytest.raises(PdfTextError):
@@ -343,7 +343,7 @@ def test_pt08_only_a_pdf_is_read_as_pdf(tmp_path):
 
 
 def test_pt08_waypoint_cache_ignores_malformed_entries(tmp_path):
-    from dispatch_assistant.edto_map.route import WaypointStore
+    from cleartogo.edto_map.route import WaypointStore
     f = tmp_path / "waypoints.json"
     f.write_text(json.dumps({"points": {"GOOD": [40.5, 50.1], "TXT": ["x", None], "BIG": [1e999, 0], "OUT": [95, 0],
                                         "BOOL": [True, False], "LONG": [1, 2, 3]}, "scanned": 5}), encoding="utf-8")

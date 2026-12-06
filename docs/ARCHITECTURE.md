@@ -3,7 +3,7 @@
 ## Layers
 
 ```
-dispatch_assistant/
+cleartogo/
 ├── core/        Domain dataclasses + enums (Status, AirportRole, VerificationStatus…). No dependencies.
 ├── parsers/     Deterministic METAR, TAF (time-aware timeline), NOTAM (ICAO + FAA domestic) parsers.
 ├── rules/       Rule model (full source traceability); library.py (SYSTEM/DEMO/PLACEHOLDER);

@@ -24,7 +24,7 @@ def captain_chosen(request, monkeypatch):
     is empty, except in the test that checks the choice itself (marker 'captain_not_chosen')."""
     if request.node.get_closest_marker("captain_not_chosen"):
         return
-    from dispatch_assistant.ui.pages.dispatch_flow import DispatchFlowPage
+    from cleartogo.ui.pages.dispatch_flow import DispatchFlowPage
     orig = DispatchFlowPage.build_flight
 
     def build(self):
@@ -35,7 +35,7 @@ def captain_chosen(request, monkeypatch):
 
 
 def _chart(icao, rwy, typ, oma, h, vis_value="", vis_unit="", rvr_value="", rvr_unit="", lights="FULL", hi="HI"):
-    from dispatch_assistant.core.models import ApproachChart, ChartMinima
+    from cleartogo.core.models import ApproachChart, ChartMinima
     prec = oma in ("CAT I", "CAT II", "CAT III")
     return ApproachChart(icao, rwy, typ, oma, approach_lighting=lights, lighting_class=hi, chart_ref="TEST",
                          minima=[ChartMinima("C", dh_ft=h if prec else None, mdh_ft=None if prec else h,
@@ -45,11 +45,11 @@ def _chart(icao, rwy, typ, oma, h, vis_value="", vis_unit="", rvr_value="", rvr_
 
 def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
     from PySide6.QtCore import QDate, QDateTime, QTime
-    from dispatch_assistant.core.enums import Status
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.enums import Status
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
 
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     services = Services(tmp_path / "flow.db")
@@ -158,9 +158,9 @@ def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
 
 
 def test_enter_approach_in_flow_is_saved(qapp, tmp_path, monkeypatch):
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
 
     services = Services(tmp_path / "flow2.db")
     win = MainWindow(services)
@@ -189,9 +189,9 @@ def test_enter_approach_in_flow_is_saved(qapp, tmp_path, monkeypatch):
 
 def test_enter_approach_as_printed_us_canada(qapp, tmp_path, monkeypatch):
     """Canadian airport: 'DA 213 (200)' -> DH 200 (DA kept); 'RVR 26 or 1/2' -> RVR 2600 FT + VIS 1/2 SM."""
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
 
     services = Services(tmp_path / "flow3.db")
     win = MainWindow(services)
@@ -219,10 +219,10 @@ def test_enter_approach_as_printed_us_canada(qapp, tmp_path, monkeypatch):
 
 def test_edit_and_delete_approach_in_flow(qapp, tmp_path, monkeypatch):
     """Step 5: edit the chosen approach (same chart updated, other categories kept), then delete it."""
-    from dispatch_assistant.core.models import AirportInfo, ApproachChart, ChartMinima
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.models import AirportInfo, ApproachChart, ChartMinima
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
 
     services = Services(tmp_path / "flow4.db")
     repo = services.repo
@@ -262,10 +262,10 @@ def test_edit_and_delete_approach_in_flow(qapp, tmp_path, monkeypatch):
 def test_runway_not_suitable_for_wind_is_explained(qapp, tmp_path, monkeypatch):
     """CYYR 2026-11-17: only ILS 08, TAF 25015G27KT -> 27 kt tailwind on 08: the row must say so, not 'missing'."""
     from PySide6.QtCore import QDate, QDateTime, QTime
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
 
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     services = Services(tmp_path / "flow5.db")
@@ -296,8 +296,8 @@ def test_runway_not_suitable_for_wind_is_explained(qapp, tmp_path, monkeypatch):
 
 
 def test_registration_selects_aircraft_type(qapp, tmp_path):
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "reg.db"))
     p = win.page("Dispatch Flow")
     p.reg.setText("4X-BAK"); p._reg_entered()
@@ -311,10 +311,10 @@ def test_registration_selects_aircraft_type(qapp, tmp_path):
 
 def test_flow_uses_taf_only(qapp, tmp_path, monkeypatch):
     from PySide6.QtCore import QDate, QDateTime, QTime
-    from dispatch_assistant.core.enums import Status
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.enums import Status
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
 
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     win = MainWindow(Services(tmp_path / "taf.db"))
@@ -340,11 +340,11 @@ def test_flow_uses_taf_only(qapp, tmp_path, monkeypatch):
 
 
 def test_flow_shows_converted_minima_without_taf(qapp, tmp_path, monkeypatch):
-    from dispatch_assistant.core.enums import Status
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.enums import Status
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
 
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     services = Services(tmp_path / "notaf.db")
@@ -371,10 +371,10 @@ def test_flow_shows_converted_minima_without_taf(qapp, tmp_path, monkeypatch):
 
 
 def test_new_flight_clears_everything(qapp, tmp_path, monkeypatch):
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
 
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     services = Services(tmp_path / "new.db")
@@ -406,11 +406,11 @@ def test_new_flight_clears_everything(qapp, tmp_path, monkeypatch):
 
 
 def test_flights_are_saved_and_reopened_from_dashboard(qapp, tmp_path, monkeypatch):
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dashboard as dash_mod
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dashboard as dash_mod
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
 
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     monkeypatch.setattr(df.QMessageBox, "question", lambda *a, **k: df.QMessageBox.StandardButton.Yes)
@@ -473,10 +473,10 @@ def test_flights_are_saved_and_reopened_from_dashboard(qapp, tmp_path, monkeypat
 
 def test_separate_taf_and_notam_boxes(qapp, tmp_path, monkeypatch):
     from datetime import datetime, timedelta, timezone
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
 
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     services = Services(tmp_path / "boxes.db")
@@ -509,9 +509,9 @@ def test_separate_taf_and_notam_boxes(qapp, tmp_path, monkeypatch):
 
 
 def test_import_notams_from_txt(qapp, tmp_path, monkeypatch):
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
 
     notams = ("A0001/26 NOTAMN\r\nQ) KZBW/QICAS/I/NBO/A/000/999/\r\nA) KBOS B) 2611160000 C) 2611250000\r\n"
               "E) ILS RWY 04R U/S\r\n\r\nB0002/26 NOTAMN\r\nQ) CZUL/QMXLC/IV/M/A/000/999/\r\nA) CYYR "
@@ -542,8 +542,8 @@ def test_import_notams_from_txt(qapp, tmp_path, monkeypatch):
 
 def test_destination_appears_in_approach_table_while_typing(qapp, tmp_path):
     from PySide6.QtTest import QTest
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "dest.db"))
     win.show()
     p = win.page("Dispatch Flow")
@@ -560,7 +560,7 @@ def test_destination_appears_in_approach_table_while_typing(qapp, tmp_path):
 
 def test_taf_under_calculation_marks_window_groups():
     from datetime import datetime, timezone
-    from dispatch_assistant.engine.taf_view import taf_window_view
+    from cleartogo.engine.taf_view import taf_window_view
     taf = ("TAF LPLA 171101Z 1712/1812 28010KT 9999 FEW015 SCT025 TEMPO 1712/1716 6000 -RA SCT015 BKN020 "
            "BECMG 1804/1806 31015KT TEMPO 1804/1812 32018G30KT PROB40 TEMPO 1805/1811 7000 -RA SCT014 BKN022=")
     ws = datetime(2026, 11, 17, 23, 18, tzinfo=timezone.utc)
@@ -582,10 +582,10 @@ def test_taf_under_calculation_marks_window_groups():
 
 
 def test_taf_shown_in_flow_detail(qapp, tmp_path, monkeypatch):
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
 
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     services = Services(tmp_path / "tafv.db")
@@ -608,8 +608,8 @@ def test_taf_shown_in_flow_detail(qapp, tmp_path, monkeypatch):
 
 def test_import_pilot_briefing_file(qapp, tmp_path):
     from test_briefing import PILOT_BRIEFING
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     f = tmp_path / "briefing.txt"
     f.write_text(PILOT_BRIEFING, encoding="utf-8")
     win = MainWindow(Services(tmp_path / "pb.db"))
@@ -625,9 +625,9 @@ def test_import_pilot_briefing_file(qapp, tmp_path):
 
 def test_uninterpreted_notams_listed_for_review(qapp, tmp_path, monkeypatch):
     from datetime import datetime, timedelta, timezone
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     win = MainWindow(Services(tmp_path / "rev.db"))
     p = win.page("Dispatch Flow")
@@ -648,10 +648,10 @@ def test_uninterpreted_notams_listed_for_review(qapp, tmp_path, monkeypatch):
 
 def test_relevant_notams_under_taf(qapp, tmp_path, monkeypatch):
     from datetime import datetime, timedelta, timezone
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
-    from dispatch_assistant.engine.notam_view import relevant_notams
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
+    from cleartogo.engine.notam_view import relevant_notams
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     win = MainWindow(Services(tmp_path / "rn.db"))
     p = win.page("Dispatch Flow")
@@ -688,7 +688,7 @@ def test_relevant_notams_under_taf(qapp, tmp_path, monkeypatch):
 
 def test_taf_fm_stays_highlighted_after_becmg():
     from datetime import datetime, timezone
-    from dispatch_assistant.engine.taf_view import taf_window_view
+    from cleartogo.engine.taf_view import taf_window_view
     taf = ("TAF CYYT 171140Z 1712/1812 30010KT P6SM BKN015 BKN120 TEMPO 1712/1717 SCT015 BKN120 "
            "BECMG 1712/1714 26012G22KT FM171700 26015G25KT P6SM FEW015 SCT160 BECMG 1719/1721 26020G30KT "
            "FM180800 27020G30KT P6SM FEW020=")
@@ -704,9 +704,9 @@ def test_taf_fm_stays_highlighted_after_becmg():
 def test_paste_afp_fills_flight_and_times(qapp, tmp_path):
     """Operator 2026-11-18: the AFP fills airports, registration, alternates, RALT EDTO airports and the times:
     STD = off-blocks (item 13, DOF date), STA = STD + total EET (item 16). EDTO WX windows stay empty."""
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages.dispatch_flow import _from_qdt
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages.dispatch_flow import _from_qdt
+    from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "afp.db"))
     p = win.page("Dispatch Flow")
     p.afp.setPlainText("(FPL-ISR971-IS\n-A332/H-S/C\n-LLBG2230\n-N0459F340 DAFNA DCT 60N020W DCT BOS\n"
@@ -730,10 +730,10 @@ def test_paste_afp_fills_flight_and_times(qapp, tmp_path):
 def test_minima_summary_and_full_calculation_link(qapp, tmp_path, monkeypatch):
     """Operator 2026-11-18: plain summary by default, full step-by-step record one click away."""
     from PySide6.QtCore import QDate, QDateTime, QTime, QUrl
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     sv = Services(tmp_path / "sum.db")
     sv.repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
@@ -768,10 +768,10 @@ def test_minima_summary_and_full_calculation_link(qapp, tmp_path, monkeypatch):
 def test_full_notam_link_opens_complete_text(qapp, tmp_path, monkeypatch):
     """Operator 2026-11-18: long NOTAMs are cut in the list - 'Read more' opens the whole NOTAM (FICTIONAL NOTAM)."""
     from PySide6.QtCore import QDate, QDateTime, QTime, QUrl
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     sv = Services(tmp_path / "notam.db")
     sv.repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
@@ -802,7 +802,7 @@ def test_full_notam_link_opens_complete_text(qapp, tmp_path, monkeypatch):
 
 
 def test_short_notam_has_no_read_more_link():
-    from dispatch_assistant.reports.html_report import _notam_rows
+    from cleartogo.reports.html_report import _notam_rows
     short = {"id": "A1/26", "label": "RUNWAY", "validity": "", "possible": False, "text": "RWY 09 CLSD", "cut": False}
     long_ = dict(short, id="A2/26", text="RWY 09 ...", cut=True)
     assert "Read more" not in _notam_rows([short], "x", False)
@@ -810,9 +810,9 @@ def test_short_notam_has_no_read_more_link():
 
 
 def test_flow_no_demo_aircraft_and_registration_decides_type(qapp, tmp_path, monkeypatch):
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     services = Services(tmp_path / "ac.db")
     win = MainWindow(services)
@@ -832,11 +832,11 @@ def test_flow_no_demo_aircraft_and_registration_decides_type(qapp, tmp_path, mon
 
 
 def test_reasons_box_one_line_and_checks_tab(qapp, tmp_path, monkeypatch):
-    from dispatch_assistant.engine.flow import FlowRow, flow_headline
-    from dispatch_assistant.core.enums import Status
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.engine.flow import FlowRow, flow_headline
+    from cleartogo.core.enums import Status
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     row = FlowRow("CYYT", "EDTO", "-", status=Status.INVALID, other_status=Status.INVALID,
                   other_why=["Runway: No usable runway (closed or below aircraft-type dimensions)."],
                   why=["Not compared - no planning minima:"] + [f"ILS RWY {n} not used" for n in (10, 16, 28, 34)]
@@ -861,11 +861,11 @@ def test_reasons_box_one_line_and_checks_tab(qapp, tmp_path, monkeypatch):
 def test_approaches_tab_lists_all_with_status(qapp, tmp_path, monkeypatch):
     from datetime import datetime, timedelta, timezone
     from PySide6.QtCore import QUrl
-    from dispatch_assistant.core.models import AirportInfo, ApproachChart, ChartMinima
-    from dispatch_assistant.engine.flow import approach_overview
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.models import AirportInfo, ApproachChart, ChartMinima
+    from cleartogo.engine.flow import approach_overview
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     services = Services(tmp_path / "apt.db")
     repo = services.repo
@@ -912,12 +912,12 @@ def test_approaches_tab_lists_all_with_status(qapp, tmp_path, monkeypatch):
 def test_click_approach_to_use_it(qapp, tmp_path, monkeypatch):
     from datetime import datetime, timedelta, timezone
     from PySide6.QtCore import QUrl
-    from dispatch_assistant.core.enums import Status
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.engine.flow import approach_overview
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.enums import Status
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.engine.flow import approach_overview
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     services = Services(tmp_path / "use.db")
     repo = services.repo
@@ -968,7 +968,7 @@ def test_click_approach_to_use_it(qapp, tmp_path, monkeypatch):
     acts = {a.text().split("  ")[0]: a for a in p.d_use_menu.actions() if a.text()}
     assert acts["ILS RWY 22L (CAT C)"].isChecked()
     # 'Show chart' in the result panel opens the chart of the approach used (operator 2026-12-04)
-    from dispatch_assistant.ui import chart_viewer
+    from cleartogo.ui import chart_viewer
     shown = []
     monkeypatch.setattr(chart_viewer, "show_chart", lambda parent, icao, ch=None: shown.append((icao, ch)))
     assert not p.d_chart.isHidden()
@@ -981,9 +981,9 @@ def test_click_approach_to_use_it(qapp, tmp_path, monkeypatch):
 
 def test_delete_flight_from_flights_list(qapp, tmp_path, monkeypatch):
     """Operator 2026-12-04: a saved flight can be deleted from the Dispatch Flow flights list."""
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     services = Services(tmp_path / "del.db")
     a = services.repo.save_flow(None, {"flight_no": "6H101", "dep": "LLBG", "dest": "LCLK"}, {})
     b = services.repo.save_flow(None, {"flight_no": "6H202", "dep": "LLBG", "dest": "LCLK"}, {})
@@ -1003,10 +1003,10 @@ def test_delete_flight_from_flights_list(qapp, tmp_path, monkeypatch):
 def test_click_status_shows_calculation(qapp, tmp_path, monkeypatch):
     from datetime import datetime, timedelta, timezone
     from PySide6.QtCore import QUrl
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     monkeypatch.setattr(df.QDialog, "exec", lambda dlg: 0)
     services = Services(tmp_path / "why.db")
@@ -1036,11 +1036,11 @@ def test_click_status_shows_calculation(qapp, tmp_path, monkeypatch):
 def test_tick_checked_clears_item_and_updates_status(qapp, tmp_path, monkeypatch):
     from datetime import datetime, timedelta, timezone
     from PySide6.QtCore import QUrl
-    from dispatch_assistant.core.enums import Status
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.enums import Status
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     services = Services(tmp_path / "ack.db")
     services.repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
@@ -1087,8 +1087,8 @@ def test_tick_checked_clears_item_and_updates_status(qapp, tmp_path, monkeypatch
 
 
 def test_not_suitable_reasons_cannot_be_ticked():
-    from dispatch_assistant.engine.flow import FlowRow
-    from dispatch_assistant.core.enums import Status
+    from cleartogo.engine.flow import FlowRow
+    from cleartogo.core.enums import Status
     row = FlowRow("KBOS", "ALTN", "-", status=Status.INVALID, why=["TAF BASE: visibility below required"],
                   conditions=[])
     assert row.why and not row.conditions  # only 'to check' (CONDITIONAL) items get a 'Checked' box
@@ -1096,7 +1096,7 @@ def test_not_suitable_reasons_cannot_be_ticked():
 
 def test_window_open_at_departure_is_same_day():
     from datetime import datetime, timezone
-    from dispatch_assistant.ui.pages.dispatch_flow import window_times
+    from cleartogo.ui.pages.dispatch_flow import window_times
     etd = datetime(2026, 11, 19, 10, 10, tzinfo=timezone.utc)
     s, e = window_times("0825", "1437", etd)  # departure-area EDTO alternate: open at departure -> today
     assert (s, e) == (datetime(2026, 11, 19, 8, 25, tzinfo=timezone.utc), datetime(2026, 11, 19, 14, 37, tzinfo=timezone.utc))
@@ -1112,11 +1112,11 @@ def test_window_open_at_departure_is_same_day():
 def test_explanation_popup(qapp, tmp_path, monkeypatch):
     from datetime import datetime, timedelta, timezone
     from PySide6.QtCore import QUrl
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.engine.explain import explain_minimum
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.engine.explain import explain_minimum
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     services = Services(tmp_path / "exp.db")
     services.repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
@@ -1146,9 +1146,9 @@ def test_explanation_popup(qapp, tmp_path, monkeypatch):
 
 
 def test_afp_kept_with_the_flight(qapp, tmp_path, monkeypatch):
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     win = MainWindow(Services(tmp_path / "afp.db"))
     p = win.page("Dispatch Flow")
@@ -1186,10 +1186,10 @@ def _make_pdf(path, pages):
 
 def test_import_tafs_and_notams_from_pdf(qapp, tmp_path, monkeypatch):
     pytest.importorskip("pymupdf")
-    from dispatch_assistant.parsers.pdf_text import PdfTextError
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.parsers.pdf_text import PdfTextError
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
 
     taf = tmp_path / "tafs.pdf"
     _make_pdf(taf, ["TAF KJFK 191720Z 1918/2024 22012KT P6SM FEW040\n  TEMPO 1920/1924 4SM -SHRA BKN020=",
@@ -1226,8 +1226,8 @@ def test_mouse_wheel_never_changes_a_time(qapp, tmp_path):
     """Scrolling the page over a time field must not change it (operator 2026-11-20)."""
     from PySide6.QtCore import QPoint, QPointF, Qt
     from PySide6.QtGui import QWheelEvent
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "wheel.db"))
     win.resize(1200, 700)
     win.show()
@@ -1281,9 +1281,9 @@ def test_mouse_wheel_never_changes_a_time(qapp, tmp_path):
 
 def test_pasted_afp_is_drawn_on_edto_map(qapp, tmp_path, monkeypatch):
     from pathlib import Path
-    import dispatch_assistant.config as config
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    import cleartogo.config as config
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     (tmp_path / "Downloads").mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))  # never scan the real Downloads
     monkeypatch.setattr(config, "data_dir", lambda: tmp_path / "data")
@@ -1305,10 +1305,10 @@ def test_pasted_afp_is_drawn_on_edto_map(qapp, tmp_path, monkeypatch):
 def test_check_item_opens_the_notam_highlighted(qapp, tmp_path, monkeypatch):
     """Operator 2026-11-22: a NOTAM in 'To check' links to that NOTAM in the NOTAMs tab, highlighted (FICTIONAL)."""
     from PySide6.QtCore import QDate, QDateTime, QTime, QUrl
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     sv = Services(tmp_path / "chk.db")
     sv.repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
@@ -1341,11 +1341,11 @@ def test_audit_notam_and_taf_gaps_reach_the_result(qapp, tmp_path, monkeypatch):
     """Audit 2026-11-22: outages that could not be applied automatically must show on the airport line, and a
     glide-path-only outage leaves the LOC approach (FICTIONAL minima)."""
     from PySide6.QtCore import QDate, QDateTime, QTime
-    from dispatch_assistant.core.enums import Status
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.enums import Status
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     sv = Services(tmp_path / "audit.db")
     sv.repo.save_airport_header(AirportInfo("LCLK", "LCLK"))
@@ -1397,9 +1397,9 @@ def test_audit_notam_and_taf_gaps_reach_the_result(qapp, tmp_path, monkeypatch):
 
 def test_same_package_in_both_boxes_uses_each_notam_once(qapp, tmp_path, monkeypatch):
     """Audit 2026-11-22: the same text in the TAF box and the NOTAM box gives each NOTAM once."""
-    from dispatch_assistant.parsers.notam import parse_notams
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.parsers.notam import parse_notams
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "dup.db"))
     p = win.page("Dispatch Flow")
     p.dep.setText("LLBG"); p.dest.setText("LCLK")
@@ -1419,9 +1419,9 @@ def test_same_package_in_both_boxes_uses_each_notam_once(qapp, tmp_path, monkeyp
 def test_captain_is_a_required_choice(qapp, tmp_path, monkeypatch):
     """Q37 (operator 2026-11-21): no default captain - Calculate refuses until Experienced / Inexperienced is chosen;
     an old saved flight with the tick box unticked is reopened without a choice and is not recalculated."""
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     shown = []
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
     win = MainWindow(Services(tmp_path / "cap.db"))
@@ -1458,8 +1458,8 @@ def test_captain_is_a_required_choice(qapp, tmp_path, monkeypatch):
 def test_rvr_or_visibility_chosen_in_a_drop_down(qapp, monkeypatch):
     """Operator 2026-11-28: '550M' typed for a chart RVR 550 was saved as a VISIBILITY and raised to the OM-A CAT I
     visibility minimum (800 m). The kind is now chosen in a drop-down (no default), with its unit."""
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.pages.dispatch_flow import ApproachEntryDialog
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.pages.dispatch_flow import ApproachEntryDialog
     warned = []
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: warned.append(a[-1]))
     d = ApproachEntryDialog("XAAA", "M")
@@ -1500,10 +1500,10 @@ def test_enter_approach_from_panel_opens_the_airport_shown(qapp, tmp_path, monke
     """Operator 2026-11-28: 'RVR550' at BIKF was read as FEET - the panel's 'Enter approach...' opened the window for
     the row selected in step 5 (a Canadian airport) when BIKF was not found there. It now always uses the airport
     shown, and the window states the units."""
-    from dispatch_assistant.engine.flow import FlowRow
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.engine.flow import FlowRow
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "units.db"))
     p = win.page("Dispatch Flow")
     p.dep.setText("LLBG")
@@ -1526,10 +1526,10 @@ def test_enter_approach_from_panel_opens_the_airport_shown(qapp, tmp_path, monke
 def test_edit_with_all_saved_approaches_asks_which_one(qapp, tmp_path, monkeypatch):
     """Operator 2026-11-28: with 'All saved approaches' selected, Edit asks which approach to open (it used to refuse);
     the step 5 table is tall enough for its rows."""
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     from PySide6.QtWidgets import QInputDialog
     services = Services(tmp_path / "pick.db")
     services.repo.save_airport_header(AirportInfo("CYYR", "CYYR", country="CA"))
@@ -1553,8 +1553,8 @@ def test_edit_with_all_saved_approaches_asks_which_one(qapp, tmp_path, monkeypat
 def test_step2_and_step3_lists_show_every_airport(qapp, tmp_path):
     """Operator 2026-11-29: 'Edit flight' showed one EDTO airport in a small box - the step 2 / 3 lists are now as
     tall as their rows (no scroll bar), and the Suggest button is on its own line (not cut off)."""
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "lists.db"))
     p = win.page("Dispatch Flow")
     p.dep.setText("LLBG"); p.dest.setText("KJFK")
@@ -1579,10 +1579,10 @@ def test_step2_and_step3_lists_show_every_airport(qapp, tmp_path):
 
 def test_chart_button_per_approach(qapp, tmp_path, monkeypatch):
     """Step 5: a 'Chart' button next to each approach opens the chart of the chosen approach (operator 2026-12-04)."""
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.ui import chart_viewer
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.ui import chart_viewer
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     services = Services(tmp_path / "chartbtn.db")
     repo = services.repo
     repo.save_airport_header(AirportInfo("KBOS", "KBOS"))
@@ -1606,8 +1606,8 @@ def test_chart_button_per_approach(qapp, tmp_path, monkeypatch):
 def test_flight_entry_is_a_step_window(qapp, tmp_path):
     """Redesign 'New flight 1' (operator 2026-12-04): a centred window with one step per section; any step can be
     opened, the step list shows what is complete, the last step reviews the flight and calculates."""
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     from datetime import UTC, datetime, timedelta
     t0 = datetime.now(UTC) - timedelta(hours=1)  # TAFs valid from an hour ago for 30 h (any day the suite runs)
     t1 = t0 + timedelta(hours=30)
@@ -1665,19 +1665,19 @@ def test_flight_entry_is_a_step_window(qapp, tmp_path):
 
 
 def STEP_SUB_ROLE():  # noqa: N802 - helpers for the step list roles
-    from dispatch_assistant.ui.route_board import STEP_SUB
+    from cleartogo.ui.route_board import STEP_SUB
     return STEP_SUB
 
 
 def STEP_DONE_ROLE():  # noqa: N802
-    from dispatch_assistant.ui.route_board import STEP_DONE
+    from cleartogo.ui.route_board import STEP_DONE
     return STEP_DONE
 
 
 def test_flights_panel_can_be_hidden(qapp, tmp_path):
     """Operator 2026-12-04: the saved flights list can be hidden to give the result panel more room."""
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "panel.db"))
     win.resize(1400, 900)
     win.show()
@@ -1693,8 +1693,8 @@ def test_flights_panel_can_be_hidden(qapp, tmp_path):
 
 def test_flow_checklist_order_and_passed_items():
     """Result panel checklist (operator 2026-12-04): failed first, then not determined, to check, passed."""
-    from dispatch_assistant.core.enums import Status
-    from dispatch_assistant.engine.flow import FlowRow, flow_checklist
+    from cleartogo.core.enums import Status
+    from cleartogo.engine.flow import FlowRow, flow_checklist
     row = FlowRow("XDST", "DEST", "05 0900Z-1000Z", approach="ILS RWY 13L", final_minima="300 ft / VIS 1500 m (x)")
     row.wx_status, row.wx_why = Status.INVALID, ["TAF FM050900: visibility 800 m below required visibility 1500 m"]
     row.other_items = [(Status.CONDITIONAL, "Wind not checked - no runway data for this airport."),

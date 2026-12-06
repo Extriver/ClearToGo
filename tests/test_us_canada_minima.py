@@ -9,9 +9,9 @@ from datetime import timedelta
 
 import pytest
 
-from dispatch_assistant.core.enums import AirportRole, CheckCategory, Status
-from dispatch_assistant.core.models import AirportInfo, Approach
-from dispatch_assistant.core.units import parse_entry, parse_height, split_entry, split_minimum
+from cleartogo.core.enums import AirportRole, CheckCategory, Status
+from cleartogo.core.models import AirportInfo, Approach
+from cleartogo.core.units import parse_entry, parse_height, split_entry, split_minimum
 
 from test_oma_rules import ETD, ap, base, chk, run, taf
 
@@ -172,7 +172,7 @@ def test_calculation_states_country_rules_and_conversion():
     """Operator 2026-11-28: for a US / Canadian airport the calculation says which country rule applied and which
     unit conversion was made; a non-US/Canadian airport has no such box."""
     import re
-    from dispatch_assistant.reports.html_report import minima_summary
+    from cleartogo.reports.html_report import minima_summary
     from test_audit_independent import U27, ILSV, assess
     *_, a = assess("ALT1", [U27], "27008KT 2SM BKN008", country="CA", edto=True)
     t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", minima_summary(a)))

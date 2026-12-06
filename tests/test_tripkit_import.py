@@ -11,9 +11,9 @@ import os
 import pymupdf
 import pytest
 
-from dispatch_assistant.data.jeppesen_tripkit import (parse_heights, parse_vis_cell, read_page, read_pdf,
+from cleartogo.data.jeppesen_tripkit import (parse_heights, parse_vis_cell, read_page, read_pdf,
                                                       split_cell)
-from dispatch_assistant.data.tripkit_import import (EXISTS, MANUAL, PARTIAL, READY, apply_import, plan_import,
+from cleartogo.data.tripkit_import import (EXISTS, MANUAL, PARTIAL, READY, apply_import, plan_import,
                                                     read_folder, to_chart)
 
 
@@ -93,7 +93,7 @@ def qapp():
 
 @pytest.fixture
 def services(tmp_path):
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.services import Services
     return Services(tmp_path / "tripkit.db")
 
 
@@ -233,8 +233,8 @@ def test_plan_and_import(chart_pdf, services):
 
 
 def test_partial_categories_and_lnav_vnav():
-    from dispatch_assistant.data.jeppesen_tripkit import ApproachProposal, CatMinima
-    from dispatch_assistant.data.tripkit_import import _row
+    from cleartogo.data.jeppesen_tripkit import ApproachProposal, CatMinima
+    from cleartogo.data.tripkit_import import _row
     a = ApproachProposal("XAAA", "09", "LNAV/VNAV", "LNAV/VNAV", "12-1", "01JAN26", "RNP Rwy 09", "Standard", 1,
                          "f.pdf")
     a.minima = [CatMinima(k, da_ft=500, dh_ft=365, rvr_value="1200", rvr_unit="M") for k in "ABC"]
@@ -261,14 +261,14 @@ def test_read_folder_cache(chart_pdf):
 
 
 def test_import_dialog(qapp, chart_pdf, services):
-    from dispatch_assistant.ui.tripkit_import_dialog import TripkitImportDialog
+    from cleartogo.ui.tripkit_import_dialog import TripkitImportDialog
     dlg = TripkitImportDialog(services, None, folder=os.path.dirname(chart_pdf))
     dlg.only_auth.setChecked(False)  # the fictional airport is on no authorized list
     dlg.read_now()
     assert dlg.table.rowCount() == len(dlg.shown) > 0
     ticked = sum(1 for r in dlg.rows if r.tick)
     from unittest.mock import patch
-    with patch("dispatch_assistant.ui.tripkit_import_dialog.QMessageBox.information"):
+    with patch("cleartogo.ui.tripkit_import_dialog.QMessageBox.information"):
         n = dlg.do_import()
     assert n == ticked and dlg.saved == ticked
     assert all(r.status == EXISTS for r in dlg.rows if r.existing and "(imported)" in r.existing[0])
@@ -278,7 +278,7 @@ def test_import_dialog(qapp, chart_pdf, services):
 
 def test_second_airport_chart_numbers():
     """A city's 2nd / 3rd airport uses 21- / 31- approach charts (e.g. KJFK 21-1); 10-9 / 20-9 are not approaches."""
-    from dispatch_assistant.data.jeppesen_tripkit import _CHART_REF
+    from cleartogo.data.jeppesen_tripkit import _CHART_REF
     for ok in ("11-1", "21-1", "22-10", "31-4A", "18-2"):
         assert _CHART_REF.match(ok)
     for no in ("10-9", "20-9A", "19-1", "1-1"):
@@ -287,7 +287,7 @@ def test_second_airport_chart_numbers():
 
 def test_lpv_and_lnav_vnav_are_npa():
     """Operator 2026-12-04 (Q20): LPV and LNAV/VNAV are NPA - the published DA(H) is kept as MDA(H)."""
-    from dispatch_assistant.data.jeppesen_tripkit import (ApproachProposal, CatMinima, _set_height,
+    from cleartogo.data.jeppesen_tripkit import (ApproachProposal, CatMinima, _set_height,
                                                           oma_category_of)
     assert oma_category_of("LPV", "RNAV (GNSS) Rwy 33") == "NPA"
     assert oma_category_of("LNAV/VNAV", "RNP Rwy 09") == "NPA"
@@ -302,9 +302,9 @@ def test_lpv_and_lnav_vnav_are_npa():
 
 def test_rvr_and_vis_shown_separately():
     """'RVR 18 or 1/2' charts: RVR and visibility are separate minima - separate values, never merged."""
-    from dispatch_assistant.data.jeppesen_tripkit import ApproachProposal, CatMinima
-    from dispatch_assistant.data.tripkit_import import _row
-    from dispatch_assistant.ui.tripkit_import_dialog import minima_parts
+    from cleartogo.data.jeppesen_tripkit import ApproachProposal, CatMinima
+    from cleartogo.data.tripkit_import import _row
+    from cleartogo.ui.tripkit_import_dialog import minima_parts
     a = ApproachProposal("KXAA", "04", "ILS", "ILS", "11-1", "", "ILS Rwy 4", "TERPS", 1, "f.pdf")
     a.minima = [CatMinima(k, da_ft=212, dh_ft=200, rvr_value="1800", rvr_unit="FT", vis_value="1/2", vis_unit="SM")
                 for k in "ABCD"]
@@ -317,7 +317,7 @@ def test_rvr_and_vis_shown_separately():
 
 def test_us_stacked_fraction_on_its_own_line():
     """US charts: 'RVR 24' / 'or 1/2' where the 1/2 is printed in the small text size on a line of its own."""
-    from dispatch_assistant.data.jeppesen_tripkit import _Ch, _text
+    from cleartogo.data.jeppesen_tripkit import _Ch, _text
     F = "FT-11-Jeppesen"
     def ch(c, x, base, size, lbase=None):
         return _Ch(c, x, base - size, x + size * 0.6, base + 1, size, F, base, base if lbase is None else lbase)
@@ -333,8 +333,8 @@ def test_us_stacked_fraction_on_its_own_line():
 
 def test_ensure_airport_ignores_approval_stub(services, monkeypatch):
     """An authorised airport not yet in the database: get_airport returns a stub - the import must still create it."""
-    from dispatch_assistant.core.models import AirportInfo
-    from dispatch_assistant.data.tripkit_import import ensure_airport
+    from cleartogo.core.models import AirportInfo
+    from cleartogo.data.tripkit_import import ensure_airport
     repo = services.repo
     monkeypatch.setattr(type(repo), "get_airport", lambda self, icao: AirportInfo(icao=icao, name="stub"))
     assert not repo.has_airport_record("XBBB")
@@ -344,7 +344,7 @@ def test_ensure_airport_ignores_approval_stub(services, monkeypatch):
 
 def test_below_sea_level_aerodrome_accepted():
     """EHAM (-11 ft): DA(H) -1'(10') style values - DA below DH is valid there; a large gap is still an error."""
-    from dispatch_assistant.core.models import ChartMinima
+    from cleartogo.core.models import ChartMinima
     assert not ChartMinima("C", da_ft=189, dh_ft=200, rvr_value="550", rvr_unit="M").validate()
     assert not ChartMinima("C", mda_ft=400, mdh_ft=415, rvr_value="1000", rvr_unit="M").validate()
     assert "DA is lower than DH" in ChartMinima("C", da_ft=200, dh_ft=1200, rvr_value="550", rvr_unit="M").validate()

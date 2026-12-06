@@ -13,7 +13,7 @@ import sys
 from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
-RELEASES_REPO = "https://github.com/Extriver/Dispatch-releases"
+RELEASES_REPO = "https://github.com/Extriver/ClearToGo-releases"
 CHECK_EVERY_H = 1  # operator 2026-12-05: every hour (was once a day)
 
 

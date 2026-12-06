@@ -25,31 +25,31 @@ if (-not $SkipTests) {
 }
 
 # version of the installed application (not committed)
-Set-Content -Path dispatch_assistant\_build.py -Encoding utf8 -Value "VERSION = `"$Version`""
+Set-Content -Path cleartogo\_build.py -Encoding utf8 -Value "VERSION = `"$Version`""
 try {
-    $res = Join-Path $root 'dispatch_assistant\resources'
-    & $Python -m PyInstaller --noconfirm --clean --windowed --name 'Dispatch Assistant' `
+    $res = Join-Path $root 'cleartogo\resources'
+    & $Python -m PyInstaller --noconfirm --clean --windowed --name 'ClearToGo' `
         --icon (Join-Path $res 'app.ico') --optimize 2 `
-        --exclude-module dispatch_assistant.rules.oma_rev41 --exclude-module pytest --exclude-module tkinter `
-        --add-data "$res;dispatch_assistant/resources" `
+        --exclude-module cleartogo.rules.oma_rev41 --exclude-module pytest --exclude-module tkinter `
+        --add-data "$res;cleartogo/resources" `
         --distpath build\dist --workpath build\work --specpath build packaging\launcher.py
     if ($LASTEXITCODE -ne 0) { throw 'PyInstaller failed' }
 } finally {
-    Remove-Item dispatch_assistant\_build.py -ErrorAction SilentlyContinue
+    Remove-Item cleartogo\_build.py -ErrorAction SilentlyContinue
 }
 
 # release gate: the public installer must not carry the OM-A
-& $Python packaging\check_no_oma.py 'build\dist\Dispatch Assistant'
+& $Python packaging\check_no_oma.py 'build\dist\ClearToGo'
 if ($LASTEXITCODE -ne 0) { throw 'OM-A content found in the build - NOT released' }
 
 if ($Pack) {
     $out = 'build\releases'
     New-Item -ItemType Directory -Force $out | Out-Null
-    # Pack id DispatchAssistantApp: installs to %LOCALAPPDATA%\DispatchAssistantApp. The data stays in
-    # %LOCALAPPDATA%\DispatchAssistant, so updates and uninstall never touch it.
-    vpk pack --packId DispatchAssistantApp --packVersion $Version --packDir 'build\dist\Dispatch Assistant' `
-        --mainExe 'Dispatch Assistant.exe' --packTitle 'Dispatch Assistant' --packAuthors 'Dispatch' --runtime win-x64 `
-        --icon 'dispatch_assistant\resources\app.ico' --outputDir $out
+    # Pack id ClearToGo: installs to %LOCALAPPDATA%\ClearToGo. The data stays in
+    # %LOCALAPPDATA%\ClearToGo-data (cleartogo/config.py DATA_FOLDER), so updates and uninstall never touch it.
+    vpk pack --packId ClearToGo --packVersion $Version --packDir 'build\dist\ClearToGo' `
+        --mainExe 'ClearToGo.exe' --packTitle 'ClearToGo' --packAuthors 'ClearToGo' --runtime win-x64 `
+        --icon 'cleartogo\resources\app.ico' --outputDir $out
     if ($LASTEXITCODE -ne 0) { throw 'vpk pack failed' }
-    Write-Host "Installer: $out\DispatchAssistantApp-win-Setup.exe"
+    Write-Host "Installer: $out\ClearToGo-win-Setup.exe"
 }

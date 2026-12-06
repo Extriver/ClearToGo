@@ -17,7 +17,7 @@ from .theme import TitleBarStyler, apply_theme, saved_mode
 
 ICON = Path(__file__).resolve().parent.parent / "resources" / "app.ico"
 RUN_BAT = Path(__file__).resolve().parent.parent.parent / "run.bat"
-APP_ID = "DispatchAssistant.ISRAIR.Dispatch"
+APP_ID = "ClearToGo.App"
 
 
 def app_icon() -> QIcon:
@@ -127,6 +127,23 @@ def _excepthook(exc_type, exc, tb):  # pragma: no cover - UI safety net
                              "An unexpected error occurred. The operation was not completed.\n\n" + text[-2000:])
 
 
+def _migrate_from_dispatch_assistant() -> str:
+    """Rebrand (operator 2026-12-06): first start of the installed ClearToGo copies the old installation's data and
+    user settings. Never stops the start-up."""
+    import os
+    copied = ""
+    try:
+        from .theme import migrate_old_settings
+        migrate_old_settings()
+        if getattr(sys, "frozen", False) and not os.environ.get("CLEARTOGO_DATA_DIR"):
+            from ..config import data_dir
+            from ..data.rebrand import migrate_old_data
+            copied = migrate_old_data(data_dir())
+    except Exception as exc:  # noqa: BLE001
+        _log_error(f"Copy from Dispatch Assistant failed: {exc}")
+    return copied
+
+
 def run(argv: list[str] | None = None) -> int:
     from ..online.app_update import startup_hook
     startup_hook()  # installed application: Velopack install / update steps first (OPR-UPD-001)
@@ -135,8 +152,9 @@ def run(argv: list[str] | None = None) -> int:
     QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
     app = QApplication(argv if argv is not None else sys.argv)
     app.setApplicationName(APP_NAME)
-    app.setOrganizationName("DispatchAssistant")
+    app.setOrganizationName("ClearToGo")
     app.setStyle("Fusion")
+    copied_from = _migrate_from_dispatch_assistant()
     app.setWindowIcon(app_icon())
     apply_theme(app, saved_mode(), save=False)
     TitleBarStyler.install(app)  # title bars in the app colours (Windows 11)
@@ -154,5 +172,10 @@ def run(argv: list[str] | None = None) -> int:
     if restored:
         QMessageBox.information(win, "Data restored", "The data backup was restored:" + chr(10) + restored + chr(10) * 2
                                 + "The previous data was kept in the data folder ('before-restore-...').")
+    if copied_from:
+        QMessageBox.information(win, "Welcome to ClearToGo", "Dispatch Assistant is now ClearToGo." + chr(10) * 2
+                                + "Your data and settings were copied from the old installation:" + chr(10)
+                                + copied_from + chr(10) * 2 + "You can uninstall 'Dispatch Assistant' (Windows Settings > "
+                                "Apps) once ClearToGo works - your data stays in ClearToGo.")
     windows_taskbar_icon(win)  # after show: the window handle exists
     return app.exec()

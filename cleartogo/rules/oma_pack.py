@@ -19,7 +19,8 @@ from typing import Any, Optional
 from ..core.enums import RuleSourceType, Severity, VerificationStatus
 from .rule import Rule, clean_parameters
 
-FORMAT = "dispatch-assistant/oma-rules"
+FORMAT = "cleartogo/oma-rules"
+FORMATS = (FORMAT, "dispatch-assistant/oma-rules")  # files exported before the rebrand to ClearToGo (2026-12-06) still import
 FORMAT_VERSION = 1
 PACK_FILE = "oma_rules.json"
 # Rule IDs a pack may carry: OM-A rules, the operator decisions and aircraft (FCOM) limits recorded with them.
@@ -121,8 +122,8 @@ def make_pack(rules: list[Rule], supersedes: dict[str, list[str]], now: Optional
 
 
 def parse_pack(data: Any) -> OmaPack:
-    if not isinstance(data, dict) or data.get("format") != FORMAT:
-        raise PackError("This file is not an OM-A rules pack exported by the Dispatch Assistant.")
+    if not isinstance(data, dict) or data.get("format") not in FORMATS:
+        raise PackError("This file is not an OM-A rules pack exported by the ClearToGo.")
     if data.get("format_version") != FORMAT_VERSION:
         raise PackError(f"OM-A rules pack format {data.get('format_version')} is not supported by this version "
                         "of the application - update the application or export the pack again.")

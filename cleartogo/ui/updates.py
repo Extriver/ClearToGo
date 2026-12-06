@@ -34,7 +34,7 @@ class UpdateDialog(QDialog):
         self.result, self.downloader, self.applier = result, downloader, applier
         self.seconds = AUTO_INSTALL_SECONDS if seconds is None else seconds
         self.error = ""
-        self.setWindowTitle("Updating Dispatch Assistant")
+        self.setWindowTitle("Updating ClearToGo")
         self.setModal(True)
         self.setWindowFlag(Qt.WindowType.WindowCloseButtonHint, False)
         self.setMinimumWidth(440)

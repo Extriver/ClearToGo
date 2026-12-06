@@ -15,7 +15,7 @@ from typing import Optional
 
 from ..core.models import AircraftType, AirportDataInput, AirportInfo, Approach, Flight, Runway
 
-DEMO_SOURCE = "FICTIONAL DEMO DATA (dispatch_assistant.data.demo)"
+DEMO_SOURCE = "FICTIONAL DEMO DATA (cleartogo.data.demo)"
 DEMO_DATA_SOURCE_LABEL = "FICTIONAL DEMO DATA - not for operational use"
 
 

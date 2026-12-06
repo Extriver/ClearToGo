@@ -1,5 +1,5 @@
 # Every push to main builds a new version of the installed application and publishes it to the PUBLIC releases
-# repository https://github.com/Extriver/Dispatch-releases (operator 2026-12-04). Installed copies check once a day
+# repository https://github.com/Extriver/ClearToGo-releases (operator 2026-12-04). Installed copies check every hour
 # (and on 'Check for updates now' in Settings) and offer "Update to x.y.z" (rule OPR-UPD-001).
 #
 # The installer carries NO OM-A content: the OM-A rules module is excluded from the build and packaging/check_no_oma.py
@@ -7,9 +7,9 @@
 # computer by the dispatcher (Settings > OM-A rules).
 #
 # One-time setup (README "Installed application"):
-#   1. Public repo Extriver/Dispatch-releases with at least one commit (e.g. a README).
+#   1. Public repo Extriver/ClearToGo-releases with at least one commit (e.g. a README).
 #   2. Secret RELEASES_TOKEN (or RELEASE_TOKEN) in this repo: a fine-grained token with "Contents: Read and write" on
-#      Dispatch-releases only.
+#      ClearToGo-releases only.
 #
 # Version = 1.0.<number of commits> (packaging/build.ps1 uses the same formula).
 
@@ -28,7 +28,7 @@ concurrency:
   cancel-in-progress: false
 
 env:
-  RELEASES_REPO: https://github.com/Extriver/Dispatch-releases
+  RELEASES_REPO: https://github.com/Extriver/ClearToGo-releases
   VPK_VERSION: 1.2.161          # keep equal to velopack in packaging/requirements-build.txt
   DOTNET_CLI_TELEMETRY_OPTOUT: 1
   DOTNET_NOLOGO: 1
@@ -58,19 +58,19 @@ jobs:
             Write-Output "::error title=RELEASES_TOKEN missing::Add the secret RELEASES_TOKEN in Settings > Secrets and variables > Actions > Repository secrets (see README)."
             exit 1
           }
-          $h = @{ Authorization = "Bearer $env:RELEASES_TOKEN"; "User-Agent" = "dispatch-release" }
-          try { $r = Invoke-RestMethod "https://api.github.com/repos/Extriver/Dispatch-releases" -Headers $h }
+          $h = @{ Authorization = "Bearer $env:RELEASES_TOKEN"; "User-Agent" = "cleartogo-release" }
+          try { $r = Invoke-RestMethod "https://api.github.com/repos/Extriver/ClearToGo-releases" -Headers $h }
           catch {
-            Write-Output "::error title=RELEASES_TOKEN rejected::GitHub refused the token ($($_.Exception.Message)). Create a fine-grained token for Dispatch-releases with Contents: Read and write, and update the secret."
+            Write-Output "::error title=RELEASES_TOKEN rejected::GitHub refused the token ($($_.Exception.Message)). Create a fine-grained token for ClearToGo-releases with Contents: Read and write, and update the secret."
             exit 1
           }
           # note: 'permissions' is what the token's OWNER may do; a fine-grained token also needs Contents: Read and
-          # write on Dispatch-releases - checked only when the release is created (Publish release step)
+          # write on ClearToGo-releases - checked only when the release is created (Publish release step)
           if (-not $r.permissions.push) {
-            Write-Output "::error title=RELEASES_TOKEN cannot publish::The token can read Dispatch-releases but cannot write to it. Give it Repository permissions > Contents: Read and write."
+            Write-Output "::error title=RELEASES_TOKEN cannot publish::The token can read ClearToGo-releases but cannot write to it. Give it Repository permissions > Contents: Read and write."
             exit 1
           }
-          if ($r.private) { Write-Host "Note: Dispatch-releases is private - installed copies cannot update without a token." }
+          if ($r.private) { Write-Host "Note: ClearToGo-releases is private - installed copies cannot update without a token." }
           Write-Host "Token OK for $($r.full_name)"
 
       - name: Version
@@ -95,6 +95,11 @@ jobs:
         run: |
           vpk download github --repoUrl $env:RELEASES_REPO --token $env:RELEASES_TOKEN -o build/releases
           if ($LASTEXITCODE -ne 0) { Write-Host "No previous release - this one will be a full package only." }
+          # rebrand 2026-12-06: packages of the old app (Dispatch Assistant) must not be mixed with ClearToGo
+          if (-not (Get-ChildItem build/releases -Filter 'ClearToGo-*.nupkg' -ErrorAction SilentlyContinue)) {
+            Remove-Item build/releases -Recurse -Force -ErrorAction SilentlyContinue
+            Write-Host "No previous ClearToGo release - full package only."
+          }
           exit 0
 
       - name: Test, build, check no OM-A, pack
@@ -110,6 +115,6 @@ jobs:
         run: |
           $v = "${{ steps.version.outputs.version }}"
           vpk upload github --repoUrl $env:RELEASES_REPO --token $env:RELEASES_TOKEN -o build/releases `
-            --publish --tag "v$v" --releaseName "Dispatch Assistant $v"
-          if ($LASTEXITCODE -ne 0) { Write-Output "::error title=Upload failed::vpk could not create the release in Dispatch-releases. 'Resource not accessible by personal access token' = the token needs Repository access: Dispatch-releases and Contents: Read and write. Then Re-run all jobs."; exit 1 }
+            --publish --tag "v$v" --releaseName "ClearToGo $v"
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error title=Upload failed::vpk could not create the release in ClearToGo-releases. 'Resource not accessible by personal access token' = the token needs Repository access: ClearToGo-releases and Contents: Read and write. Then Re-run all jobs."; exit 1 }
           Write-Host "Published $v - installer: $env:RELEASES_REPO/releases/latest"

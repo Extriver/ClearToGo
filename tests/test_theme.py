@@ -7,7 +7,7 @@ import pytest
 os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 
-from dispatch_assistant import palette  # noqa: E402
+from cleartogo import palette  # noqa: E402
 
 
 @pytest.fixture(scope="module")
@@ -37,9 +37,9 @@ def test_palettes_complete_and_resolve():
 
 
 def test_switch_restyles_app_and_is_saved(qapp, tmp_path, temp_settings):
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
-    from dispatch_assistant.ui.theme import saved_mode
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
+    from cleartogo.ui.theme import saved_mode
 
     win = MainWindow(Services(tmp_path / "theme.db"))
     win.navigate("Settings")
@@ -56,7 +56,7 @@ def test_switch_restyles_app_and_is_saved(qapp, tmp_path, temp_settings):
 
 def test_no_unresolved_colour_tokens_in_report():
     from test_oma_rules import base, run
-    from dispatch_assistant.reports.html_report import render_html
+    from cleartogo.reports.html_report import render_html
     airports, data = base()
     for mode in palette.PALETTES:
         palette.set_mode(mode)

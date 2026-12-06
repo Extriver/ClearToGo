@@ -17,7 +17,7 @@ from typing import Callable, Optional
 
 DEFAULT_URL = "https://aviationweather.gov/api/data/taf"
 METAR_URL = "https://aviationweather.gov/api/data/metar"
-USER_AGENT = "DispatchAssistant/1.0"
+USER_AGENT = "ClearToGo/1.0"
 _ICAO = re.compile(r"^[A-Z]{4}$")
 
 

@@ -9,11 +9,11 @@ from datetime import datetime, timezone
 
 import pytest
 
-from dispatch_assistant.core.enums import CheckCategory, Status, VerificationStatus
-from dispatch_assistant.data import backup
-from dispatch_assistant.rules import RuleSet, default_rules
-from dispatch_assistant.rules import oma_pack
-from dispatch_assistant.rules.oma_rev41 import SUPERSEDES, oma_rules
+from cleartogo.core.enums import CheckCategory, Status, VerificationStatus
+from cleartogo.data import backup
+from cleartogo.rules import RuleSet, default_rules
+from cleartogo.rules import oma_pack
+from cleartogo.rules.oma_rev41 import SUPERSEDES, oma_rules
 
 NOW = datetime(2026, 11, 16, 10, 7, tzinfo=timezone.utc)
 
@@ -21,8 +21,8 @@ NOW = datetime(2026, 11, 16, 10, 7, tzinfo=timezone.utc)
 @pytest.fixture
 def installed(monkeypatch, tmp_path):
     """The installed application: no built-in OM-A rules module, its own data folder."""
-    monkeypatch.setitem(sys.modules, "dispatch_assistant.rules.oma_rev41", None)  # import -> ImportError
-    monkeypatch.setenv("DISPATCH_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setitem(sys.modules, "cleartogo.rules.oma_rev41", None)  # import -> ImportError
+    monkeypatch.setenv("CLEARTOGO_DATA_DIR", str(tmp_path / "data"))
     (tmp_path / "data").mkdir()
     oma_pack._cache.clear()
     yield tmp_path / "data"
@@ -73,9 +73,9 @@ def test_pack_refuses_foreign_or_verified_rules():
 
 def test_installed_app_without_oma_rules_is_unknown(installed):
     """No OM-A rules imported: no OM-A rule exists and every airport / flight is UNKNOWN (SYS-001)."""
-    from dispatch_assistant.data.demo import demo_aircraft, demo_airports, demo_scenario
-    from dispatch_assistant.engine import assess_flight
-    from dispatch_assistant.rules.library import oma_source
+    from cleartogo.data.demo import demo_aircraft, demo_airports, demo_scenario
+    from cleartogo.engine import assess_flight
+    from cleartogo.rules.library import oma_source
 
     assert oma_source()[2] == "missing"
     rules = RuleSet(default_rules())
@@ -98,7 +98,7 @@ def test_installed_app_without_oma_rules_is_unknown(installed):
 def test_imported_pack_gives_the_same_rules(installed, tmp_path):
     builtin = [oma_pack.rule_as_dict(r) for r in oma_rules()]
     pack = oma_pack.install_pack(_pack_file(tmp_path))
-    from dispatch_assistant.rules.library import oma_source
+    from cleartogo.rules.library import oma_source
     rules, sup, where = oma_source()
     assert where == "imported" and sup == SUPERSEDES and len(pack.rules) == len(builtin)
     assert [oma_pack.rule_as_dict(r) for r in rules] == builtin
@@ -169,7 +169,7 @@ def test_backup_refuses_foreign_or_unsafe_zip(tmp_path):
     z1 = tmp_path / "other.zip"
     with zipfile.ZipFile(z1, "w") as z:
         z.writestr("readme.txt", "x")
-    with pytest.raises(backup.BackupError, match="not a Dispatch Assistant data backup"):
+    with pytest.raises(backup.BackupError, match="not a ClearToGo data backup"):
         backup.read_backup(z1)
     src = _data_folder(tmp_path / "old")
     z2 = tmp_path / "b.zip"
@@ -191,7 +191,7 @@ def test_backup_refuses_foreign_or_unsafe_zip(tmp_path):
 # ------------------------------------------------------------------ updates
 
 def test_update_check_from_source_does_nothing():
-    from dispatch_assistant.online import app_update
+    from cleartogo.online import app_update
     res = app_update.check()
     assert not res.installed and not res.available and "source code" in res.text
 
@@ -224,7 +224,7 @@ class _FakeManager:
 
 
 def test_update_check_results():
-    from dispatch_assistant.online import app_update
+    from cleartogo.online import app_update
     res = app_update.check(lambda: _FakeManager(_Info()))
     assert res.installed and res.current == "1.0.5" and res.available == "1.0.9"
     assert "1.0.9 is available" in res.text
@@ -246,8 +246,8 @@ def _wait(qapp, cond, n=200):
 
 
 def _controller(win, info, applied, fail_download=""):
-    from dispatch_assistant.online import app_update
-    from dispatch_assistant.ui.updates import UpdateController
+    from cleartogo.online import app_update
+    from cleartogo.ui.updates import UpdateController
     m = _FakeManager(info)
 
     def downloader(r, progress):
@@ -259,7 +259,7 @@ def _controller(win, info, applied, fail_download=""):
 
 def test_update_button_in_status_bar(qapp, monkeypatch):
     from PySide6.QtWidgets import QMainWindow
-    from dispatch_assistant.ui import updates
+    from cleartogo.ui import updates
     monkeypatch.setattr(updates, "AUTO_INSTALL_SECONDS", 0)
     win = QMainWindow()
     applied = []
@@ -279,7 +279,7 @@ def test_check_for_updates_installs_at_once_without_question(qapp, monkeypatch):
     """Operator 2026-12-05 (as in the SMS application): Settings > 'Check for updates' with a newer version -> an
     'Updating' pop-up downloads, counts down and restarts; no question is asked."""
     from PySide6.QtWidgets import QMainWindow, QMessageBox
-    from dispatch_assistant.ui import updates
+    from cleartogo.ui import updates
     monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: pytest.fail("must not ask"))
     infos = []
     monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: infos.append(a[2]))
@@ -289,7 +289,7 @@ def test_check_for_updates_installs_at_once_without_question(qapp, monkeypatch):
     ctl.check(manual=True, wait=True)
     assert _wait(qapp, lambda: ctl.dialog is not None)
     dlg = ctl.dialog
-    assert dlg.isVisible() and dlg.windowTitle() == "Updating Dispatch Assistant"
+    assert dlg.isVisible() and dlg.windowTitle() == "Updating ClearToGo"
     assert _wait(qapp, lambda: "restarting in" in dlg.msg.text())  # countdown after the download
     assert dlg.bar.value() == 100 and applied == [] and dlg.close_btn.isHidden()
     assert _wait(qapp, lambda: applied == ["1.0.9"], n=600)
@@ -310,8 +310,8 @@ def test_check_for_updates_installs_at_once_without_question(qapp, monkeypatch):
 
 
 def test_settings_check_for_updates_button(qapp, tmp_path):
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "u.db"))
     page = next(p for p in win.pages if type(p).__name__ == "SettingsPage")
     assert page.update_btn.text() == "Check for updates"
@@ -326,8 +326,8 @@ def qapp():
 
 def test_settings_import_oma_rules_and_backup(qapp, installed, tmp_path):
     """Work computer: starts without OM-A rules (UNKNOWN), imports the pack in Settings -> OM-A rules in the DB."""
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     services = Services(installed / "dispatch.db")
     win = MainWindow(services)
     page = next(p for p in win.pages if type(p).__name__ == "SettingsPage")

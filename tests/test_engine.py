@@ -1,12 +1,12 @@
 from datetime import datetime, timedelta, timezone
 
-from dispatch_assistant.core.enums import CheckCategory, Status, combine_status
-from dispatch_assistant.core.models import AirportDataInput
-from dispatch_assistant.data.demo import demo_aircraft, demo_airports, demo_scenario
-from dispatch_assistant.engine import assess_flight
-from dispatch_assistant.engine.checks import wind_components
-from dispatch_assistant.reports import render_html
-from dispatch_assistant.rules import RuleSet, default_rules
+from cleartogo.core.enums import CheckCategory, Status, combine_status
+from cleartogo.core.models import AirportDataInput
+from cleartogo.data.demo import demo_aircraft, demo_airports, demo_scenario
+from cleartogo.engine import assess_flight
+from cleartogo.engine.checks import wind_components
+from cleartogo.reports import render_html
+from cleartogo.rules import RuleSet, default_rules
 
 NOW = datetime(2026, 11, 16, 10, 7, tzinfo=timezone.utc)
 AIRPORTS = {a.icao: a for a in demo_airports()}

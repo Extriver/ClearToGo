@@ -156,13 +156,13 @@ def _phase1_rules() -> list[Rule]:
              verification_status=V.DRAFT, severity=Sev.INFO),
         Rule("OPR-UPD-001", "Application updates - read from the public releases repository",
              "Operator decision 2026-12-04: the installed application asks the public GitHub repository "
-             "Extriver/Dispatch-releases at start, every hour and on 'Check for updates' whether a newer version "
+             "Extriver/ClearToGo-releases at start, every hour and on 'Check for updates' whether a newer version "
              "is published, and installs it when the dispatcher agrees ('Update to x.y.z'). Only the release list "
              "and the update package are downloaded; no flight, weather or user data is sent. The releases carry no "
              "OM-A content (OM-A rules are imported on each computer). A failed check changes nothing.",
              Src.DISPATCHER, "System", source_document="Operator decision (dispatcher, 2026-12-04)",
              logic_ref="online.app_update / ui.updates",
-             parameters={"releases_repo": "https://github.com/Extriver/Dispatch-releases", "check_every_h": 1},
+             parameters={"releases_repo": "https://github.com/Extriver/ClearToGo-releases", "check_every_h": 1},
              verification_status=V.DRAFT, severity=Sev.INFO),
         Rule("OPR-RWY-001", "Runway reference list - OurAirports (where no runways are entered)",
              "Operator decision 2026-12-05: where the airport database has no runways, the runways of the "

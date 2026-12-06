@@ -9,7 +9,7 @@ from dataclasses import dataclass, field
 from typing import Callable, Optional
 
 DEFAULT_URL = "https://davidmegginson.github.io/ourairports-data/runways.csv"
-USER_AGENT = "DispatchAssistant/1.0"
+USER_AGENT = "ClearToGo/1.0"
 MAX_BYTES = 40 * 1024 * 1024
 
 

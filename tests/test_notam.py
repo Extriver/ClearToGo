@@ -1,8 +1,8 @@
 from datetime import datetime, timezone
 
-from dispatch_assistant.core.enums import Status
-from dispatch_assistant.engine.notam_analysis import analyze_notams
-from dispatch_assistant.parsers.notam import Activity, NotamCategory, parse_notams
+from cleartogo.core.enums import Status
+from cleartogo.engine.notam_analysis import analyze_notams
+from cleartogo.parsers.notam import Activity, NotamCategory, parse_notams
 
 UTC = timezone.utc
 
@@ -99,9 +99,9 @@ def test_rff_category_extracted():
 
 
 def test_operator_not_relevant_fuel_and_contacts():
-    from dispatch_assistant.engine.notam_analysis import operator_not_relevant
-    from dispatch_assistant.parsers.notam import parse_notam
-    from dispatch_assistant.rules import RuleSet, default_rules
+    from cleartogo.engine.notam_analysis import operator_not_relevant
+    from cleartogo.parsers.notam import parse_notam
+    from cleartogo.rules import RuleSet, default_rules
     cfg = RuleSet(default_rules()).get("OPR-NOTAM-002").parameters
 
     def why(e):
@@ -122,9 +122,9 @@ def test_operator_not_relevant_fuel_and_contacts():
 
 
 def test_operator_not_relevant_taxiways_and_non_minima_lights():
-    from dispatch_assistant.engine.notam_analysis import operator_not_relevant
-    from dispatch_assistant.parsers.notam import parse_notam
-    from dispatch_assistant.rules import RuleSet, default_rules
+    from cleartogo.engine.notam_analysis import operator_not_relevant
+    from cleartogo.parsers.notam import parse_notam
+    from cleartogo.rules import RuleSet, default_rules
     cfg = RuleSet(default_rules()).get("OPR-NOTAM-002").parameters
 
     def why(e, q="QXXXX"):
@@ -146,8 +146,8 @@ def test_operator_not_relevant_taxiways_and_non_minima_lights():
 
 
 def test_chart_notes_are_not_equipment_outages():
-    from dispatch_assistant.engine.notam_analysis import equipment_outages
-    from dispatch_assistant.parsers.notam import parse_notam
+    from cleartogo.engine.notam_analysis import equipment_outages
+    from cleartogo.parsers.notam import parse_notam
 
     def kinds(e):
         return equipment_outages(parse_notam(f"A0001/26 NOTAMN\nA) KJFK B) 2611010000 C) PERM\nE) {e}"))

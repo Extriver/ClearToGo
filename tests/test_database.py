@@ -2,12 +2,12 @@ from datetime import datetime, timezone
 
 import pytest
 
-from dispatch_assistant.core.enums import VerificationStatus
-from dispatch_assistant.data.database import Database
-from dispatch_assistant.data.demo import demo_scenario, seed_reference_data
-from dispatch_assistant.data.repository import Repository
-from dispatch_assistant.engine import assess_flight
-from dispatch_assistant.reports import render_html
+from cleartogo.core.enums import VerificationStatus
+from cleartogo.data.database import Database
+from cleartogo.data.demo import demo_scenario, seed_reference_data
+from cleartogo.data.repository import Repository
+from cleartogo.engine import assess_flight
+from cleartogo.reports import render_html
 
 NOW = datetime(2026, 11, 16, 10, 7, tzinfo=timezone.utc)
 
@@ -73,9 +73,9 @@ def test_additive_migration_of_old_schema(tmp_path):
 
 
 def test_sync_supersedes_demo_rules_but_keeps_operator_edits(tmp_path):
-    from dispatch_assistant.data.orm import RuleHistoryRow, RuleRow
-    from dispatch_assistant.rules.library import _phase1_rules
-    from dispatch_assistant.data.repository import rule_to_dict, _apply_rule_dict
+    from cleartogo.data.orm import RuleHistoryRow, RuleRow
+    from cleartogo.rules.library import _phase1_rules
+    from cleartogo.data.repository import rule_to_dict, _apply_rule_dict
     from datetime import datetime, timezone
     db = Database(tmp_path / "s.db")
     # simulate a Phase 1 database: DEMO rules as originally imported, one edited by the operator

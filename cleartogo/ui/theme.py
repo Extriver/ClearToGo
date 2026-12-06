@@ -8,7 +8,7 @@ from ..palette import c
 FONT = "Segoe UI"
 HEAD = "Segoe UI"  # titles: same family, weight 600 (UI refresh 2026-12-04, replaces the condensed DIN font)
 MONO = "Consolas"
-SETTINGS_ORG, SETTINGS_APP, SETTINGS_KEY = "DispatchAssistant", "DispatchAssistant", "ui/theme"
+SETTINGS_ORG, SETTINGS_APP, SETTINGS_KEY = "ClearToGo", "ClearToGo", "ui/theme"
 
 
 def build_stylesheet() -> str:
@@ -219,6 +219,24 @@ def app_settings():
     at a temporary INI file, so they never touch the user's real settings)."""
     from PySide6.QtCore import QSettings
     return QSettings(QSettings.defaultFormat(), QSettings.Scope.UserScope, SETTINGS_ORG, SETTINGS_APP)
+
+
+OLD_SETTINGS = ("DispatchAssistant", "DispatchAssistant")  # before the rebrand to ClearToGo (2026-12-06)
+
+
+def migrate_old_settings() -> int:
+    """Copy the user settings of 'Dispatch Assistant' (theme, trip kit link if remembered, ...) once, when ClearToGo
+    has none yet. Returns the number of values copied."""
+    from PySide6.QtCore import QSettings
+    new = app_settings()
+    if new.allKeys():
+        return 0
+    old = QSettings(QSettings.defaultFormat(), QSettings.Scope.UserScope, *OLD_SETTINGS)
+    keys = old.allKeys()
+    for k in keys:
+        new.setValue(k, old.value(k))
+    new.sync()
+    return len(keys)
 
 
 def saved_mode() -> str:

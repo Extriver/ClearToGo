@@ -1,6 +1,6 @@
 # Security test (penetration test) — 2026-11-23
 
-**Target:** Flight Dispatch Operations & Compliance Assistant v0.2.0, commit `55d7d53` plus the fixes below.
+**Target:** ClearToGo - dispatch compliance check v0.2.0, commit `55d7d53` plus the fixes below.
 **Tester:** Claude (AI assistant), at the owner's request, on the owner's PC.
 **Regression tests:** `tests/test_security.py` (54 tests, one group per fixed finding).
 
@@ -31,7 +31,7 @@ The three most important results:
 
 | Area | Status |
 |---|---|
-| Source code (`dispatch_assistant/`, 23,000 lines), all parsers, engine, repository, UI handlers | Tested |
+| Source code (`cleartogo/`, 23,000 lines), all parsers, engine, repository, UI handlers | Tested |
 | SQLite database: injection, corruption, tampering, locking | Tested |
 | Text and PDF import (TAF, NOTAM, briefing, approval list, OM-A), zip scan for the EDTO map | Tested, with limits (section 7) |
 | Rule editing and rule deactivation | Tested |
@@ -43,7 +43,7 @@ The three most important results:
 | AI / prompt injection | Not applicable: no AI is used; NOTAM interpretation is rule-based code |
 | Packaged executable, installer, DLL search order | Not tested: no packaged build exists |
 
-**Safety of the test.** All dynamic tests ran against temporary databases in a scratch folder (`DISPATCH_DATA_DIR`
+**Safety of the test.** All dynamic tests ran against temporary databases in a scratch folder (`CLEARTOGO_DATA_DIR`
 or `tmp_path`). The real database was copied once to the scratch folder to check the new warning for false alarms;
 the copy was deleted. No operational data was changed. Nothing outside this PC was contacted except PyPI's
 vulnerability database (package names and versions only).
@@ -152,7 +152,7 @@ vulnerability database (package names and versions only).
 - **Not fixed because** it is a property of the folder, not of the code, and changing Windows permissions on your
   PC was outside what a test should do.
 - **Required action:** before operational use, install under the user profile or `Program Files` (program, read-only
-  for users) and keep the data in `%LOCALAPPDATA%\DispatchAssistant` (the packaged mode already does this), or
+  for users) and keep the data in `%LOCALAPPDATA%\ClearToGo-data` (the packaged mode already does this), or
   remove the `Authenticated Users` entry from the folder.
 
 ### PT-05 — Medium — Approach minimum of 0 m and malformed numbers accepted (fixed)

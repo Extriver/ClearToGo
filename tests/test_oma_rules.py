@@ -7,13 +7,13 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from dispatch_assistant.core.enums import AirportRole, CheckCategory, Status
-from dispatch_assistant.core.models import AircraftType, AirportDataInput, AirportInfo, Approach, Flight, Runway
-from dispatch_assistant.data.demo import demo_aircraft, oma_aircraft
-from dispatch_assistant.engine import assess_flight
-from dispatch_assistant.engine.checks import classify_temporary
-from dispatch_assistant.parsers.taf import parse_taf
-from dispatch_assistant.rules import RuleSet, default_rules
+from cleartogo.core.enums import AirportRole, CheckCategory, Status
+from cleartogo.core.models import AircraftType, AirportDataInput, AirportInfo, Approach, Flight, Runway
+from cleartogo.data.demo import demo_aircraft, oma_aircraft
+from cleartogo.engine import assess_flight
+from cleartogo.engine.checks import classify_temporary
+from cleartogo.parsers.taf import parse_taf
+from cleartogo.rules import RuleSet, default_rules
 
 UTC = timezone.utc
 NOW = datetime(2026, 11, 16, 10, 0, tzinfo=UTC)
@@ -347,14 +347,14 @@ def test_a330_fcom_takeoff_envelope_and_tailwind(wind, expected):
 
 
 def test_envelope_function():
-    from dispatch_assistant.engine.checks import _envelope_xw
+    from cleartogo.engine.checks import _envelope_xw
     env = {"crosswind_no_tailwind_kt": 32, "crosswind_at_max_tailwind_kt": 21, "max_tailwind_kt": 10}
     assert _envelope_xw(env, 0) == 32 and _envelope_xw(env, 10) == 21 and round(_envelope_xw(env, 5), 1) == 26.5
     assert _envelope_xw(env, 11) < 0
 
 
 def test_tailwind_entered_in_rule_and_short_runway_reduction():
-    from dispatch_assistant.rules import RuleSet
+    from cleartogo.rules import RuleSet
     rules = default_rules()
     tw_rule = next(r for r in rules if r.rule_id == "OMA-10.3.18.3.4.4-02")
     tw_rule.parameters["A320"] = 10  # value entered by the operator (test value)
@@ -452,7 +452,7 @@ def test_edto_diversion_time_exceeds_approval():
 def test_edto_180_min_registrations():
     """Operator statement 2026-12-06 (OPR-EDTO180-001): 4X-ABI, 4X-BAK, 4X-BAL approved for EDTO 180 min (OM-A not
     yet updated); every other aircraft keeps 120 min."""
-    from dispatch_assistant.engine.edto_approval import (approved_180, diversion_distance, edto_minutes_options,
+    from cleartogo.engine.edto_approval import (approved_180, diversion_distance, edto_minutes_options,
                                                          max_diversion_min)
     rules = RuleSet(default_rules())
     assert all(approved_180(rules, r) for r in ("4X-ABI", "4XBAK", "4x-bal"))
@@ -503,7 +503,7 @@ def test_edto_multiple_alternates_and_missing_window():
 
 
 def test_hhmm_after():
-    from dispatch_assistant.ui.pages.flight_assessment import hhmm_after
+    from cleartogo.ui.pages.flight_assessment import hhmm_after
     ref = datetime(2026, 11, 16, 22, 0, tzinfo=UTC)
     assert hhmm_after("2330", ref) == datetime(2026, 11, 16, 23, 30, tzinfo=UTC)
     assert hhmm_after("0115", ref) == datetime(2026, 11, 17, 1, 15, tzinfo=UTC)
@@ -535,7 +535,7 @@ def _edto_unknown_airport(minima, taf_body, metar_raw="", rwy_line="08/26  11052
 
 
 def test_edto_planned_approach_entered_without_airport_db():
-    from dispatch_assistant.engine.flight_engine import edto_alternate_decision
+    from cleartogo.engine.flight_engine import edto_alternate_decision
     m = {"approach": "NPA", "runway": "26", "min_ft": 400, "vis_m": 1600}  # EDTO: 800 ft / 3100 m
     fa = _edto_unknown_airport(m, "28008KT 9999 BKN030")
     a = next(x for x in fa.airports if x.icao == "EDTX")
@@ -559,7 +559,7 @@ def test_edto_planned_approach_entered_without_airport_db():
 
 
 def test_edto_without_minima_asks_for_planned_approach():
-    from dispatch_assistant.engine.flight_engine import edto_alternate_decision
+    from cleartogo.engine.flight_engine import edto_alternate_decision
     fa = _edto_unknown_airport(None, "28008KT 9999 BKN030")
     d = edto_alternate_decision(next(x for x in fa.airports if x.icao == "EDTX"))
     assert d["status"] == Status.UNKNOWN and "enter the planned approach" in d["action"]

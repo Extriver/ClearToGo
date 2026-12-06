@@ -11,7 +11,7 @@ from datetime import UTC, datetime
 from typing import Callable, Optional
 
 DEFAULT_URL = "https://nms.aim.faa.gov/datanat/nat.json"
-USER_AGENT = "DispatchAssistant/1.0"
+USER_AGENT = "ClearToGo/1.0"
 
 
 @dataclass

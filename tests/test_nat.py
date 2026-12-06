@@ -5,8 +5,8 @@ import io
 import json
 from datetime import UTC, datetime
 
-from dispatch_assistant.engine.nat import flight_direction, nat_for_flight, parse_nat_items, time_at_30w
-from dispatch_assistant.online.nat_fetch import USER_AGENT, fetch_nat
+from cleartogo.engine.nat import flight_direction, nat_for_flight, parse_nat_items, time_at_30w
+from cleartogo.online.nat_fetch import USER_AGENT, fetch_nat
 
 EAST = {"notam_number_formatted": "CZQX1130/26", "last_updated": "291357", "transaction_type": "NAT_TRACK",
         "start_datetime": "2026-11-30T01:00:00Z", "end_datetime": "2026-11-30T08:00:00Z", "part_no": 1,
@@ -93,10 +93,10 @@ def test_nat_window_in_dispatch_flow(tmp_path):
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     from PySide6.QtCore import QDate, QDateTime, QTime
-    from dispatch_assistant.online.nat_fetch import NatFetch
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.nat_dialog import NatDialog
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.online.nat_fetch import NatFetch
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.nat_dialog import NatDialog
+    from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "n.db"))
     p = win.page("Dispatch Flow")
     p.dep.setText("LLBG"); p.dest.setText("KJFK")
@@ -121,9 +121,9 @@ def test_nat_button_colour(tmp_path):
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     from PySide6.QtCore import QDate, QDateTime, QTime
-    from dispatch_assistant.online.nat_fetch import NatFetch
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.online.nat_fetch import NatFetch
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "c.db"))
     p = win.page("Dispatch Flow")
     p.dep.setText("LLBG"); p.dest.setText("KJFK")
@@ -148,7 +148,7 @@ def test_nat_button_colour(tmp_path):
 
 def test_track_geometry_places_named_points_near_the_track():
     """Map (operator 2026-12-04): coordinate points exact; a named point takes the candidate nearest the track."""
-    from dispatch_assistant.engine.nat import track_colour, track_geometry
+    from cleartogo.engine.nat import track_colour, track_geometry
     tracks, _ = parse_nat_items([WEST])
     a = tracks[0]
     lookup = {"GOMUP": [(-33.0, 151.0), (59.0, -10.0)]}.get  # same ident far away is ignored
@@ -164,9 +164,9 @@ def test_nat_tracks_on_the_map(tmp_path):
     import pytest
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    from dispatch_assistant.online.nat_fetch import NatFetch
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.online.nat_fetch import NatFetch
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "m.db"))
     m = win.page("EDTO Map")
     m._nat_lookup = lambda: ((lambda i: []), None)  # no navigation data in tests

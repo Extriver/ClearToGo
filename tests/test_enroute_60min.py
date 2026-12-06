@@ -5,7 +5,7 @@ from datetime import datetime, timedelta, timezone
 
 import pytest
 
-from dispatch_assistant.core.enums import Status
+from cleartogo.core.enums import Status
 
 QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 
@@ -13,9 +13,9 @@ QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 @pytest.fixture
 def page(tmp_path, monkeypatch):
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     win = MainWindow(Services(tmp_path / "e.db"))
     yield win.page("Dispatch Flow")
@@ -23,7 +23,7 @@ def page(tmp_path, monkeypatch):
 
 
 def _approve(p, codes):
-    from dispatch_assistant.data.approval_list import ApprovalEntry, validate
+    from cleartogo.data.approval_list import ApprovalEntry, validate
     p.services.repo.store_approval_list("A330", validate([ApprovalEntry(i, c, "") for i, c in enumerate(codes, 1)]),
                                         "T", "x", "0")
 
@@ -77,7 +77,7 @@ def test_calculate_suggests_60min_airports_and_keeps_the_type(page):
     """A 60-min airport below minima after Calculate opens 'Suggest 60-min airports' (60 min distance of the route);
     the chosen one takes its row as a 60-min airport with its WX window."""
     from PySide6.QtCore import QDate, QDateTime, QTime
-    from dispatch_assistant.core.models import AirportInfo, ApproachChart, ChartMinima
+    from cleartogo.core.models import AirportInfo, ApproachChart, ChartMinima
     p = page
     s = p.services
     s.repo.save_airport_header(AirportInfo("LGRP", "LGRP"))
@@ -122,8 +122,8 @@ def test_calculate_suggests_60min_airports_and_keeps_the_type(page):
 
 
 def test_suggest_60min_button_adds_as_60min(page, monkeypatch):
-    from dispatch_assistant.engine.edto_suggest import Candidate, Suggestion
-    from dispatch_assistant.ui.edto_suggest_dialog import add_to_flow
+    from cleartogo.engine.edto_suggest import Candidate, Suggestion
+    from cleartogo.ui.edto_suggest_dialog import add_to_flow
     p = page
     p.edto_kind.setCurrentIndex(p.edto_kind.findData("EDTO"))
     s = Suggestion(Candidate("LCLK", "", 34.9, 33.6, 20, role="60 MIN"), Status.CONDITIONAL, Status.CONDITIONAL, "x")

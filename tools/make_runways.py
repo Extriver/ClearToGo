@@ -13,8 +13,8 @@ from pathlib import Path
 
 sys.path.insert(0, str(Path(__file__).resolve().parent.parent))
 
-from dispatch_assistant.data.geodata import RES, airport_icaos  # noqa: E402
-from dispatch_assistant.data.runway_ref import convert, write  # noqa: E402
+from cleartogo.data.geodata import RES, airport_icaos  # noqa: E402
+from cleartogo.data.runway_ref import convert, write  # noqa: E402
 
 
 def main(src: str) -> None:

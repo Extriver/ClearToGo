@@ -1,7 +1,7 @@
-# Project guidance: Flight Dispatch Operations & Compliance Assistant
+# Project guidance: ClearToGo - dispatch compliance check
 
 Python 3.12 · PySide6 · SQLite/SQLAlchemy · pytest. Venv: `.venv\Scripts\python.exe`.
-Run: `.venv\Scripts\python.exe -m dispatch_assistant` (or `run.bat`). Tests: `.venv\Scripts\python.exe -m pytest`.
+Run: `.venv\Scripts\python.exe -m cleartogo` (or `run.bat`). Tests: `.venv\Scripts\python.exe -m pytest`.
 Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it updated at the end of every stage.
 
 ## Non-negotiable safety rules
@@ -32,19 +32,23 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   operator 2026-12-04) for the minima import; the link is kept only in the Windows user settings if the dispatcher ticks
   'Remember'; a refused link = 'trip kit link expired' popup. NOTAMs are never downloaded. Weather/NOTAMs are otherwise pasted by the dispatcher; airport minima are entered manually. Requests carry
   ICAO codes and a generic client name only. (4) Application updates: the installed application reads the release
-  list of the public repo Extriver/Dispatch-releases (Velopack, `online/app_update.py`, rule OPR-UPD-001, operator
+  list of the public repo Extriver/ClearToGo-releases (Velopack, `online/app_update.py`, rule OPR-UPD-001, operator
   2026-12-04) at start / every hour (2026-12-05) / 'Check for updates' - no flight, weather or user data is sent. (5) The
   OurAirports runway list (`online/runway_fetch.py`, rule OPR-RWY-001, operator 2026-12-05) on Settings > 'Import
   Runway Records' (or from a file). Reference runways (bundled `resources/runways.csv` or the imported
   `<data>/runways.csv`) are used only where no runways are entered, NOT VERIFIED, never stored, and wind on them is at
   most CONDITIONAL. Do not add any other network data retrieval.
 - **Installed application / public releases (operator 2026-12-04).** Every push to main runs
-  `.github/workflows/release.yml` -> PUBLIC repo Extriver/Dispatch-releases. The installer must carry NO OM-A content:
+  `.github/workflows/release.yml` -> PUBLIC repo Extriver/ClearToGo-releases. The installer must carry NO OM-A content:
   `rules/oma_rev41.py` is excluded from the build and `packaging/check_no_oma.py` stops the release if OM-A rule text,
   a PDF or a database is found. Never move OM-A text or values into other modules (they would be published); keep
   them in `oma_rev41.py`. On work computers the OM-A rules come from an imported pack (`rules/oma_pack.py`,
   Settings > OM-A rules) or a data backup (`data/backup.py`); without them every result is UNKNOWN. New OM-A rules
   reach the work computers only through a new pack/backup - tell the operator when `oma_rev41.py` changes.
+- **Name: ClearToGo** (rebrand from 'Dispatch Assistant', operator 2026-12-06; package `cleartogo`). Velopack pack id
+  `ClearToGo` installs the program in `%LOCALAPPDATA%\ClearToGo` (deleted on uninstall); the data folder is
+  `%LOCALAPPDATA%\ClearToGo-data` (`config.DATA_FOLDER`). Never make them the same folder. `data/rebrand.py` copies the old
+  `%LOCALAPPDATA%\DispatchAssistant` data once; old pack / backup formats still import.
 
 ## Working with the OM-A (Phase 2)
 - The operator has **no OM Part B**: all data must come from the OM-A. Where the OM-A says "refer to OM part B"

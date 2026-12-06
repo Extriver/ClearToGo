@@ -14,7 +14,7 @@ def qapp():
 
 
 def _enter_ils(page, dh="200", rvr="550"):
-    from dispatch_assistant.ui.pages.approach_db import C_DH, C_RVR
+    from cleartogo.ui.pages.approach_db import C_DH, C_RVR
     page._new_chart()
     page.c_rwy.setText("27")
     page.c_type.setCurrentText("ILS")
@@ -28,12 +28,12 @@ def _enter_ils(page, dh="200", rvr="550"):
 
 def test_approach_minima_page_and_edto_selection(qapp, tmp_path, monkeypatch):
     from PySide6.QtCore import QDate, QDateTime, QTime
-    from dispatch_assistant.core.enums import CheckCategory
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import approach_db as adb
-    from dispatch_assistant.ui.pages import flight_assessment as fa_mod
-    from dispatch_assistant.ui.pages.flight_assessment import C_APP, C_DH, C_MIN, C_VIS
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.enums import CheckCategory
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import approach_db as adb
+    from cleartogo.ui.pages import flight_assessment as fa_mod
+    from cleartogo.ui.pages.flight_assessment import C_APP, C_DH, C_MIN, C_VIS
+    from cleartogo.ui.services import Services
 
     warnings = []
     monkeypatch.setattr(adb.QMessageBox, "warning", lambda *a, **k: warnings.append(a[2]))
@@ -123,8 +123,8 @@ def test_approach_minima_page_and_edto_selection(qapp, tmp_path, monkeypatch):
 
 
 def test_new_airport_autofill_from_reference(qapp, tmp_path):
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "af.db"))
     page = win.page("Approach Minima")
     page._new_airport()

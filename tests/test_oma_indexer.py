@@ -2,8 +2,8 @@ import pytest
 
 pymupdf = pytest.importorskip("pymupdf")
 
-from dispatch_assistant.data.database import Database  # noqa: E402
-from dispatch_assistant.data.repository import Repository  # noqa: E402
+from cleartogo.data.database import Database  # noqa: E402
+from cleartogo.data.repository import Repository  # noqa: E402
 
 
 def _make_pdf(path):
@@ -21,7 +21,7 @@ def _make_pdf(path):
 
 
 def test_register_index_search(tmp_path, monkeypatch):
-    monkeypatch.setenv("DISPATCH_DATA_DIR", str(tmp_path / "data"))
+    monkeypatch.setenv("CLEARTOGO_DATA_DIR", str(tmp_path / "data"))
     pdf = tmp_path / "oma.pdf"
     _make_pdf(pdf)
     repo = Repository(Database(tmp_path / "x.db"))

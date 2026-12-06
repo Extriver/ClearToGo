@@ -22,7 +22,8 @@ from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 from typing import Optional
 
-FORMAT = "dispatch-assistant/backup"
+FORMAT = "cleartogo/backup"
+FORMATS = (FORMAT, "dispatch-assistant/backup")  # files exported before the rebrand to ClearToGo (2026-12-06) still import
 FORMAT_VERSION = 1
 MANIFEST = "manifest.json"
 DB_NAME = "dispatch.db"
@@ -115,12 +116,12 @@ def read_backup(source: Path) -> BackupInfo:
             names = [i.filename for i in z.infolist() if not i.is_dir()]
             bad = [n for n in names if not _allowed(n)]
             if MANIFEST not in names or DB_NAME not in names:
-                raise BackupError("This file is not a Dispatch Assistant data backup.")
+                raise BackupError("This file is not a ClearToGo data backup.")
             if bad:
                 raise BackupError(f"The backup contains unexpected files ({', '.join(bad[:3])}) - not restored.")
             m = json.loads(z.read(MANIFEST).decode("utf-8"))
-            if not isinstance(m, dict) or m.get("format") != FORMAT:
-                raise BackupError("This file is not a Dispatch Assistant data backup.")
+            if not isinstance(m, dict) or m.get("format") not in FORMATS:
+                raise BackupError("This file is not a ClearToGo data backup.")
             if m.get("format_version") != FORMAT_VERSION:
                 raise BackupError("This backup was made by another version of the application - update the "
                                   "application and try again.")

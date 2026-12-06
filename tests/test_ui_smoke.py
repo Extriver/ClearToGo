@@ -16,9 +16,9 @@ def qapp():
 
 
 def test_main_workflow(qapp, tmp_path):
-    from dispatch_assistant.ui.main_window import NAV, MainWindow
-    from dispatch_assistant.ui.services import Services
-    from dispatch_assistant.ui.theme import STYLESHEET
+    from cleartogo.ui.main_window import NAV, MainWindow
+    from cleartogo.ui.services import Services
+    from cleartogo.ui.theme import STYLESHEET
 
     qapp.setStyleSheet(STYLESHEET)
     services = Services(tmp_path / "ui.db")
@@ -72,8 +72,8 @@ def sel(t, row, cat):
 def test_edto_alternate_entry(qapp, tmp_path):
     from datetime import datetime, timezone
     from PySide6.QtCore import QDate, QDateTime, QTime
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
 
     win = MainWindow(Services(tmp_path / "edto.db"))
     p = win.page("Flight Assessment")
@@ -86,7 +86,7 @@ def test_edto_alternate_entry(qapp, tmp_path):
     p._add_edto_alt()
     f = p._collect_flight()
     assert f.edto_alternates == ["BIKF"] and f.edto_alternate_windows == {"BIKF": [90, 195]}
-    from dispatch_assistant.ui.pages.flight_assessment import C_APP, C_DH, C_MIN, C_RWY, C_VIS
+    from cleartogo.ui.pages.flight_assessment import C_APP, C_DH, C_MIN, C_RWY, C_VIS
     t = p.edto_table
     assert t.item(0, 1).text() == "2330" and t.item(0, 2).text() == "0115"
     assert t.item(0, C_MIN).text() == "-"
@@ -119,9 +119,9 @@ def test_edto_alternate_entry(qapp, tmp_path):
 
 
 def test_paste_briefing_distributes(qapp, tmp_path, monkeypatch):
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import flight_assessment as fa_mod
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import flight_assessment as fa_mod
+    from cleartogo.ui.services import Services
 
     monkeypatch.setattr(fa_mod.QMessageBox, "information", lambda *a, **k: None)
     win = MainWindow(Services(tmp_path / "brief.db"))
@@ -140,8 +140,8 @@ def test_paste_briefing_distributes(qapp, tmp_path, monkeypatch):
 
 def test_std_sta_and_auto_alternate_window(qapp, tmp_path):
     from PySide6.QtCore import QDate, QDateTime, QTime
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
 
     win = MainWindow(Services(tmp_path / "alt.db"))
     p = win.page("Flight Assessment")
@@ -165,9 +165,9 @@ def test_std_sta_and_auto_alternate_window(qapp, tmp_path):
 def test_layout_fits_scaled_screens(qapp, tmp_path):
     """Window must fit ~1280 px logical width (1920 px at 150 % scaling); form never scrolls sideways."""
     from PySide6.QtWidgets import QScrollArea
-    from dispatch_assistant.ui.main_window import NAV, MainWindow
-    from dispatch_assistant.ui.services import Services
-    from dispatch_assistant.ui.theme import STYLESHEET
+    from cleartogo.ui.main_window import NAV, MainWindow
+    from cleartogo.ui.services import Services
+    from cleartogo.ui.theme import STYLESHEET
 
     qapp.setStyle("Fusion")  # same style as the application (ui/app.py)
     qapp.setStyleSheet(STYLESHEET)
@@ -188,9 +188,9 @@ def test_layout_fits_scaled_screens(qapp, tmp_path):
 
 
 def test_several_tafs_in_one_box_are_redistributed(qapp, tmp_path, monkeypatch):
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import flight_assessment as fa_mod
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import flight_assessment as fa_mod
+    from cleartogo.ui.services import Services
 
     monkeypatch.setattr(fa_mod.QMessageBox, "information", lambda *a, **k: None)
     win = MainWindow(Services(tmp_path / "red.db"))
@@ -219,7 +219,7 @@ def test_application_icon():
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])  # noqa: F841
-    from dispatch_assistant.ui.app import ICON, app_icon
+    from cleartogo.ui.app import ICON, app_icon
     assert ICON.exists()
     icon = app_icon()
     assert not icon.isNull()
@@ -232,7 +232,7 @@ def test_taskbar_icon_properties_never_raise(qapp):
     the real icon instead of a placeholder. Cosmetic: it must never raise; on Windows it should succeed."""
     import sys
     from PySide6.QtWidgets import QWidget
-    from dispatch_assistant.ui.app import windows_taskbar_icon
+    from cleartogo.ui.app import windows_taskbar_icon
     w = QWidget()
     w.show()
     ok = windows_taskbar_icon(w)
@@ -242,8 +242,8 @@ def test_taskbar_icon_properties_never_raise(qapp):
 
 def test_weather_page_imports_taf_metar_file(qapp, tmp_path):
     """Weather tab (operator 2026-12-04): TAFs / METARs imported from a text file, added to the box and decoded."""
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "wx.db"))
     win.navigate("Weather")
     w = win.page("Weather")
@@ -261,7 +261,7 @@ def test_weather_page_imports_taf_metar_file(qapp, tmp_path):
 def test_fetch_metars_parses_answer_and_never_raises():
     import io
     import json
-    from dispatch_assistant.online.taf_fetch import fetch_metars
+    from cleartogo.online.taf_fetch import fetch_metars
     seen = []
 
     def opener(req, timeout):
@@ -275,7 +275,7 @@ def test_fetch_metars_parses_answer_and_never_raises():
     r = fetch_metars(["xaaa", "XBBB", "XCCC", "bad"], opener=opener)
     assert r.metars["XAAA"].startswith("METAR XAAA 041050Z") and r.metars["XBBB"].startswith("SPECI XBBB")
     assert r.missing == ["XCCC"] and not r.errors
-    assert "ids=XAAA%2CXBBB%2CXCCC" in seen[0][0] and seen[0][1] == "DispatchAssistant/1.0"  # codes + generic name only
+    assert "ids=XAAA%2CXBBB%2CXCCC" in seen[0][0] and seen[0][1] == "ClearToGo/1.0"  # codes + generic name only
 
     def broken(req, timeout):
         raise OSError("offline")
@@ -288,8 +288,8 @@ def test_weather_page_downloads_taf_metar_online(qapp, tmp_path, monkeypatch):
     from datetime import UTC, datetime
     from types import SimpleNamespace
     from PySide6.QtWidgets import QMessageBox
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     warnings = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warnings.append(a[2]))
     now = datetime(2026, 12, 4, 11, 5, tzinfo=UTC)

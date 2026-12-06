@@ -5,8 +5,8 @@ from datetime import timedelta
 
 import pytest
 
-from dispatch_assistant.core.enums import Status
-from dispatch_assistant.engine.flow import flow_summary
+from cleartogo.core.enums import Status
+from cleartogo.engine.flow import flow_summary
 
 from test_oma_rules import NOW, ap, base, run
 

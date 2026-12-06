@@ -9,13 +9,13 @@ from datetime import timedelta
 
 import pytest
 
-from dispatch_assistant.core.enums import AirportRole, CheckCategory, Status
-from dispatch_assistant.core.models import Approach, Runway
-from dispatch_assistant.engine.flow import flow_summary
-from dispatch_assistant.parsers.briefing import split_briefing
-from dispatch_assistant.parsers.common import parse_visibility_sm
-from dispatch_assistant.parsers.metar import parse_metar
-from dispatch_assistant.parsers.taf import parse_taf
+from cleartogo.core.enums import AirportRole, CheckCategory, Status
+from cleartogo.core.models import Approach, Runway
+from cleartogo.engine.flow import flow_summary
+from cleartogo.parsers.briefing import split_briefing
+from cleartogo.parsers.common import parse_visibility_sm
+from cleartogo.parsers.metar import parse_metar
+from cleartogo.parsers.taf import parse_taf
 
 from test_oma_rules import ETD, NOW, ap, base, metar, run, taf
 
@@ -291,8 +291,8 @@ def test_guard_edto_critical_fuel_always_needs_confirmation():
 def test_d19_inexperienced_captain_shown_even_without_change():
     """Operator 2026-11-23: 'where is the inexperienced commander penalty?' - the rule is applied at every airport;
     when the alternate floor (300 ft / 1500 m, OM-A 10.1.5.2.10) changes nothing it must still be shown."""
-    from dispatch_assistant.engine.explain import explain_minimum
-    from dispatch_assistant.reports.html_report import minima_summary
+    from cleartogo.engine.explain import explain_minimum
+    from cleartogo.reports.html_report import minima_summary
     a = _edto("ALT1", "Testland", [ILS27V], "27008KT 9999 BKN030", )  # EDTO 400 ft / 1600 m: above the floor
     assert "Inexperienced" not in minima_summary(a)  # experienced captain: no such line
     airports, data = base(ALT1=ap("ALT1", apps=[Approach(**ILS27V.__dict__)], uses=("ALTERNATE",)))

@@ -6,15 +6,15 @@ from datetime import datetime, timezone
 
 import pytest
 
-from dispatch_assistant.core.enums import CheckCategory, Status
-from dispatch_assistant.core.models import REFERENCE_RUNWAYS, AirportInfo, Runway
-from dispatch_assistant.data import geodata
-from dispatch_assistant.data.database import Database
-from dispatch_assistant.data.demo import demo_aircraft, demo_airports, demo_scenario
-from dispatch_assistant.data.repository import Repository
-from dispatch_assistant.engine import assess_flight
-from dispatch_assistant.engine.checks import REFERENCE_NOTE
-from dispatch_assistant.rules import RuleSet, default_rules
+from cleartogo.core.enums import CheckCategory, Status
+from cleartogo.core.models import REFERENCE_RUNWAYS, AirportInfo, Runway
+from cleartogo.data import geodata
+from cleartogo.data.database import Database
+from cleartogo.data.demo import demo_aircraft, demo_airports, demo_scenario
+from cleartogo.data.repository import Repository
+from cleartogo.engine import assess_flight
+from cleartogo.engine.checks import REFERENCE_NOTE
+from cleartogo.rules import RuleSet, default_rules
 
 pytestmark = pytest.mark.reference_runways
 NOW = datetime(2026, 11, 16, 10, 7, tzinfo=timezone.utc)
@@ -95,8 +95,8 @@ def _ourairports_csv(n=1200, closed_first=False):
 
 
 def test_import_converts_and_replaces_the_bundled_list(tmp_path, monkeypatch):
-    from dispatch_assistant.data import runway_ref
-    monkeypatch.setenv("DISPATCH_DATA_DIR", str(tmp_path))
+    from cleartogo.data import runway_ref
+    monkeypatch.setenv("CLEARTOGO_DATA_DIR", str(tmp_path))
     data, codes = _ourairports_csv(closed_first=True)
     info = runway_ref.install(data, tmp_path, geodata.airport_icaos(), "test file")
     assert info.airports == len(codes) - 1 and "test file" in info.text  # closed runway left out
@@ -114,7 +114,7 @@ def test_import_converts_and_replaces_the_bundled_list(tmp_path, monkeypatch):
     (b"\xff\xfe\x00bad", "not a text"),
 ])
 def test_import_refuses_bad_lists_and_changes_nothing(tmp_path, data, why):
-    from dispatch_assistant.data import runway_ref
+    from cleartogo.data import runway_ref
     if data is None:
         data, _ = _ourairports_csv(n=10)
     with pytest.raises(runway_ref.RunwayListError, match=why):
@@ -124,10 +124,10 @@ def test_import_refuses_bad_lists_and_changes_nothing(tmp_path, data, why):
 
 def test_settings_import_runway_records_button(qapp, tmp_path, monkeypatch):
     from PySide6.QtWidgets import QMessageBox
-    from dispatch_assistant.online.runway_fetch import RunwayFetch
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
-    monkeypatch.setenv("DISPATCH_DATA_DIR", str(tmp_path))
+    from cleartogo.online.runway_fetch import RunwayFetch
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
+    monkeypatch.setenv("CLEARTOGO_DATA_DIR", str(tmp_path))
     warned = []
     monkeypatch.setattr(QMessageBox, "warning", lambda *a, **k: warned.append(a[2]))
     win = MainWindow(Services(tmp_path / "s.db"))

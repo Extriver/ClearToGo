@@ -1,6 +1,6 @@
 from datetime import datetime, timezone
 
-from dispatch_assistant.parsers.briefing import split_briefing
+from cleartogo.parsers.briefing import split_briefing
 
 REF = datetime(2026, 11, 16, 12, 0, tzinfo=timezone.utc)
 
@@ -64,7 +64,7 @@ RMK NXT FCST BY 170000Z=
 
 
 def test_company_briefing_format():
-    from dispatch_assistant.parsers.taf import parse_taf
+    from cleartogo.parsers.taf import parse_taf
     r = split_briefing(COMPANY, ["BIKF", "CYYR"], datetime(2026, 11, 16, 19, 0, tzinfo=timezone.utc))
     assert not r.unassigned
     assert r.per_airport["BIKF"]["metar"].startswith("METAR BIKF 161830Z")
@@ -76,13 +76,13 @@ def test_company_briefing_format():
 
 
 def test_sa_ft_without_header_uses_default_station():
-    from dispatch_assistant.parsers.briefing import normalize_briefing
+    from cleartogo.parsers.briefing import normalize_briefing
     out = normalize_briefing("FT 161740Z 1618/1724 28008KT P6SM SCT020=", "CYYR")
     assert out.startswith("TAF CYYR 161740Z")
 
 
 def test_runway_line_kept_for_airport():
-    from dispatch_assistant.parsers.briefing import extract_runways, parse_runway_line
+    from cleartogo.parsers.briefing import extract_runways, parse_runway_line
     r = split_briefing(COMPANY, ["BIKF", "CYYR"], datetime(2026, 11, 16, 19, 0, tzinfo=timezone.utc))
     assert r.per_airport["CYYR"]["runways"] == "08/26 11052 15/33 9584"
     assert parse_runway_line(r.per_airport["CYYR"]["runways"]) == [("08", "26", 11052), ("15", "33", 9584)]
@@ -92,7 +92,7 @@ def test_runway_line_kept_for_airport():
 
 
 def test_bare_taf_without_keyword_is_a_taf():
-    from dispatch_assistant.parsers.taf import parse_taf
+    from cleartogo.parsers.taf import parse_taf
     text = ("KJFK 162030Z 1620/1724 30008KT P6SM FEW240 FM172200 27005KT P6SM SKC=\n"
             "KBOS 162030Z 1620/1724 25015G27KT P6SM BKN025\n"
             "BECMG 1714/1716 25015G27KT\n"
@@ -153,8 +153,8 @@ AIRSPACE ITEM - NOT AN AERODROME NOTAM
 
 
 def test_pilot_briefing_notams_assigned_by_aerodrome_section():
-    from dispatch_assistant.parsers.briefing import convert_pilot_briefing, is_pilot_briefing
-    from dispatch_assistant.parsers.notam import NotamCategory, parse_notams
+    from cleartogo.parsers.briefing import convert_pilot_briefing, is_pilot_briefing
+    from cleartogo.parsers.notam import NotamCategory, parse_notams
     assert is_pilot_briefing(PILOT_BRIEFING)
     conv, n = convert_pilot_briefing(PILOT_BRIEFING)
     assert n == 3 and "COMPANY TEXT" not in conv and "AIRSPACE ITEM" not in conv
@@ -226,7 +226,7 @@ E)AIRSPACE RESERVATION
 def test_full_briefing_package_keeps_weather_and_notams():
     """A package with the weather pages AND the pilot briefing: each airport gets its latest TAF, its runway line
     and its aerodrome NOTAMs; the page header repeated on every page is not NOTAM text (FICTIONAL airports)."""
-    from dispatch_assistant.parsers.notam import parse_notams
+    from cleartogo.parsers.notam import parse_notams
     ref = datetime(2026, 11, 17, 6, 0, tzinfo=timezone.utc)
     res = split_briefing(PACKAGE, ["XDMA", "XDMB"], ref)
     a, b = res.per_airport["XDMA"], res.per_airport["XDMB"]

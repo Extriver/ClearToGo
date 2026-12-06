@@ -1,4 +1,4 @@
-"""Flight Dispatch Operations & Compliance Assistant.
+"""ClearToGo - dispatch compliance check.
 
 Decision-support tool for airline flight dispatchers.
 NOT an approved operational dispatch release system.
@@ -9,8 +9,9 @@ try:  # installed application: the release version, written by the build (packag
     from ._build import VERSION as __version__  # type: ignore[no-redef]
 except ImportError:
     pass
-APP_NAME = "Flight Dispatch Operations & Compliance Assistant"
-APP_SHORT_NAME = "Dispatch Assistant"
+APP_NAME = "ClearToGo"
+APP_TAGLINE = "dispatch compliance check"
+APP_SHORT_NAME = "ClearToGo"
 ENGINE_VERSION = "phase2-0.2.0 (OM-A Rev 41 draft rules)"
 
 DISCLAIMER = (

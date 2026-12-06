@@ -22,7 +22,7 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from .. import APP_NAME, APP_SHORT_NAME, DISCLAIMER, __version__, palette
+from .. import APP_NAME, APP_SHORT_NAME, APP_TAGLINE, DISCLAIMER, __version__, palette
 from .pages.airport_db import AirportDatabasePage
 from .pages.approach_db import ApproachMinimaPage
 from .pages.dashboard import DashboardPage
@@ -150,7 +150,7 @@ class MainWindow(QMainWindow):
         super().__init__()
         self.services = services
         install_wheel_guard()  # the mouse wheel never changes a field; it scrolls the page
-        self.setWindowTitle(f"{APP_NAME} v{__version__}")
+        self.setWindowTitle(f"{APP_NAME} - {APP_TAGLINE}  v{__version__}")
         self._fit_to_screen()
 
         root = QWidget()

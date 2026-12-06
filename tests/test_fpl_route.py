@@ -9,7 +9,7 @@ import zipfile
 
 import pytest
 
-from dispatch_assistant.edto_map.route import (WaypointStore, aircraft_family, parse_fpl, parse_latlon,
+from cleartogo.edto_map.route import (WaypointStore, aircraft_family, parse_fpl, parse_latlon,
                                                parse_ofp_coordinates, resolve)
 
 FPL = """(FPL-ISR971-IS
@@ -89,9 +89,9 @@ def test_edto_map_draws_route_and_ralt_circles(tmp_path, monkeypatch):
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])  # noqa: F841
     from pathlib import Path
-    import dispatch_assistant.config as config
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    import cleartogo.config as config
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     (tmp_path / "Downloads").mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))  # never scan the real Downloads
     monkeypatch.setattr(config, "data_dir", lambda: tmp_path / "data")
@@ -137,7 +137,7 @@ def _navdata(folder):
 
 def test_navdata_places_every_point_and_follows_airways(tmp_path):
     from datetime import date
-    from dispatch_assistant.edto_map.navdata import load
+    from cleartogo.edto_map.navdata import load
     _navdata(tmp_path / "nav")
     nd = load(tmp_path / "nav")
     assert nd.cycle == "2699" and "AIRAC 2699" in nd.label(date(2026, 11, 18))
@@ -157,12 +157,12 @@ def test_navdata_places_every_point_and_follows_airways(tmp_path):
 
 
 def test_no_navdata_folder_is_fine(tmp_path):
-    from dispatch_assistant.edto_map.navdata import cached, load
+    from cleartogo.edto_map.navdata import cached, load
     assert load(tmp_path / "missing") is None and cached(tmp_path / "missing") is None
 
 
 def test_eet_times_from_item18():
-    from dispatch_assistant.edto_map.route import fir_eets, fmt_eet
+    from cleartogo.edto_map.route import fir_eets, fmt_eet
     r = parse_fpl(FPL.replace("RALT/BIKF CYYT", "EET/LCCC0012 60N020W0629 RALT/BIKF CYYT"))
     assert r.eet == {"LCCC": "0012", "60N020W": "0629"} and fmt_eet("0629") == "+6:29"
     assert fir_eets(r, {"60N020W"}) == ["LCCC +0:12"]
@@ -172,7 +172,7 @@ def test_eet_times_from_item18():
 
 def test_fpl_times_from_items_13_16_and_dof():
     from datetime import date, datetime, timezone
-    from dispatch_assistant.edto_map.route import fpl_times
+    from cleartogo.edto_map.route import fpl_times
     r = parse_fpl(FPL)  # LLBG2230, KJFK1139, DOF/261117
     off, arr, note = fpl_times(r)
     assert off == datetime(2026, 11, 17, 22, 30, tzinfo=timezone.utc)
@@ -188,7 +188,7 @@ def test_fpl_times_from_items_13_16_and_dof():
 # ------------------------------------------------------------------ route only (no '(FPL-' message), operator 2026-11-20
 
 def test_route_only_text_is_parsed():
-    from dispatch_assistant.edto_map.route import is_fpl, parse_route_only
+    from cleartogo.edto_map.route import is_fpl, parse_route_only
     txt = "TSTAA/N0470F340 DCT TSTBB UL619 TSTCC DCT 57N020W/M080F380 DCT 5530N04000W DCT TSTFF DCT"
     assert not is_fpl(txt) and is_fpl(FPL)
     r = parse_route_only(txt)
@@ -207,9 +207,9 @@ def test_edto_map_draws_route_only_paste_automatically(tmp_path, monkeypatch):
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])  # noqa: F841
     from pathlib import Path
-    import dispatch_assistant.config as config
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    import cleartogo.config as config
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     (tmp_path / "Downloads").mkdir()
     monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
     monkeypatch.setattr(config, "data_dir", lambda: tmp_path / "data")

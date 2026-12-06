@@ -34,7 +34,7 @@ def _close_leftover_windows():
 def _no_network(monkeypatch):
     """Tests never download (OPR-WXN-001): the TAF download returns 'nothing' unless a test passes its own fetcher."""
     try:
-        from dispatch_assistant.online import taf_fetch
+        from cleartogo.online import taf_fetch
     except ImportError:
         return
     from datetime import UTC, datetime
@@ -43,14 +43,14 @@ def _no_network(monkeypatch):
         return taf_fetch.TafFetch({}, datetime.now(UTC), url, ["network disabled in tests"], list(codes))
     monkeypatch.setattr(taf_fetch, "fetch_tafs", offline)
     try:
-        from dispatch_assistant.online import nat_fetch
+        from cleartogo.online import nat_fetch
     except ImportError:
         return
 
     def nat_offline(url=nat_fetch.DEFAULT_URL, timeout_s=15.0, **_k):
         return nat_fetch.NatFetch([], datetime.now(UTC), url, ["network disabled in tests"])
     monkeypatch.setattr(nat_fetch, "fetch_nat", nat_offline)
-    from dispatch_assistant.online import runway_fetch
+    from cleartogo.online import runway_fetch
     monkeypatch.setattr(runway_fetch, "fetch_runways",
                         lambda *a, **k: runway_fetch.RunwayFetch(source="offline", errors=["network disabled in tests"]))
 
@@ -62,7 +62,7 @@ def _no_reference_runways(request, monkeypatch):
     if request.node.get_closest_marker("reference_runways"):
         return
     try:
-        from dispatch_assistant.data import geodata
+        from cleartogo.data import geodata
     except ImportError:
         return
     monkeypatch.setattr(geodata, "reference_runways", lambda icao: [])

@@ -16,4 +16,4 @@ oma_library/
 /Dispatch
 
 # installed-application build (packaging/build.ps1)
-dispatch_assistant/_build.py
+cleartogo/_build.py

@@ -1,11 +1,11 @@
 import pytest
 
-from dispatch_assistant.data.approval_list import ApprovalEntry, family_from_name, validate
+from cleartogo.data.approval_list import ApprovalEntry, family_from_name, validate
 
 pymupdf = pytest.importorskip("pymupdf")
 
-from dispatch_assistant.data.database import Database  # noqa: E402
-from dispatch_assistant.data.repository import Repository  # noqa: E402
+from cleartogo.data.database import Database  # noqa: E402
+from cleartogo.data.repository import Repository  # noqa: E402
 
 
 def E(row, a, b):
@@ -27,7 +27,7 @@ def test_validation_flags_without_correcting():
 
 
 def test_a330_transcription():
-    from dispatch_assistant.data.approval_list import a330_entries, cross_check
+    from cleartogo.data.approval_list import a330_entries, cross_check
     es = a330_entries()
     icaos = {e.icao for e in es if e.icao}
     assert {"KJFK", "BIKF", "ZBAA", "VOHS", "ZSPD", "ZGSZ", "HTZA", "LIMC", "EPRZ"} <= icaos
@@ -46,7 +46,7 @@ def test_a330_transcription():
 
 
 def test_a320_corrections():
-    from dispatch_assistant.data.approval_list import A320_CORRECTIONS, apply_corrections
+    from cleartogo.data.approval_list import A320_CORRECTIONS, apply_corrections
     es = [E(1, "PEK", "ZBA"), E(2, "LLBG", "TLV")]
     apply_corrections(es, A320_CORRECTIONS, lambda e: (e.raw_icao, e.raw_iata))
     validate(es)

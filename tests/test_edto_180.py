@@ -9,9 +9,9 @@ QtWidgets = pytest.importorskip("PySide6.QtWidgets")
 @pytest.fixture
 def page(tmp_path, monkeypatch):
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     win = MainWindow(Services(tmp_path / "e.db"))
     yield win.page("Dispatch Flow")
@@ -61,7 +61,7 @@ def test_180_row_is_planned_saved_and_flagged_when_not_approved(page):
     combo = p.edto_table.cellWidget(0, 1)
     assert combo.currentData() == "EDTO 180" and "NOT approved" in combo.currentText()
     assert _choices(p.edto_kind) == ["EDTO", "60 MIN"]
-    from dispatch_assistant.engine.flight_engine import _check_edto
+    from cleartogo.engine.flight_engine import _check_edto
     fl, _ = p.build_flight()
     fl.edto_diversion_time_min = 100
     ac = p.services.repo.get_aircraft(fl.aircraft_type)

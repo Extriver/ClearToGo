@@ -5,10 +5,10 @@ All approaches / minima are FICTIONAL test values (not operational data).
 
 from datetime import timedelta
 
-from dispatch_assistant.core.enums import AirportRole, CheckCategory, Status
-from dispatch_assistant.core.models import Approach
-from dispatch_assistant.engine.landing_minima import compute_landing_minima
-from dispatch_assistant.rules import RuleSet, default_rules
+from cleartogo.core.enums import AirportRole, CheckCategory, Status
+from cleartogo.core.models import Approach
+from cleartogo.engine.landing_minima import compute_landing_minima
+from cleartogo.rules import RuleSet, default_rules
 
 from test_oma_rules import NOW, ap, base, chk, run, taf
 
@@ -135,7 +135,7 @@ def test_inexperienced_captain_no_conversion():
 
 
 def test_report_shows_calculation():
-    from dispatch_assistant.reports.html_report import render_html
+    from cleartogo.reports.html_report import render_html
     apps = [Approach("27", "ILS", "ILS 27", 200, 550, [], True, "CAT I", vis_kind="RVR", approach_lighting="BASIC")]
     airports, data = base(DEST=ap("DEST", apps=apps))
     html = render_html(run(airports, data))
@@ -145,9 +145,9 @@ def test_report_shows_calculation():
 def test_notam_that_causes_a_penalty_is_marked():
     """Operator 2026-11-18: a NOTAM that caused a minima penalty is marked on the NOTAM itself (FICTIONAL NOTAM)."""
     from test_oma_rules import base, run
-    from dispatch_assistant.core.enums import AirportRole
-    from dispatch_assistant.reports.html_report import minima_summary, notam_section
-    from dispatch_assistant.palette import resolve
+    from cleartogo.core.enums import AirportRole
+    from cleartogo.reports.html_report import minima_summary, notam_section
+    from cleartogo.palette import resolve
     notam = ("A1234/26 NOTAMN\nQ) LLLL/QLAAS/IV/NBO/A/000/999/\nA) ALT1 B) 2601010000 C) PERM\n"
              "E) RWY 27 ALS U/S")
     airports, data = base()
@@ -165,7 +165,7 @@ def test_notam_that_causes_a_penalty_is_marked():
 
 def test_calculation_always_states_notam_penalty_step():
     from datetime import timedelta
-    from dispatch_assistant.reports.html_report import minima_summary as _minima_section
+    from cleartogo.reports.html_report import minima_summary as _minima_section
     apps = [Approach("27", "ILS", "ILS 27", 200, 550, [], True, "CAT I", vis_kind="RVR", approach_lighting="FULL")]
     airports, data = base(DEST=ap("DEST", apps=apps))
     data["DEST"] = (data["DEST"][0], taf("DEST", "27008KT 9999 SCT030"), "NIL")
@@ -186,8 +186,8 @@ def test_calculation_always_states_notam_penalty_step():
 
 def test_penalty_on_one_runway_uses_another_runway_when_wind_allows():
     from datetime import timedelta
-    from dispatch_assistant.core.models import Runway
-    from dispatch_assistant.reports.html_report import minima_summary
+    from cleartogo.core.models import Runway
+    from cleartogo.reports.html_report import minima_summary
     rwys = [Runway("09", 90, 3000, 45, 3000, 3000, 3000, 3000, "", "HIRL CL"),
             Runway("27", 270, 3000, 45, 3000, 3000, 3000, 3000, "", "HIRL CL")]
     apps = [Approach("09", "ILS", "ILS 09", 200, 550, [], True, "CAT I", vis_kind="RVR", approach_lighting="FULL"),

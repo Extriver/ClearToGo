@@ -316,7 +316,7 @@ class SettingsPage(QWidget):
         return True
 
     def _restart(self) -> None:
-        args = [] if getattr(sys, "frozen", False) else ["-m", "dispatch_assistant"]
+        args = [] if getattr(sys, "frozen", False) else ["-m", "cleartogo"]
         exe = sys.executable
         if not getattr(sys, "frozen", False) and exe.lower().endswith("python.exe"):
             exe = exe[:-len("python.exe")] + "pythonw.exe"

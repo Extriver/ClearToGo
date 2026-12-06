@@ -5,10 +5,10 @@ import io
 import json
 from datetime import timedelta
 
-from dispatch_assistant.core.enums import Status
-from dispatch_assistant.core.models import AirportDataInput, AircraftType, Flight
-from dispatch_assistant.engine.edto_suggest import evaluate, find_candidates, route_samples
-from dispatch_assistant.online.taf_fetch import USER_AGENT, fetch_tafs
+from cleartogo.core.enums import Status
+from cleartogo.core.models import AirportDataInput, AircraftType, Flight
+from cleartogo.engine.edto_suggest import evaluate, find_candidates, route_samples
+from cleartogo.online.taf_fetch import USER_AGENT, fetch_tafs
 
 from test_oma_rules import AC, ETA, ETD, GOOD, NOW, ap, rules_for_tests, taf
 
@@ -105,11 +105,11 @@ def test_suggest_window_lists_downloads_and_adds(tmp_path):
     import pytest
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    from dispatch_assistant.data.approval_list import ApprovalEntry, validate
-    from dispatch_assistant.online.taf_fetch import TafFetch
-    from dispatch_assistant.ui.edto_suggest_dialog import DOWNLOAD_MARK, EdtoSuggestDialog
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.data.approval_list import ApprovalEntry, validate
+    from cleartogo.online.taf_fetch import TafFetch
+    from cleartogo.ui.edto_suggest_dialog import DOWNLOAD_MARK, EdtoSuggestDialog
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     s = Services(tmp_path / "s.db")
     s.repo.store_approval_list("A330", validate([ApprovalEntry(1, "LGAV", "ATH"), ApprovalEntry(2, "LCLK", "LCA"),
                                                  ApprovalEntry(3, "KJFK", "JFK")]), "T", "x", "0")
@@ -157,11 +157,11 @@ def test_calculate_opens_suggestions_when_edto_airport_fails(tmp_path, monkeypat
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     from PySide6.QtCore import QDate, QDateTime, QTime
-    from dispatch_assistant.core.models import AirportInfo, ApproachChart, ChartMinima
-    from dispatch_assistant.data.approval_list import ApprovalEntry, validate
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.core.models import AirportInfo, ApproachChart, ChartMinima
+    from cleartogo.data.approval_list import ApprovalEntry, validate
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     s = Services(tmp_path / "f.db")
     s.repo.save_airport_header(AirportInfo("BIKF", "BIKF"))
@@ -223,7 +223,7 @@ def test_calculate_opens_suggestions_when_edto_airport_fails(tmp_path, monkeypat
 
 
 def test_find_near_destination():
-    from dispatch_assistant.engine.edto_suggest import find_near
+    from cleartogo.engine.edto_suggest import find_near
     airports = [("XNEA", "near", 41.9, 12.6), ("XMID", "mid", 43.7, 10.4), ("XFAR", "far", 52.0, 0.0)]
     c = find_near(airports, 41.8, 12.25, 400, exclude=("XNEA",))
     assert [x.icao for x in c] == ["XMID"] and c[0].role == "ALTN" and 100 < c[0].dist_nm < 200
@@ -238,18 +238,18 @@ def test_calculate_suggests_destination_alternates_when_alternate_fails(tmp_path
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
     from PySide6.QtCore import QDate, QDateTime, QTime
-    from dispatch_assistant.data.approval_list import ApprovalEntry, validate
-    from dispatch_assistant.online import taf_fetch
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.data.approval_list import ApprovalEntry, validate
+    from cleartogo.online import taf_fetch
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
     now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
     vt = f"{now - timedelta(hours=1):%d%H}/{now + timedelta(hours=27):%d%H}"
     good = f"TAF BIAR {now - timedelta(hours=1):%d%H%M}Z {vt} 27008KT 9999 SCT040="
     monkeypatch.setattr(taf_fetch, "fetch_tafs", lambda codes, url="", timeout_s=15, **k: taf_fetch.TafFetch(
         {"BIAR": good} if "BIAR" in codes else {}, now, url, [], [c for c in codes if c != "BIAR"]))
-    from dispatch_assistant.core.models import AirportInfo, ApproachChart, ChartMinima
+    from cleartogo.core.models import AirportInfo, ApproachChart, ChartMinima
     s = Services(tmp_path / "a.db")
     s.repo.save_airport_header(AirportInfo("BIKF", "BIKF"))
     s.repo.save_chart(ApproachChart("BIKF", "01", "ILS", "CAT I", approach_lighting="FULL", chart_ref="TEST",
@@ -290,7 +290,7 @@ def test_only_relevant_airports_are_shown():
     """Operator 2026-11-29: 'an airport that replaces the one under the minima and covers the EDTO circle' - only
     airports whose 120 min circle covers the gap the failed airport leaves (after what the other EDTO airports cover);
     the whole gap first; usable first, then airports whose approach is simply not entered; a few per role."""
-    from dispatch_assistant.engine.edto_suggest import (Candidate, Suggestion, gap_cover, gaps_left, pick_relevant,
+    from cleartogo.engine.edto_suggest import (Candidate, Suggestion, gap_cover, gaps_left, pick_relevant,
                                                         subtract)
     assert subtract((1000, 2000), [(0, 1200), (1800, 2500)]) == [(1200, 1800)]
     assert subtract((1000, 2000), [(0, 3000)]) == []
@@ -322,7 +322,7 @@ def test_only_relevant_airports_are_shown():
 def test_edto_area_excludes_route_near_land_airports():
     """Operator 2026-11-29: 'why airports inside America? not relevant' - the gap to fill is only the EDTO part of the
     route (beyond 60 min of every authorised airport); over land the route is within 60 min of airports."""
-    from dispatch_assistant.engine.edto_suggest import edto_area, gaps_left
+    from cleartogo.engine.edto_suggest import edto_area, gaps_left
     route = [(50.0, -10.0), (50.0, -60.0)]  # fictional, about 1930 NM along 50N
     adequate = [(50.0, -10.0), (50.0, -60.0), (50.0, -55.0)]  # airports at both ends and one 'over land' near the end
     area = edto_area(route, adequate, 420)
@@ -336,7 +336,7 @@ def test_edto_area_excludes_route_near_land_airports():
 
 def test_lpv_is_cat_i():
     """Operator 2026-12-04 (Q20): LPV and LNAV/VNAV use the OM-A NPA row (replaces 2026-11-29 'LPV = CAT I')."""
-    from dispatch_assistant.ui.pages.approach_db import default_oma_category
+    from cleartogo.ui.pages.approach_db import default_oma_category
     assert default_oma_category("LPV") == "NPA" and default_oma_category("RNAV") == "NPA"
     assert default_oma_category("LNAV/VNAV") == "NPA" and default_oma_category("ILS") == "CAT I"
 
@@ -347,10 +347,10 @@ def test_chosen_edto_airport_replaces_the_failed_one(tmp_path):
     import pytest
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    from dispatch_assistant.engine.edto_suggest import Candidate, Suggestion
-    from dispatch_assistant.ui.edto_suggest_dialog import add_to_flow
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.engine.edto_suggest import Candidate, Suggestion
+    from cleartogo.ui.edto_suggest_dialog import add_to_flow
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "r.db"))
     p = win.page("Dispatch Flow")
     p.dep.setText("LLBG"); p.dest.setText("KJFK")
@@ -375,11 +375,11 @@ def test_generate_tafs_loads_latest_for_flight_airports(tmp_path, monkeypatch):
     import pytest
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
     QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
-    from dispatch_assistant.online.taf_fetch import TafFetch
-    from dispatch_assistant.parsers.briefing import split_briefing
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.pages import dispatch_flow as df
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.online.taf_fetch import TafFetch
+    from cleartogo.parsers.briefing import split_briefing
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
     warned = []
     monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: warned.append(a[-1]))
     win = MainWindow(Services(tmp_path / "g.db"))

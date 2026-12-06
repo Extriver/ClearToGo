@@ -5,7 +5,7 @@ import os
 
 import pytest
 
-from dispatch_assistant.ui.oma_page_dialog import rule_pages
+from cleartogo.ui.oma_page_dialog import rule_pages
 
 
 def test_rule_pages_from_notes():
@@ -26,7 +26,7 @@ def test_viewer_opens_on_the_page_with_the_table(tmp_path):
         doc.new_page().insert_text((72, 72), text)
     doc.save(str(pdf))
     doc.close()
-    from dispatch_assistant.ui.oma_page_dialog import OmaPageDialog
+    from cleartogo.ui.oma_page_dialog import OmaPageDialog
     d = OmaPageDialog(pdf, [1, 2, 3], "TEST rule", find="MINIMUM VALUES")
     assert d.page == 3 and "PDF page 3 of 3" in d.info.text()
     d.show_page(99)  # clamped to the document
@@ -36,8 +36,8 @@ def test_viewer_opens_on_the_page_with_the_table(tmp_path):
 
 def test_minima_summary_links_to_oma_pages():
     from test_oma_rules import base, run
-    from dispatch_assistant.core.enums import AirportRole
-    from dispatch_assistant.reports.html_report import minima_summary
+    from cleartogo.core.enums import AirportRole
+    from cleartogo.reports.html_report import minima_summary
     airports, data = base()
     fa = run(airports, data)
     alt = next(a for a in fa.airports if a.role == AirportRole.DESTINATION_ALTERNATE)
@@ -52,15 +52,15 @@ def test_oma_library_shows_the_real_page(tmp_path, monkeypatch):
     QtWidgets = pytest.importorskip("PySide6.QtWidgets")
     pymupdf = pytest.importorskip("pymupdf")
     app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])  # noqa: F841
-    monkeypatch.setenv("DISPATCH_DATA_DIR", str(tmp_path / "data"))  # never touch the real library
+    monkeypatch.setenv("CLEARTOGO_DATA_DIR", str(tmp_path / "data"))  # never touch the real library
     pdf = tmp_path / "test_oma.pdf"
     doc = pymupdf.open()
     for text in ("CHAPTER 10 REVISION:41 page one (TEST)", "CHAPTER 10 REVISION:41 page two (TEST)"):
         doc.new_page().insert_text((72, 72), text)
     doc.save(str(pdf))
     doc.close()
-    from dispatch_assistant.ui.main_window import MainWindow
-    from dispatch_assistant.ui.services import Services
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
     services = Services(tmp_path / "lib.db")
     doc_id = services.repo.register_oma_document(pdf, "TEST OM-A", "41", None)
     win = MainWindow(services)

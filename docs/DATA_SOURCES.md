@@ -24,7 +24,7 @@ authentication._
 | All of the above | Commercial providers (e.g. Jeppesen, Lufthansa Systems Lido, NAVBLUE) | Contract | Likely what the airline already licenses. Ask Ops Control. |
 
 ## Integration design
-- Each source is an `OperationalDataProvider` (`dispatch_assistant/data/providers.py`) that returns raw text,
+- Each source is an `OperationalDataProvider` (`cleartogo/data/providers.py`) that returns raw text,
   its source name and its retrieval time.
 - The engine only ever sees `AirportDataInput`. Swapping providers needs no engine change.
 - Every retrieval is stored (`operational_data` table) with its source and timestamp.

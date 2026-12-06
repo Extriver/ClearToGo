@@ -1,4 +1,4 @@
-"""Draw the application icon (original design) and write dispatch_assistant/resources/app.ico + app.png.
+"""Draw the application icon (original design) and write cleartogo/resources/app.ico + app.png.
 
 Airliner climbing along a dashed route on a navy tile, green check badge = dispatch release / compliance.
 Run:  .venv\\Scripts\\python.exe tools\\make_icon.py
@@ -14,7 +14,7 @@ from PySide6.QtCore import QBuffer, QByteArray, QIODevice, QPointF, QRectF, Qt
 from PySide6.QtGui import (QBrush, QColor, QGuiApplication, QImage, QLinearGradient, QPainter, QPainterPath, QPen,
                            QTransform)
 
-OUT = Path(__file__).resolve().parent.parent / "dispatch_assistant" / "resources"
+OUT = Path(__file__).resolve().parent.parent / "cleartogo" / "resources"
 SIZES = [16, 24, 32, 48, 64, 128, 256]
 
 

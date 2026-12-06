@@ -3,7 +3,7 @@
 Fails (exit 1) when the built application contains the OM-A rules module or any OM-A rule text (title /
 description / notes of the built-in OM-A rules), or a proprietary data file (PDF, database, trip kit, nav data).
 
-    python packaging/check_no_oma.py "build/dist/Dispatch Assistant"
+    python packaging/check_no_oma.py "build/dist/ClearToGo"
 """
 
 from __future__ import annotations
@@ -18,7 +18,7 @@ FORBIDDEN_FILES = (".pdf", ".db", ".sqlite", "oma_rules.json", "minima-cache.jso
 
 
 def _texts() -> list[str]:
-    from dispatch_assistant.rules.oma_rev41 import oma_rules
+    from cleartogo.rules.oma_rev41 import oma_rules
     out = set()
     for r in oma_rules():
         for t in (r.description, r.notes, r.conditions, r.required_information):
@@ -62,7 +62,7 @@ def main(folder: str) -> int:
         problems.append("no Python archive found - cannot check the build")
     for arc in archives:
         for name in arc.toc:
-            if not name.startswith("dispatch_assistant"):
+            if not name.startswith("cleartogo"):
                 continue
             modules.append(name)
             code = arc.extract(name)
@@ -71,9 +71,9 @@ def main(folder: str) -> int:
             if code is not None and hasattr(code, "co_consts"):
                 _code_strings(code, strings)
     if any("oma_rev41" in m for m in modules):
-        problems.append("OM-A rules module dispatch_assistant.rules.oma_rev41 is in the build")
-    if not any(m == "dispatch_assistant.rules.oma_pack" for m in modules):
-        problems.append("dispatch_assistant modules not found in the archive - check the build")
+        problems.append("OM-A rules module cleartogo.rules.oma_rev41 is in the build")
+    if not any(m == "cleartogo.rules.oma_pack" for m in modules):
+        problems.append("cleartogo modules not found in the archive - check the build")
     blob = "\n".join(strings)
     leaks = [t for t in _texts() if t in blob]
     problems += [f"OM-A rule text in the build: {t!r}" for t in leaks]
@@ -86,4 +86,4 @@ def main(folder: str) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1] if len(sys.argv) > 1 else "build/dist/Dispatch Assistant"))
+    raise SystemExit(main(sys.argv[1] if len(sys.argv) > 1 else "build/dist/ClearToGo"))

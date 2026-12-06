@@ -8,7 +8,7 @@ import os
 import pymupdf
 import pytest
 
-from dispatch_assistant.data.tripkit_charts import INDEX_NAME, chart_index, find_chart, index_ready
+from cleartogo.data.tripkit_charts import INDEX_NAME, chart_index, find_chart, index_ready
 from test_tripkit_import import draw_chart
 
 
@@ -43,10 +43,10 @@ def test_viewer_and_buttons(kit, tmp_path, monkeypatch):
     os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
     from PySide6.QtWidgets import QApplication, QMessageBox
     app = QApplication.instance() or QApplication([])
-    import dispatch_assistant.config as config
+    import cleartogo.config as config
     monkeypatch.setattr(config, "tripkit_dir", lambda: kit)
-    from dispatch_assistant.ui import chart_viewer
-    from dispatch_assistant.core.models import ApproachChart
+    from cleartogo.ui import chart_viewer
+    from cleartogo.core.models import ApproachChart
     rnp = ApproachChart("XAAA", "27", "RNP", "NPA", chart_ref="12-1")
     v = chart_viewer.show_chart(None, "XAAA", rnp)
     assert v is not None and v.current().ref == "12-1" and v.img.pixmap() is not None

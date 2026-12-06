@@ -12,7 +12,7 @@ See git history and `docs/ARCHITECTURE.md`.
 - **OM-A Rev 41 received** (`OMA_REV41.pdf`, 924 pages). It is registered in the app, copied with its SHA-256 checksum,
   and **text-indexed**: every page carries its section and chapter revision, and pages containing images are flagged.
   The OM-A Library page has search and a page viewer.
-- **20 DRAFT OM-A rules** (`dispatch_assistant/rules/oma_rev41.py`), each with section, PDF page, chapter revision
+- **20 DRAFT OM-A rules** (`cleartogo/rules/oma_rev41.py`), each with section, PDF page, chapter revision
   and effective date. The full register is in `docs/OMA_REQUIREMENTS_REGISTER.md`. Covered:
   - fleet list;
   - RFFS (aircraft category and minimum acceptable category, including the 72-hour downgrade);
@@ -124,7 +124,7 @@ See git history and `docs/ARCHITECTURE.md`.
   - radii: 120 min from OM-A 10.5.2.3.4 (A320 833 / A330 820 NM); 60 min from the FCOM diversion-distance tables
     at the OM-A reference weight and speed (A320 421 / A330 419 NM);
   - geodesic circles on an azimuthal equidistant map, PNG export.
-- **Bundled offline data** (downloaded once 2026-11-16, public domain), in `dispatch_assistant/resources/`:
+- **Bundled offline data** (downloaded once 2026-11-16, public domain), in `cleartogo/resources/`:
   OurAirports coordinates and Natural Earth 1:50m coastlines.
 - **EDTO alternates:** any number, each with a WX window (from/to) checked against the TAF exactly. EEP/EXP removed.
 - **Flight times:** STD/STA added, and ETD/ETA take over when entered.
@@ -238,7 +238,7 @@ See git history and `docs/ARCHITECTURE.md`.
 - New look across the app: neutral surfaces, one restrained accent, quiet section titles, Bahnschrift titles,
   Consolas for times / weather text, muted status colours, no emoji. Two themes: **Day** (light, ink-blue accent)
   and **Night** (graphite, amber accent), switched in Settings -> Appearance, applied live, saved per Windows user.
-- All colours come from `dispatch_assistant/palette.py` (Qt code: `c()`; HTML: `var(--name)` tokens resolved by
+- All colours come from `cleartogo/palette.py` (Qt code: `c()`; HTML: `var(--name)` tokens resolved by
   `resolve()`); `ui/theme.py` builds the stylesheet. No colour literals elsewhere in the UI or reports.
 - Saved assessment reports keep the colours of the theme active when they were saved.
 
@@ -356,7 +356,7 @@ See git history and `docs/ARCHITECTURE.md`.
   only after they were clicked; otherwise the wheel scrolls the page.
 - Application icon (original design: airliner on a route + green check; `tools/make_icon.py` ->
   `resources/app.ico`), shown in the window and the Windows taskbar (own AppUserModelID). Desktop shortcut
-  "Dispatch Assistant" with the icon. Taskbar placeholder fixed (2026-12-04): the main window carries its relaunch
+  "ClearToGo" with the icon. Taskbar placeholder fixed (2026-12-04): the main window carries its relaunch
   properties (app ID, icon, run.bat, name) so Windows 11 shows the real icon (`ui/app.py` `windows_taskbar_icon`).
 - A pasted AFP in Dispatch Flow is sent to the EDTO Map and drawn at once (route + RALT circles); the flight fields
   are still filled only by 'Fill from AFP'.
@@ -594,6 +594,18 @@ See git history and `docs/ARCHITECTURE.md`.
     airport...". A chosen airport takes the failed row with its WX window.
   - One window shows either EDTO or 60-min suggestions, never both. If both kinds fail, EDTO comes first.
 
+### Rebrand: Dispatch Assistant -> ClearToGo (operator 2026-12-06)
+- The app is renamed ClearToGo everywhere, with the tagline "dispatch compliance check": window, taskbar, installer,
+  reports, code package `cleartogo` and GitHub repos `Extriver/ClearToGo` / `Extriver/ClearToGo-releases`.
+- **Installer ID** `ClearToGo`: the program goes in `%LOCALAPPDATA%\ClearToGo`. The data folder is
+  `%LOCALAPPDATA%\ClearToGo-data`, kept separate because uninstall deletes the program folder.
+- **The old app does not update itself to ClearToGo.** On the work computer, install `ClearToGo-win-Setup.exe` once,
+  then uninstall Dispatch Assistant.
+- **First start:** ClearToGo copies the old data (`data/rebrand.py`) and the user settings (theme, trip kit link if
+  remembered). The old folder is left as it was, and OM-A library paths are re-linked.
+- **Old files still import:** OM-A packs and data backups exported by Dispatch Assistant.
+- Web requests identify as "ClearToGo/1.0". The environment variable is `CLEARTOGO_DATA_DIR`.
+
 ### EDTO 180 min for 4X-ABI, 4X-BAK, 4X-BAL (operator statement 2026-12-06)
 - The OM-A is not updated yet, so the approval is held in the operator rule **OPR-EDTO180-001** (DRAFT), which lists
   the registrations. Engine helper: `engine/edto_approval.py`.
@@ -614,14 +626,14 @@ See git history and `docs/ARCHITECTURE.md`.
 
 ### Installed application for work computers (operator 2026-12-04)
 - **Installer and updates.** A push to main runs `.github/workflows/release.yml`, which tests, builds
-  (`packaging/build.ps1`: PyInstaller + Velopack) and publishes to the PUBLIC repo Extriver/Dispatch-releases.
-  - Version 1.0.<commits>. The app installs per user to `%LOCALAPPDATA%\DispatchAssistantApp`; its data stays in
-    `%LOCALAPPDATA%\DispatchAssistant`.
+  (`packaging/build.ps1`: PyInstaller + Velopack) and publishes to the PUBLIC repo Extriver/ClearToGo-releases.
+  - Version 1.0.<commits>. The app installs per user to `%LOCALAPPDATA%\ClearToGo`; its data stays in
+    `%LOCALAPPDATA%\ClearToGo-data`.
   - Update check at start, every hour (operator 2026-12-05) and on demand (Settings > Updates), with "Update to x.y.z" in the status bar
     (rule OPR-UPD-001, network exception 4).
   - **Settings > 'Check for updates'** (operator 2026-12-05, same logic as the SMS application) installs a newer
     version at once, with no question.
-    - An "Updating Dispatch Assistant" pop-up shows the download, counts down 3 s, then installs and restarts.
+    - An "Updating ClearToGo" pop-up shows the download, counts down 3 s, then installs and restarts.
     - The status bar button does the same.
     - A failed download or install is shown in the pop-up; the application stays usable.
     - Automatic checks only show the status bar button. Unlike the SMS app, they do not force the update.
@@ -635,7 +647,7 @@ See git history and `docs/ARCHITECTURE.md`.
   - It does not include the trip kit (download that again with the company link).
   - On import the backup is checked (no unexpected or unsafe paths) and staged. It is applied at the next start,
     before the database opens. The old data is kept in `before-restore-<time>`, and the OM-A PDF paths are re-linked.
-- **To do (operator, once):** create the public repo `Extriver/Dispatch-releases` and add the secret `RELEASES_TOKEN`
+- **To do (operator, once):** create the public repo `Extriver/ClearToGo-releases` and add the secret `RELEASES_TOKEN`
   (see README "Installed application").
 
 ## Information required from you (next)
