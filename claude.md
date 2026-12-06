@@ -50,6 +50,11 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   `%LOCALAPPDATA%\ClearToGo-data` (`config.DATA_FOLDER`). Never make them the same folder. `data/rebrand.py` copies the old
   `%LOCALAPPDATA%\DispatchAssistant` data once; old pack / backup formats still import.
 
+- **License keys (operator 2026-12-06, product is sold).** `cleartogo/licensing.py` (offline Ed25519 check, public key
+  only). The PRIVATE signing key lives in `%USERPROFILE%\ClearToGo-license-keys` - never copy it into the project, commit
+  it, print it or send it anywhere; never put it in the installer. Keys are made with `tools/license_manager.py`.
+  The releases repo Extriver/ClearToGo-releases is PRIVATE now (no public downloads).
+
 ## Working with the OM-A (Phase 2)
 - The operator has **no OM Part B**: all data must come from the OM-A. Where the OM-A says "refer to OM part B"
   (e.g. tailwind limit), treat the value as missing, make it a configurable rule parameter (None), and ask.

@@ -50,6 +50,12 @@ https://github.com/Extriver/ClearToGo-releases (`.github/workflows/release.yml`,
    - Until the OM-A rules are imported, every result is UNKNOWN.
 4. Trip kit charts are not in the backup. Download them in Settings > Jeppesen Trip Kit with the company link.
 
+**License key.** The installed ClearToGo opens only with a license key. The first start shows the computer code
+(Copy). Make a key on the operator's computer with `license_manager.bat`: customer, expiry (or none), computer codes
+(or empty = any computer). Then paste it into ClearToGo and click Activate (later: Settings > License). The signing key
+in `%USERPROFILE%\ClearToGo-license-keys` must stay private: keep a backup on company media; without it no new keys can
+be made.
+
 **Moving from 'Dispatch Assistant' (rebrand 2026-12-06).** The old app cannot update itself to ClearToGo. Install `ClearToGo-win-Setup.exe` once (step 1 above). On its first start ClearToGo copies the data and settings of the old installation (`%LOCALAPPDATA%\DispatchAssistant`) into its own data folder `%LOCALAPPDATA%\ClearToGo-data`; the old folder is not changed. Then uninstall 'Dispatch Assistant' in Windows Settings > Apps.
 
 **Updates.** The app checks at start and every hour, or on demand with Settings > Updates > Check for updates (installs a newer version at once, no question).

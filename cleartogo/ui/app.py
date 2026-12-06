@@ -127,6 +127,23 @@ def _excepthook(exc_type, exc, tb):  # pragma: no cover - UI safety net
                              "An unexpected error occurred. The operation was not completed.\n\n" + text[-2000:])
 
 
+def license_gate(dialog_factory=None):
+    """The installed application opens only with a valid license key (operator 2026-12-06, ``licensing``). Returns the
+    license status, or None when there is no valid key and the user closed the license window."""
+    from .. import licensing
+    from ..config import data_dir
+    if not licensing.required():
+        return licensing.LicenseStatus(True, "Running from the source code - no license needed.")
+    st = licensing.installed_status(data_dir())
+    if st.valid:
+        return st
+    from .license_dialog import LicenseDialog
+    dlg = (dialog_factory or LicenseDialog)(data_dir(), reason=st.reason, startup=True)
+    if dlg.exec() == LicenseDialog.DialogCode.Accepted and dlg.status is not None and dlg.status.valid:
+        return dlg.status
+    return None
+
+
 def _migrate_from_dispatch_assistant() -> str:
     """Rebrand (operator 2026-12-06): first start of the installed ClearToGo copies the old installation's data and
     user settings. Never stops the start-up."""
@@ -159,6 +176,9 @@ def run(argv: list[str] | None = None) -> int:
     apply_theme(app, saved_mode(), save=False)
     TitleBarStyler.install(app)  # title bars in the app colours (Windows 11)
     sys.excepthook = _excepthook
+    lic = license_gate()
+    if lic is None:  # no valid license key and the user quit the license window
+        return 0
     try:
         restored = _apply_restore()
         services = Services()
@@ -169,6 +189,8 @@ def run(argv: list[str] | None = None) -> int:
         QMessageBox.critical(None, f"{APP_NAME} cannot start", startup_error_text(exc))
         return 1
     win.show()
+    if lic.warn:
+        win.statusBar().showMessage(lic.text, 0)
     if restored:
         QMessageBox.information(win, "Data restored", "The data backup was restored:" + chr(10) + restored + chr(10) * 2
                                 + "The previous data was kept in the data folder ('before-restore-...').")

@@ -17,3 +17,8 @@ oma_library/
 
 # installed-application build (packaging/build.ps1)
 cleartogo/_build.py
+
+# ClearToGo license: signing keys never in the project; a computer's installed key is local
+*.pem
+license.key
+ClearToGo-license-keys/

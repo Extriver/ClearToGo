@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import sys
 from pathlib import Path
+from typing import Optional
 
 from PySide6.QtCore import QProcess, Qt
 from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFormLayout, QFrame, QGroupBox, QLabel,
@@ -131,6 +132,18 @@ class SettingsPage(QWidget):
         self.restore_btn.clicked.connect(lambda: self.import_backup())
         gbl.addLayout(hbox(self.backup_btn, self.restore_btn, None))
         lay.addWidget(gb)
+        # operator 2026-12-06: ClearToGo is sold - license key (licensing.py)
+        gl = QGroupBox("License")
+        gll = QVBoxLayout(gl)
+        self.license_lbl = QLabel()
+        self.license_lbl.setWordWrap(True)
+        gll.addWidget(self.license_lbl)
+        self.license_btn = QPushButton("Enter license key...")
+        self.license_btn.clicked.connect(lambda: self.enter_license())
+        self.code_btn = QPushButton("Copy computer code")
+        self.code_btn.clicked.connect(self.copy_computer_code)
+        gll.addLayout(hbox(self.license_btn, self.code_btn, None))
+        lay.addWidget(gl)
         gu = QGroupBox("Updates")
         gul = QVBoxLayout(gu)
         self.update_lbl = QLabel()
@@ -181,6 +194,7 @@ class SettingsPage(QWidget):
                                  f"Database: {charts} approaches.")
         self._refresh_oma()
         self._refresh_updates()
+        self._refresh_license()
         from ...data.geodata import runway_list_summary
         self.runway_lbl.setText(runway_list_summary())
 
@@ -322,6 +336,38 @@ class SettingsPage(QWidget):
             exe = exe[:-len("python.exe")] + "pythonw.exe"
         QProcess.startDetached(exe, args)
         QApplication.quit()
+
+    def _refresh_license(self) -> None:
+        from ... import licensing
+        from ...config import data_dir
+        st = licensing.installed_status(data_dir())
+        if st.valid:
+            text = st.text
+        elif not licensing.required():
+            text = "Running from the source code - no license needed. " + (
+                "No license key installed." if not licensing.installed_key(data_dir()) else st.reason)
+        else:
+            text = st.reason
+        self.license_lbl.setText(text + f" Computer code: {licensing.machine_code()}")
+
+    def copy_computer_code(self) -> str:
+        from PySide6.QtWidgets import QApplication
+        from ... import licensing
+        code = licensing.machine_code()
+        QApplication.clipboard().setText(code)
+        self.main.status(f"Computer code {code} copied - send it to your ClearToGo supplier.")
+        return code
+
+    def enter_license(self, key: Optional[str] = None) -> bool:
+        """License window; ``key`` given (tests): activate it directly."""
+        from ...config import data_dir
+        from ..license_dialog import LicenseDialog
+        dlg = LicenseDialog(data_dir(), self)
+        ok = dlg.activate(key) if key is not None else dlg.exec() == LicenseDialog.DialogCode.Accepted
+        self._refresh_license()
+        if ok and dlg.status is not None:
+            self.main.status(dlg.status.text)
+        return bool(ok)
 
     def check_updates(self) -> None:
         ctl = getattr(self.main, "updates", None)

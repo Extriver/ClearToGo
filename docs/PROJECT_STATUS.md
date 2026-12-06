@@ -594,6 +594,24 @@ See git history and `docs/ARCHITECTURE.md`.
     airport...". A chosen airport takes the failed row with its WX window.
   - One window shows either EDTO or 60-min suggestions, never both. If both kinds fail, EDTO comes first.
 
+### License keys (operator 2026-12-06: ClearToGo is to be sold)
+- **The installed application opens only with a valid license key.** Running from the source code needs none,
+  unless `CLEARTOGO_REQUIRE_LICENSE=1` is set.
+- **What a key is.** A key (`CTG1.<data>.<signature>`) names the customer, the expiry (or none) and, optionally, the
+  computer codes it may run on. It is signed with Ed25519.
+  - The app holds only the public key (`cleartogo/licensing.py`).
+  - It checks the key on the computer, with no network access.
+- **Making keys.** The private key is in `%USERPROFILE%\ClearToGo-license-keys\private_key.pem`, outside the project
+  and never committed. Keys are made with `license_manager.bat` (`tools/license_manager.py`, never in the installer)
+  and logged in `issued.csv`.
+- **In the app.** The start-up license window shows the computer code with Copy and a box to paste the key. Settings >
+  License shows the status, "Enter license key..." and "Copy computer code". A warning appears 30 days before expiry.
+- An internal key "ISRAIR (internal use)" (no expiry, any computer) is in the keys folder for the operator's own
+  computers.
+- **Not done yet:** private update delivery for customers (the releases repo is private, so no auto-updates); harder
+  code protection (Nuitka); moving the remaining ISRAIR-specific operator rules into packs; protection against
+  setting the computer clock back.
+
 ### Rebrand: Dispatch Assistant -> ClearToGo (operator 2026-12-06)
 - The app is renamed ClearToGo everywhere, with the tagline "dispatch compliance check": window, taskbar, installer,
   reports, code package `cleartogo` and GitHub repos `Extriver/ClearToGo` / `Extriver/ClearToGo-releases`.
