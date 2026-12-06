@@ -207,8 +207,8 @@ class FlightAssessmentPage(QWidget):
         self.edto_time.setRange(0, 400)
         self.edto_time.setSuffix(" min")
         self.edto_time.setSpecialValueText("max diversion?")
-        self.edto_time.setToolTip("Planned maximum diversion time on the route (CFP). Approved maximum: 120 min "
-                                  "(Ops Specs 2.3.1).")
+        self.edto_time.setToolTip("Planned maximum diversion time on the route (CFP). Approved maximum: 120 min, 180 min "
+                                  "for the aircraft of rule OPR-EDTO180-001 (Ops Specs 2.3.1; operator 2026-12-06).")
         self.edto_alt = self._airport_combo()
         add_e = QPushButton("Add")
         add_e.clicked.connect(self._add_edto_alt)

@@ -334,7 +334,10 @@ class Flight:
     # planned approach at each EDTO alternate, entered by the dispatcher (used when the airport database has no
     # minima): {"approach": "CAT I" | "NPA" | "CIRCLING", "runway": "26", "min_ft": DH/MDH, "vis_m": visibility}
     edto_alternate_minima: dict[str, dict] = field(default_factory=dict)
-    # 60-minute en-route airports - NOT EDTO (operator 2026-11-17: EDTO = 120 min only for now); WX window in
+    # EDTO diversion time chosen per EDTO alternate (120 / 180 min; operator 2026-12-06, OPR-EDTO180-001);
+    # an alternate not listed = 120 min
+    edto_alternate_minutes: dict[str, int] = field(default_factory=dict)
+    # 60-minute en-route airports - NOT EDTO; WX window in
     # minutes after ETD, entered by the dispatcher. Planning minima: the airport country's alternate table
     enroute_alternates: list[str] = field(default_factory=list)
     enroute_alternate_windows: dict[str, list[int]] = field(default_factory=dict)

@@ -50,7 +50,7 @@ https://github.com/Extriver/Dispatch-releases (`.github/workflows/release.yml`, 
    - Until the OM-A rules are imported, every result is UNKNOWN.
 4. Trip kit charts are not in the backup. Download them in Settings > Jeppesen Trip Kit with the company link.
 
-**Updates.** The app checks at start and once a day, or on demand with Settings > Updates > Check for updates now.
+**Updates.** The app checks at start and every hour, or on demand with Settings > Updates > Check for updates (installs a newer version at once, no question).
 When a new version exists, **Update to x.y.z** appears in the status bar.
 
 When the OM-A rules change (`oma_rev41.py`), export a new OM-A rules pack and import it on the work computers.

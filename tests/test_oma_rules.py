@@ -446,7 +446,26 @@ def test_edto_not_approved_registration():
 
 
 def test_edto_diversion_time_exceeds_approval():
-    assert _edto_check(_edto_run(div=150)).status == Status.INVALID
+    assert _edto_check(_edto_run(reg="4X-ABS", div=150)).status == Status.INVALID  # 120 min aircraft
+
+
+def test_edto_180_min_registrations():
+    """Operator statement 2026-12-06 (OPR-EDTO180-001): 4X-ABI, 4X-BAK, 4X-BAL approved for EDTO 180 min (OM-A not
+    yet updated); every other aircraft keeps 120 min."""
+    from dispatch_assistant.engine.edto_approval import (approved_180, diversion_distance, edto_minutes_options,
+                                                         max_diversion_min)
+    rules = RuleSet(default_rules())
+    assert all(approved_180(rules, r) for r in ("4X-ABI", "4XBAK", "4x-bal"))
+    assert not approved_180(rules, "4X-ABS") and not approved_180(rules, "")
+    assert edto_minutes_options(rules, "4X-BAK") == [120, 180] and edto_minutes_options(rules, "4X-ABT") == [120]
+    assert max_diversion_min(rules, "A320", "4X-ABI") == 180 and max_diversion_min(rules, "A320", "4X-ABS") == 120
+    assert diversion_distance(rules, "A320", 180)[0] == 1246  # OM-A 10.5.2 Table 3
+    d, why = diversion_distance(rules, "A330", 180)  # not in the OM-A, no operator value -> unknown, never derived
+    assert d is None and "OPR-EDTO180-001" in why
+    assert diversion_distance(rules, "A330", 120)[0] == 820
+    e = _edto_check(_edto_run(reg="4X-ABI", div=150))
+    assert e.status != Status.INVALID and any("approved for EDTO 180 min" in d for d in e.details)
+    assert _edto_check(_edto_run(reg="4X-ABI", div=190)).status == Status.INVALID
 
 
 def test_edto_alternate_weather_minima():

@@ -110,6 +110,14 @@ def _field(label: str, w: QWidget) -> QWidget:
     return box
 
 
+def _norm_kind(kind) -> str:
+    """Step 3 type: 'EDTO' (120 min), 'EDTO 180' or '60 MIN'."""
+    k = str(kind or "").upper()
+    if k.startswith("60"):
+        return "60 MIN"
+    return "EDTO 180" if "180" in k else "EDTO"
+
+
 def _from_qdt(q: QDateTime) -> datetime:
     d, t = q.date(), q.time()
     return datetime(d.year(), d.month(), d.day(), t.hour(), t.minute(), tzinfo=UTC)
@@ -732,6 +740,7 @@ class DispatchFlowPage(QWidget):
         self.reg = QLineEdit()
         self.reg.setPlaceholderText("4X-...")
         self.reg.editingFinished.connect(self._reg_entered)
+        self.reg.editingFinished.connect(self._refresh_edto_choices)
         self.std = _dt_edit(10)
         self.sta = _dt_edit(14)
         self.std.setToolTip("Departure time used (ETD if known, otherwise STD), UTC.")
@@ -802,15 +811,15 @@ class DispatchFlowPage(QWidget):
         v2.addWidget(self.alt_list)
         v2.addLayout(self._hl(self.suggest_alt_btn, None))
         fl.addWidget(g2)
-        # 3 en-route airports (operator 2026-11-17: EDTO = 120 min only for now, no 180; 60 min circles are NOT EDTO)
-        g3 = QGroupBox("3  En-route airports (EDTO = 120 min; 60 min = not EDTO)")
+        # 3 en-route airports: EDTO 120 min (180 min for the registrations of OPR-EDTO180-001, operator 2026-12-06);
+        # 60 min circles are NOT EDTO
+        g3 = QGroupBox("3  En-route airports (EDTO 120 / 180 min; 60 min = not EDTO)")
         e3 = QVBoxLayout(g3)
         self.edto_in = QLineEdit()
         self.edto_in.setMaxLength(4)
         self.edto_in.setPlaceholderText("ICAO")
         self.edto_kind = QComboBox()
-        self.edto_kind.addItem("EDTO (120 min)", "EDTO")
-        self.edto_kind.addItem("60 min (not EDTO)", "60 MIN")
+        self._fill_kinds(self.edto_kind, "EDTO")
         self.edto_from, self.edto_to = QLineEdit(), QLineEdit()
         for w in (self.edto_from, self.edto_to):
             w.setPlaceholderText("HHMM")
@@ -914,7 +923,8 @@ class DispatchFlowPage(QWidget):
             ("Flight plan (AFP)", "Optional - paste the ATC flight plan to fill the flight.", g0),
             ("Flight", "Route, aircraft, times and captain.", g1),
             ("Destination alternates", "Window = arrival +/- 1 h.", g2),
-            ("En-route / EDTO airports", "EDTO = 120 min; 60 min = not EDTO. WX window in UTC (HHMM).", g3),
+            ("En-route / EDTO airports", "EDTO 120 min (180 min for approved aircraft); 60 min = not EDTO. WX window "
+                                         "in UTC (HHMM).", g3),
             ("TAF and NOTAM", "Each box takes all airports, in any order. The raw text is kept.", g4),
             ("Approaches", "Approach per airport - the chart minima used for the calculation.", g5),
             ("Review and calculate", "Check the flight, then press Calculate.", review),
@@ -1096,10 +1106,52 @@ class DispatchFlowPage(QWidget):
     def _reg_entered(self) -> bool:
         """Registration -> aircraft type from the Ops Specs fleet list (OM-A 2.3.3). True if the type changed."""
         i = self._fleet_index(self.reg.text().strip())
+        self._refresh_edto_choices()
         if i >= 0 and i != self.aircraft.currentIndex():
             self.aircraft.setCurrentIndex(i)
             return True
         return False
+
+    # ---- EDTO 120 / 180 min (operator 2026-12-06, OPR-EDTO180-001)
+    def _kind_choices(self) -> list[tuple[str, str]]:
+        """Step 3 types for the entered registration: EDTO 120 min, EDTO 180 min (approved registrations only) and
+        60 min (not EDTO)."""
+        from ...engine.edto_approval import edto_minutes_options
+        try:
+            mins = edto_minutes_options(self.services.repo.load_ruleset(), self.reg.text().strip())
+        except Exception:  # noqa: BLE001 - rules not loaded: 120 min only
+            mins = [120]
+        out = [("EDTO (120 min)", "EDTO")]
+        if 180 in mins:
+            out.append(("EDTO (180 min)", "EDTO 180"))
+        return out + [("60 min (not EDTO)", "60 MIN")]
+
+    def _fill_kinds(self, combo: QComboBox, want: str) -> None:
+        """(Re)fill a type drop-down; a 180 min choice the aircraft is not approved for stays visible, marked (the
+        EDTO check reports it) - never changed silently."""
+        want = _norm_kind(want)
+        items = self._kind_choices() if hasattr(self, "reg") else [("EDTO (120 min)", "EDTO"),
+                                                                   ("60 min (not EDTO)", "60 MIN")]
+        if want == "EDTO 180" and not any(d == want for _l, d in items):
+            items.insert(1, ("EDTO (180 min) - NOT approved for this aircraft", "EDTO 180"))
+        was = combo.blockSignals(True)
+        combo.clear()
+        for label, data in items:
+            combo.addItem(label, data)
+        combo.setCurrentIndex(max(combo.findData(want), 0))
+        combo.blockSignals(was)
+
+    def _refresh_edto_choices(self) -> None:
+        self._fill_kinds(self.edto_kind, self.edto_kind.currentData() or "EDTO")
+        for r in range(self.edto_table.rowCount()):
+            c = self.edto_table.cellWidget(r, 1)
+            if isinstance(c, QComboBox):
+                self._fill_kinds(c, c.currentData() or "EDTO")
+
+    def _edto_minutes(self) -> dict[str, int]:
+        """EDTO diversion time chosen per EDTO alternate (120 / 180)."""
+        return {icao: (180 if kind == "EDTO 180" else 120) for icao, kind, _f, _t in self._edto_rows(raw=True)
+                if kind.startswith("EDTO") and len(icao) == 4}
 
     @staticmethod
     def read_text_file(path: str) -> str:
@@ -1211,15 +1263,17 @@ class DispatchFlowPage(QWidget):
     def _alternates(self) -> list[str]:
         return [self.alt_list.item(i).text() for i in range(self.alt_list.count())]
 
-    def _edto_rows(self) -> list[tuple[str, str, str, str]]:
-        """Step 3 rows: (icao, type 'EDTO' or '60 MIN', WX from, WX to)."""
+    def _edto_rows(self, raw: bool = False) -> list[tuple[str, str, str, str]]:
+        """Step 3 rows: (icao, type 'EDTO' or '60 MIN', WX from, WX to). ``raw``: the type as chosen ('EDTO',
+        'EDTO 180' or '60 MIN')."""
         out = []
         for r in range(self.edto_table.rowCount()):
             cells = [self.edto_table.item(r, c).text().strip().upper() if self.edto_table.item(r, c) else ""
                      for c in range(4)]
             combo = self.edto_table.cellWidget(r, 1)
             kind = combo.currentData() if isinstance(combo, QComboBox) else cells[1]
-            out.append((cells[0], "60 MIN" if str(kind).startswith("60") else "EDTO", cells[2], cells[3]))
+            k = _norm_kind(kind)
+            out.append((cells[0], k if raw else ("60 MIN" if k == "60 MIN" else "EDTO"), cells[2], cells[3]))
         return out
 
     def _put_edto_row(self, r: int, icao: str, kind: str, frm: str, to: str) -> None:
@@ -1227,18 +1281,16 @@ class DispatchFlowPage(QWidget):
         2026-12-05) - e.g. a flight plan RALT airport that is a 60-min airport, not EDTO."""
         t = self.edto_table
         was = t.blockSignals(True)
-        for col, val in ((0, icao), (1, kind), (2, frm), (3, to)):
+        for col, val in ((0, icao), (1, _norm_kind(kind)), (2, frm), (3, to)):
             it = QTableWidgetItem(val)
             if col == 1:
                 it.setFlags(it.flags() & ~Qt.ItemFlag.ItemIsEditable)
             t.setItem(r, col, it)
         t.blockSignals(was)
         combo = QComboBox()
-        combo.addItem("EDTO (120 min)", "EDTO")
-        combo.addItem("60 min (not EDTO)", "60 MIN")
-        combo.setCurrentIndex(max(combo.findData("60 MIN" if str(kind).upper().startswith("60") else "EDTO"), 0))
-        combo.setToolTip("EDTO alternate (120 min) or 60-min en-route airport (not EDTO) - changes the minima and the "
-                         "TAF rules used for this airport.")
+        self._fill_kinds(combo, kind)
+        combo.setToolTip("EDTO alternate (120 min, or 180 min for approved aircraft) or 60-min en-route airport (not "
+                         "EDTO) - changes the minima, the TAF rules and the circle used for this airport.")
 
         def changed(_i: int, c: QComboBox = combo) -> None:
             for row in range(t.rowCount()):
@@ -1466,9 +1518,25 @@ class DispatchFlowPage(QWidget):
         out += [(e[0], e[1]) for e in self._edto_rows() if len(e[0]) == 4]
         return out
 
+    def _sync_map_minutes(self) -> None:
+        """EDTO Map EA circles: 180 min when an EDTO airport of the flight is planned with 180 min, else 120."""
+        m = self.main.page("EDTO Map") if hasattr(self.main, "page") else None
+        if m is not None and hasattr(m, "set_ea_minutes"):
+            m.set_ea_minutes(max(self._edto_minutes().values(), default=120))
+
+    def edto_search_minutes(self, replace: tuple = ()) -> int:
+        """EDTO circle for the suggestions: the time of the airports being replaced, else of the flight's EDTO
+        airports, else the type chosen in the add row (120 / 180)."""
+        mins = self._edto_minutes()
+        pick = [mins[i] for i in replace if i in mins] or list(mins.values())
+        if pick:
+            return max(pick)
+        return 180 if self.edto_kind.currentData() == "EDTO 180" else 120
+
     def _refresh_airports(self, select: Optional[tuple[str, int]] = None) -> None:
         """Approach table: one row per airport; keep current selections."""
         self._fit_lists()
+        self._sync_map_minutes()
         keep = {self.ap_table.item(r, 0).text() + self.ap_table.item(r, 1).text():
                 self.ap_table.cellWidget(r, 2).currentData() for r in range(self.ap_table.rowCount())}
         self.ap_table.setRowCount(0)
@@ -1694,6 +1762,7 @@ class DispatchFlowPage(QWidget):
                     etd=etd, eta=eta, std=etd, sta=eta, times_basis="STD/STA",
                     commander_category=self.captain.currentData() or "",
                     edto=bool(edto_alts), edto_alternates=edto_alts, edto_alternate_windows=windows,
+                    edto_alternate_minutes={k: v for k, v in self._edto_minutes().items() if k in edto_alts},
                     enroute_alternates=enr_alts, enroute_alternate_windows=enr_windows,
                     planned_approaches=planned, forecast_only=True)
         if len(fl.departure) != 4 or len(fl.destination) != 4:
@@ -1781,7 +1850,7 @@ class DispatchFlowPage(QWidget):
             "dest": self.dest.text().strip().upper(), "aircraft": self.aircraft.currentData() or "",
             "reg": self.reg.text().strip().upper(), "std": _from_qdt(self.std.dateTime()).isoformat(),
             "sta": _from_qdt(self.sta.dateTime()).isoformat(), "captain": self.captain.currentData() or "",
-            "alternates": self._alternates(), "enroute": [list(e) for e in self._edto_rows()],
+            "alternates": self._alternates(), "enroute": [list(e) for e in self._edto_rows(raw=True)],
             "briefing": self.wx.toPlainText(), "notams": self.notam_box.toPlainText(),
             "afp": self.afp.toPlainText(),
             "acks": {k: dict(v) for k, v in self.acks.items() if v},

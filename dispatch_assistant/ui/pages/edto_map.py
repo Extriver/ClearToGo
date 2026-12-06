@@ -9,6 +9,8 @@ bridged with a dashed line (edto_map/route.py). RALT airports get 120 min circle
 
 Radii (still air, ISA, OEI diversion speed):
   120 min - OM-A 10.5.2.3.4 Table 3 (rule OMA-10.5.2-01)
+  180 min - EA circles for aircraft approved for 180 min (operator 2026-12-06, OPR-EDTO180-001): OM-A Table 3 where
+            given, else the operator value in OPR-EDTO180-001 (unknown until entered - not drawn)
    60 min - FCOM maximum diversion distance table at the OM-A reference weight/speed (rules FCOM-<type>-LIM-01)
 """
 
@@ -334,7 +336,7 @@ class EdtoMapPage(QWidget):
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
         lay.addWidget(page_header("EDTO Map", "IA = intermediate airports (60 min circles), EA = extended airports "
-                                              "(120 min circles, drawn on top). Wheel = zoom, drag = pan, "
+                                              "(120 / 180 min circles, drawn on top). Wheel = zoom, drag = pan, "
                                               "double-click = fit."))
         self.input = QPlainTextEdit()
         self.input.setPlaceholderText("IA: LLBG LGAV EDDB\nEA: LLBG LGAV EDDB")
@@ -352,6 +354,13 @@ class EdtoMapPage(QWidget):
         self.fpl.textChanged.connect(self._redraw.start)
         self.type = QComboBox()
         self.type.addItems(["A320", "A330"])
+        # EA circle time: 120 min, or 180 min for the aircraft approved for it (operator 2026-12-06)
+        self.ea_min = QComboBox()
+        self.ea_min.addItem("EA 120 min", 120)
+        self.ea_min.addItem("EA 180 min", 180)
+        self.ea_min.setToolTip("Time of the EA circles. 180 min only for the aircraft approved for EDTO 180 (rule "
+                               "OPR-EDTO180-001); set from the flight's EDTO airports.")
+        self.ea_min.currentIndexChanged.connect(lambda _i: self.draw())
         draw = QPushButton("Draw")
         draw.setObjectName("Primary")
         draw.clicked.connect(self.draw)
@@ -370,7 +379,7 @@ class EdtoMapPage(QWidget):
         clear_route = QPushButton("Clear route")
         clear_route.clicked.connect(lambda: (self.fpl.clear(), self.draw()))
         lay.addLayout(hbox(self.input, self.fpl))
-        lay.addLayout(hbox(QLabel("Aircraft"), self.type, draw, from_flight, clear_route, self.nat_btn, None, fit,
+        lay.addLayout(hbox(QLabel("Aircraft"), self.type, self.ea_min, draw, from_flight, clear_route, self.nat_btn, None, fit,
                            export))
         self.info = QLabel("")
         self.info.setObjectName("Muted")
@@ -385,11 +394,21 @@ class EdtoMapPage(QWidget):
         fit.clicked.connect(self.canvas.fit)
         lay.addWidget(self.canvas, 1)
 
-    def radii(self, fam: str) -> dict[str, Optional[float]]:
+    def ea_minutes(self) -> int:
+        return int(self.ea_min.currentData() or 120)
+
+    def set_ea_minutes(self, minutes: int) -> None:
+        i = self.ea_min.findData(int(minutes))
+        if i >= 0 and i != self.ea_min.currentIndex():
+            self.ea_min.setCurrentIndex(i)
+
+    def radii(self, fam: str, ea_minutes: Optional[int] = None) -> dict[str, Optional[float]]:
+        """IA = 60 min distance; EA = EDTO distance for ``ea_minutes`` (default: the map's EA choice)."""
+        from ...engine.edto_approval import diversion_distance
         rules = self.services.repo.load_ruleset()
         r60 = rules.param(f"FCOM-{fam}-LIM-01", "edto_distance_60_nm")
-        r120 = ((rules.param("OMA-10.5.2-01", "max_diversion_distance_nm") or {}).get(fam) or {}).get("120")
-        return {"IA": r60, "EA": r120}
+        rea, _src = diversion_distance(rules, fam, int(ea_minutes or self.ea_minutes()))
+        return {"IA": r60, "EA": rea}
 
     def _route(self) -> tuple[list[RoutePoint], list[str], list[str]]:
         """Route points from the pasted FPL, extra EA airports (RALT) and messages."""
@@ -461,11 +480,15 @@ class EdtoMapPage(QWidget):
                 spec.kinds["EA"].append(icao)
         fam = self.type.currentText()
         radii = self.radii(fam)
+        ea_min = self.ea_minutes()
         msgs = list(spec.errors)
         circles, airports, seen = [], [], {}
         for kind in ("IA", "EA"):
             if spec.kinds[kind] and radii[kind] is None:
-                msgs.append(f"No {CIRCLE_TYPES[kind]} min distance configured for {fam} - {kind} circles not drawn.")
+                mins = ea_min if kind == "EA" else CIRCLE_TYPES[kind]
+                msgs.append(f"No {mins} min distance configured for {fam}"
+                            + (" (not in the OM-A - enter it in rule OPR-EDTO180-001)" if kind == "EA" and mins != 120
+                               else "") + f" - {kind} circles not drawn.")
                 continue
             for icao in spec.kinds[kind]:
                 pos = seen.get(icao) or airport_position(icao, self.services.repo)
@@ -483,7 +506,9 @@ class EdtoMapPage(QWidget):
                 airports.append({"icao": r.name, "lat": r.lat, "lon": r.lon})
         self.canvas.set_data(circles, airports, route)
         legend = [f"{fam}: IA 60 min = {radii['IA'] or '?'} NM (FCOM, OM-A reference weight/speed); "
-                  f"EA 120 min = {radii['EA'] or '?'} NM (OM-A 10.5.2.3.4). Still air, ISA - planning reference only."]
+                  f"EA {ea_min} min = {radii['EA'] or '?'} NM ("
+                  + ("OM-A 10.5.2.3.4" if ea_min == 120 else "OM-A Table 3 / OPR-EDTO180-001, operator 2026-12-06")
+                  + "). Still air, ISA - planning reference only."]
         if ralt:
             legend.append("EA circles include the flight plan en-route alternates (RALT): " + " ".join(ralt) + ".")
         self.info.setText("  ".join(route_msgs + legend + msgs))

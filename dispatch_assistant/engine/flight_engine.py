@@ -26,6 +26,7 @@ from ..core.models import (
 )
 from ..rules.rule import RuleSet
 from .airport_engine import assess_airport, oma_rules_missing_check
+from .edto_approval import R_EDTO180, approved_180, diversion_distance, max_diversion_min
 
 AirportLookup = Callable[[str], Optional[AirportInfo]]
 
@@ -252,6 +253,20 @@ def _check_edto(flight: Flight, aircraft: Optional[AircraftType], rules: RuleSet
             r.details.append(f"{reg} EDTO approved (Ops Specs 2.3.1).")
         thr = spec.get("edto_threshold_min", 60)
         mx = spec.get("edto_max_diversion_min")
+        src = "Ops Specs 2.3.1"
+        if reg in regs and approved_180(rules, reg):
+            # operator statement 2026-12-06: approved for 180 min, OM-A not yet updated (OPR-EDTO180-001)
+            mx, src = max_diversion_min(rules, fam, reg), f"operator statement, {R_EDTO180}"
+            r.rule_refs.append(R_EDTO180)
+            r.details.append(f"{reg} approved for EDTO {mx} min (operator statement 2026-12-06, {R_EDTO180} - OM-A "
+                             "not yet updated).")
+        chosen = {a.upper(): int(m) for a, m in flight.edto_alternate_minutes.items() if m}
+        over = sorted(a for a, m in chosen.items() if a in {x.upper() for x in flight.edto_alternates}
+                      and mx is not None and m > mx)
+        if over:
+            st.append(Status.INVALID)
+            r.reasons.append(f"EDTO alternate(s) {', '.join(over)} planned with a {max(chosen[a] for a in over)} min "
+                             f"circle - {reg or 'this aircraft'} is approved for {mx} min only ({src}).")
         planned = flight.edto_diversion_time_min
         if planned is None:
             st.append(Status.UNKNOWN)
@@ -260,17 +275,22 @@ def _check_edto(flight: Flight, aircraft: Optional[AircraftType], rules: RuleSet
         elif mx is not None and planned > mx:
             st.append(Status.INVALID)
             r.reasons.append(f"Planned diversion time {planned} min exceeds the approved maximum {mx} min "
-                             "(Ops Specs 2.3.1).")
+                             f"({src}).")
         else:
             st.append(Status.VALID)
             r.details.append(f"Planned diversion time {planned} min within approved {mx} min (threshold {thr} min)."
                              + (" Planned time does not exceed the threshold - EDTO rules may not apply."
                                 if planned <= thr else ""))
-        dist = (rules.param(R_EDTO_OPS, "max_diversion_distance_nm") or {}).get(fam, {}).get(str(mx))
         spd = (rules.param(R_EDTO_OPS, "diversion_speed_kt") or {}).get(fam)
-        if dist:
-            r.details.append(f"Area of operation: maximum diversion distance {dist} NM at {spd} kt OEI diversion speed "
-                             f"(OM-A 10.5.2.3.4, {mx} min).")
+        # distance of the circle each EDTO alternate is planned with (120 min unless 180 was chosen)
+        used = {chosen.get(a.upper(), 120) for a in flight.edto_alternates} or {120}
+        for m in sorted(used):
+            dist, dsrc = diversion_distance(rules, fam, m)
+            if dist:
+                r.details.append(f"Area of operation: maximum diversion distance {dist:.0f} NM at {spd} kt OEI "
+                                 f"diversion speed ({dsrc}).")
+            else:
+                r.details.append(f"Maximum diversion distance for {m} min unknown: {dsrc}.")
     no_window = [a for a in flight.edto_alternates if a.upper() not in flight.edto_alternate_windows]
     if no_window:
         st.append(Status.CONDITIONAL)

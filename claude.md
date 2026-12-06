@@ -33,7 +33,7 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   'Remember'; a refused link = 'trip kit link expired' popup. NOTAMs are never downloaded. Weather/NOTAMs are otherwise pasted by the dispatcher; airport minima are entered manually. Requests carry
   ICAO codes and a generic client name only. (4) Application updates: the installed application reads the release
   list of the public repo Extriver/Dispatch-releases (Velopack, `online/app_update.py`, rule OPR-UPD-001, operator
-  2026-12-04) at start / daily / 'Check for updates now' - no flight, weather or user data is sent. (5) The
+  2026-12-04) at start / every hour (2026-12-05) / 'Check for updates' - no flight, weather or user data is sent. (5) The
   OurAirports runway list (`online/runway_fetch.py`, rule OPR-RWY-001, operator 2026-12-05) on Settings > 'Import
   Runway Records' (or from a file). Reference runways (bundled `resources/runways.csv` or the imported
   `<data>/runways.csv`) are used only where no runways are entered, NOT VERIFIED, never stored, and wind on them is at

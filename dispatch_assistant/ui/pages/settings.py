@@ -136,7 +136,11 @@ class SettingsPage(QWidget):
         self.update_lbl = QLabel()
         self.update_lbl.setWordWrap(True)
         gul.addWidget(self.update_lbl)
-        self.update_btn = QPushButton("Check for updates now")
+        # operator 2026-12-05 (as in the SMS application): a newer version is installed at once - no question
+        self.update_btn = QPushButton("Check for updates")
+        self.update_btn.setObjectName("Primary")
+        self.update_btn.setToolTip("Checks for a newer version and, if there is one, installs it at once: a pop-up "
+                                   "shows the download and the application restarts. Your data is not changed.")
         self.update_btn.clicked.connect(self.check_updates)
         gul.addLayout(hbox(self.update_btn, None))
         lay.addWidget(gu)
@@ -330,7 +334,8 @@ class SettingsPage(QWidget):
         last = getattr(ctl, "last", None)
         frozen = getattr(sys, "frozen", False)
         self.update_lbl.setText((last.text if last else
-                                 ("Checked at start and once a day." if frozen else
+                                 ("Checked at start and every hour. 'Check for updates' installs a newer "
+                                  "version at once." if frozen else
                                   "This copy runs from the source code: it is updated with git, not by the installer."))
                                 + f" Releases: {RELEASES_REPO}")
         self.update_btn.setEnabled(frozen)

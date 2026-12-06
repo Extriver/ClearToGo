@@ -154,6 +154,7 @@ class EdtoSuggestDialog(QDialog):
         self._text = ""
         self.fetch = None
         self.added: list[str] = []
+        self.edto_minutes = 120  # EDTO circle used (180 for approved aircraft, OPR-EDTO180-001)
 
     # ---------------------------------------------------------------- compute
     def compute(self, fetcher=None) -> list[Suggestion]:
@@ -176,7 +177,7 @@ class EdtoSuggestDialog(QDialog):
             # operator 2026-11-29 (Q45c): destination alternates within the 120 min distance of the route,
             # nearest to the destination first
             m0 = flow.main.page("EDTO Map") if hasattr(flow.main, "page") else None
-            r120 = m0.radii(fam)["EA"] if m0 is not None and hasattr(m0, "radii") else None
+            r120 = m0.radii(fam, 120)["EA"] if m0 is not None and hasattr(m0, "radii") else None
             limit = int(rules.param(R_WXN, "dest_alt_max", 15) or 15)
             pos = airport_position(fl.destination, repo)
             route0, _rt = route_for(flow)
@@ -194,12 +195,18 @@ class EdtoSuggestDialog(QDialog):
         for kind in (k for k in ENROUTE_ROLES if k in self.roles):
             edto = kind == "EDTO"
             m = flow.main.page("EDTO Map") if hasattr(flow.main, "page") else None
-            radius = (m.radii(fam)["EA" if edto else "IA"] if m is not None and hasattr(m, "radii") else None)
-            mins = "120 min" if edto else "60 min"
+            # EDTO: 120 min, or 180 min for approved aircraft (operator 2026-12-06, OPR-EDTO180-001)
+            self.edto_minutes = (flow.edto_search_minutes(self.replace) if edto and hasattr(flow, "edto_search_minutes")
+                                 else 120)
+            radius = None
+            if m is not None and hasattr(m, "radii"):
+                radius = m.radii(fam, self.edto_minutes)["EA"] if edto else m.radii(fam)["IA"]
+            mins = f"{self.edto_minutes} min" if edto else "60 min"
             if not radius:
                 msgs.append(f"No {mins} distance configured for {fam or 'this aircraft'} "
-                            + ("(OM-A 10.5.2)" if edto else "(aircraft limitations)") + f" - no {TITLE[kind]} "
-                            "suggested.")
+                            + (("(OM-A 10.5.2)" if self.edto_minutes == 120 else "(not in the OM-A - enter it in "
+                                "rule OPR-EDTO180-001)") if edto else "(aircraft limitations)")
+                            + f" - no {TITLE[kind]} suggested.")
                 continue
             route, route_text = route_for(flow)
             limit = int(rules.param(R_WXN, "max_airports", 60) or 60)
@@ -281,7 +288,7 @@ class EdtoSuggestDialog(QDialog):
         gap_txt = "; ".join(f"{k}: " + ", ".join(f"{a:.0f}-{b:.0f} NM" for a, b in v) for k, v in self.gaps.items())
         rel = (f"Shown: {len(self.relevant)} relevant of {len(self.checked)} checked - usable (VALID / CONDITIONAL) "
                "or with only the approach missing"
-               + (f", whose {'60' if '60 MIN' in self.roles else '120'} min circle covers the gap left in the route ({gap_txt} from departure), checked in "
+               + (f", whose {'60' if '60 MIN' in self.roles else getattr(self, 'edto_minutes', 120)} min circle covers the gap left in the route ({gap_txt} from departure), checked in "
                   "the WX window of the airport they replace" if self.gaps else "")
                + (". Best first (whole gap covered first)." if self.gaps else f". Best first, at most {limit_show} each.")
                if self.relevant else
@@ -324,7 +331,8 @@ class EdtoSuggestDialog(QDialog):
     def add_selected(self) -> list[str]:
         rows = sorted({i.row() for i in self.table.selectedIndexes()})
         chosen = [self.suggestions[r] for r in rows if r < len(self.suggestions)]
-        self.added = add_to_flow(self.flow, chosen, self.fetch, self.replace_alt, self.replace)
+        self.added = add_to_flow(self.flow, chosen, self.fetch, self.replace_alt, self.replace,
+                                 edto_kind="EDTO 180" if getattr(self, "edto_minutes", 120) == 180 else "EDTO")
         if self.added:
             self.accept()
         return self.added
@@ -352,7 +360,7 @@ def _replace_alternate(flow, old: str, new: str) -> bool:
 
 
 def add_to_flow(flow, chosen: list[Suggestion], fetch, replace_alt: tuple[str, ...] = (),
-                replace: tuple[str, ...] = ()) -> list[str]:
+                replace: tuple[str, ...] = (), edto_kind: str = "EDTO") -> list[str]:
     """Put the chosen airports in the flight (operator 2026-11-29: 'replace the existing one'):
     - EDTO: takes over the row of the failed airport it replaces (its WX window is kept - the suggestion was checked
       in it); a second choice for the same airport, or one replacing nothing, is added as a new row (empty window);
@@ -387,7 +395,8 @@ def add_to_flow(flow, chosen: list[Suggestion], fetch, replace_alt: tuple[str, .
                 note = f" (replaces {old}, its WX window kept)"
                 have.discard(old)
             else:
-                flow.edto_kind.setCurrentIndex(max(flow.edto_kind.findData(s.candidate.role), 0))
+                want = edto_kind if s.candidate.role == "EDTO" else s.candidate.role
+                flow.edto_kind.setCurrentIndex(max(flow.edto_kind.findData(want), 0))
                 flow.edto_in.setText(icao)
                 flow.edto_from.clear()
                 flow.edto_to.clear()

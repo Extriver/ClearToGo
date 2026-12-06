@@ -163,7 +163,7 @@ class DashboardPage(QWidget):
         self.t_new.clicked.connect(self._new_flight)
         self.t_continue = ActionTile("flight", "Continue last flight", "No saved flight yet")
         self.t_continue.clicked.connect(self._continue)
-        self.t_map = ActionTile("map", "EDTO Map", "Route and 120 min areas")
+        self.t_map = ActionTile("map", "EDTO Map", "Route and EDTO areas")
         self.t_map.clicked.connect(lambda: self.main.navigate("EDTO Map"))
         self.t_minima = ActionTile("minima", "Approach minima", "Published minima per airport")
         self.t_minima.clicked.connect(lambda: self.main.navigate("Approach Minima"))

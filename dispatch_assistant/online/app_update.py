@@ -1,7 +1,8 @@
 """Application updates from the public releases repository (operator decision 2026-12-04, rule OPR-UPD-001).
 
-The installed application (Velopack installer) asks GitHub once a day, and on 'Check for updates now', whether a
-newer version is published at RELEASES_REPO, and installs it when the dispatcher agrees. The request carries no
+The installed application (Velopack installer) asks GitHub at start and every hour, and on 'Check for updates', whether a
+newer version is published at RELEASES_REPO. 'Check for updates' installs a newer version at once (operator
+2026-12-05, as in the SMS application): a pop-up shows the download, then the application restarts. The request carries no
 flight, weather or user data - only the release list of the public repository is read. Running from the source code
 (development computer) there is nothing to update: updates come with git.
 """
@@ -13,7 +14,7 @@ from dataclasses import dataclass
 from typing import Any, Callable, Optional
 
 RELEASES_REPO = "https://github.com/Extriver/Dispatch-releases"
-CHECK_EVERY_H = 24
+CHECK_EVERY_H = 1  # operator 2026-12-05: every hour (was once a day)
 
 
 @dataclass
@@ -74,15 +75,30 @@ def check(factory: Optional[Callable] = None) -> UpdateCheck:
     return out
 
 
-def download_and_restart(result: UpdateCheck, progress: Optional[Callable[[int], None]] = None,
-                         factory: Optional[Callable] = None) -> str:
-    """Download the update and restart into it. Returns an error text ("" = the application is restarting)."""
+def download(result: UpdateCheck, progress: Optional[Callable[[int], None]] = None,
+             factory: Optional[Callable] = None):
+    """Download the update. Returns (manager, error text); error "" = downloaded, ready to install."""
     if not result.installed or result.info is None:
-        return "No update to install."
+        return None, "No update to install."
     try:
         um = _manager(factory)
         um.download_updates(result.info, progress)
-        um.apply_updates_and_restart(result.info)
+    except Exception as exc:  # noqa: BLE001
+        return None, f"The update could not be downloaded: {str(exc)[:300] or type(exc).__name__}"
+    return um, ""
+
+
+def apply_and_restart(manager, result: UpdateCheck) -> str:
+    """Install the downloaded update and restart into it. Returns an error text ("" = restarting)."""
+    try:
+        manager.apply_updates_and_restart(result.info)
     except Exception as exc:  # noqa: BLE001
         return f"The update could not be installed: {str(exc)[:300] or type(exc).__name__}"
     return ""
+
+
+def download_and_restart(result: UpdateCheck, progress: Optional[Callable[[int], None]] = None,
+                         factory: Optional[Callable] = None) -> str:
+    """Download the update and restart into it. Returns an error text ("" = the application is restarting)."""
+    um, err = download(result, progress, factory)
+    return err or apply_and_restart(um, result)

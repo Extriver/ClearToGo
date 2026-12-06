@@ -235,27 +235,87 @@ def test_update_check_results():
     assert app_update.download_and_restart(res, factory=lambda: m) == "" and m.applied
 
 
-def test_update_button_in_status_bar(qapp, tmp_path):
-    from PySide6.QtWidgets import QMainWindow
+def _wait(qapp, cond, n=200):
+    import time
+    for _ in range(n):
+        qapp.processEvents()
+        if cond():
+            return True
+        time.sleep(0.01)
+    return cond()
+
+
+def _controller(win, info, applied, fail_download=""):
     from dispatch_assistant.online import app_update
     from dispatch_assistant.ui.updates import UpdateController
+    m = _FakeManager(info)
+
+    def downloader(r, progress):
+        progress(50)
+        return (None, fail_download) if fail_download else (m, "")
+    return UpdateController(win, checker=lambda: app_update.check(lambda: _FakeManager(info)),
+                            downloader=downloader, applier=lambda mgr, r: applied.append(r.available) or "")
+
+
+def test_update_button_in_status_bar(qapp, monkeypatch):
+    from PySide6.QtWidgets import QMainWindow
+    from dispatch_assistant.ui import updates
+    monkeypatch.setattr(updates, "AUTO_INSTALL_SECONDS", 0)
     win = QMainWindow()
-    installed = []
-    ctl = UpdateController(win, checker=lambda: app_update.check(lambda: _FakeManager(_Info())),
-                           installer=lambda r: installed.append(r.available) or "")
-    ctl.check(manual=False, wait=True)
+    applied = []
+    ctl = _controller(win, _Info(), applied)
+    ctl.check(manual=False, wait=True)  # automatic check: only the status bar button, nothing installed
     qapp.processEvents()
-    assert not ctl.button.isHidden() and ctl.button.text() == "Update to 1.0.9"
-    ctl.install(confirm=False)
-    for _ in range(50):
-        qapp.processEvents()
-        if installed:
-            break
-    assert installed == ["1.0.9"]
-    ctl2 = UpdateController(win, checker=lambda: app_update.check(lambda: _FakeManager(None)))
+    assert not ctl.button.isHidden() and ctl.button.text() == "Update to 1.0.9" and applied == []
+    ctl.button.click()  # no question: the pop-up opens and installs
+    assert _wait(qapp, lambda: applied == ["1.0.9"])
+    ctl2 = _controller(win, None, [])
     ctl2.check(manual=False, wait=True)
     qapp.processEvents()
     assert ctl2.button.isHidden()
+
+
+def test_check_for_updates_installs_at_once_without_question(qapp, monkeypatch):
+    """Operator 2026-12-05 (as in the SMS application): Settings > 'Check for updates' with a newer version -> an
+    'Updating' pop-up downloads, counts down and restarts; no question is asked."""
+    from PySide6.QtWidgets import QMainWindow, QMessageBox
+    from dispatch_assistant.ui import updates
+    monkeypatch.setattr(QMessageBox, "question", lambda *a, **k: pytest.fail("must not ask"))
+    infos = []
+    monkeypatch.setattr(QMessageBox, "information", lambda *a, **k: infos.append(a[2]))
+    win = QMainWindow()
+    applied = []
+    ctl = _controller(win, _Info(), applied)
+    ctl.check(manual=True, wait=True)
+    assert _wait(qapp, lambda: ctl.dialog is not None)
+    dlg = ctl.dialog
+    assert dlg.isVisible() and dlg.windowTitle() == "Updating Dispatch Assistant"
+    assert _wait(qapp, lambda: "restarting in" in dlg.msg.text())  # countdown after the download
+    assert dlg.bar.value() == 100 and applied == [] and dlg.close_btn.isHidden()
+    assert _wait(qapp, lambda: applied == ["1.0.9"], n=600)
+    assert infos == []
+    # up to date: a message, no pop-up
+    ctl2 = _controller(win, None, [])
+    ctl2.check(manual=True, wait=True)
+    qapp.processEvents()
+    assert ctl2.dialog is None and infos and "Up to date" in infos[-1]
+    # failed download: the pop-up says so and can be closed; nothing installed
+    monkeypatch.setattr(updates, "AUTO_INSTALL_SECONDS", 0)
+    bad = []
+    ctl3 = _controller(win, _Info(), bad, fail_download="The update could not be downloaded: no internet")
+    ctl3.check(manual=True, wait=True)
+    assert _wait(qapp, lambda: ctl3.dialog is not None and not ctl3.dialog.close_btn.isHidden())
+    assert "no internet" in ctl3.dialog.msg.text() and bad == []
+    ctl3.dialog.close_btn.click()
+
+
+def test_settings_check_for_updates_button(qapp, tmp_path):
+    from dispatch_assistant.ui.main_window import MainWindow
+    from dispatch_assistant.ui.services import Services
+    win = MainWindow(Services(tmp_path / "u.db"))
+    page = next(p for p in win.pages if type(p).__name__ == "SettingsPage")
+    assert page.update_btn.text() == "Check for updates"
+    win.close()
 
 
 @pytest.fixture

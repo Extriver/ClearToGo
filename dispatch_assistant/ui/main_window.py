@@ -260,7 +260,7 @@ class MainWindow(QMainWindow):
         self._timer = QTimer(self)
         self._timer.timeout.connect(self._tick)
         self._timer.start(1000)
-        # installed application: update check at start and once a day (OPR-UPD-001)
+        # installed application: update check at start and every hour (OPR-UPD-001)
         from .updates import UpdateController
         self.updates = UpdateController(self)
         if getattr(sys, "frozen", False):

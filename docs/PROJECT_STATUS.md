@@ -594,13 +594,37 @@ See git history and `docs/ARCHITECTURE.md`.
     airport...". A chosen airport takes the failed row with its WX window.
   - One window shows either EDTO or 60-min suggestions, never both. If both kinds fail, EDTO comes first.
 
+### EDTO 180 min for 4X-ABI, 4X-BAK, 4X-BAL (operator statement 2026-12-06)
+- The OM-A is not updated yet, so the approval is held in the operator rule **OPR-EDTO180-001** (DRAFT), which lists
+  the registrations. Engine helper: `engine/edto_approval.py`.
+- **Step 3 choices.** For these aircraft step 3 offers "EDTO (120 min)", "EDTO (180 min)" and "60 min (not EDTO)";
+  every other aircraft offers 120 and 60 only.
+  - The choice follows the registration.
+  - A 180 row on an aircraft that is not approved stays visible, marked "NOT approved", and the EDTO check makes it
+    INVALID.
+- **Checks.** The EDTO check accepts a planned diversion time up to 180 min for these aircraft. It shows the distance
+  of the circle each alternate uses. Alternate weather minima and validity are unchanged (the same for 120 and 180).
+- **Map and suggestions.** The EDTO Map has an "EA 120 / 180 min" choice, set from the flight's EDTO airports.
+  'Suggest EDTO airports' uses the 180 min circle when the airports concerned are 180.
+- **Distances.**
+  - A320, 180 min: 1,246 NM (OM-A 10.5.2 Table 3).
+  - **A330, 180 min: not in the OM-A, so unknown** until the operator enters it in OPR-EDTO180-001 (register Q50).
+    Until then there is no circle and no suggestion radius.
+- **OM-A rules unchanged.** `oma_rev41.py` is unchanged, so no new OM-A pack is needed.
+
 ### Installed application for work computers (operator 2026-12-04)
 - **Installer and updates.** A push to main runs `.github/workflows/release.yml`, which tests, builds
   (`packaging/build.ps1`: PyInstaller + Velopack) and publishes to the PUBLIC repo Extriver/Dispatch-releases.
   - Version 1.0.<commits>. The app installs per user to `%LOCALAPPDATA%\DispatchAssistantApp`; its data stays in
     `%LOCALAPPDATA%\DispatchAssistant`.
-  - Update check at start, once a day and on demand (Settings > Updates), with "Update to x.y.z" in the status bar
+  - Update check at start, every hour (operator 2026-12-05) and on demand (Settings > Updates), with "Update to x.y.z" in the status bar
     (rule OPR-UPD-001, network exception 4).
+  - **Settings > 'Check for updates'** (operator 2026-12-05, same logic as the SMS application) installs a newer
+    version at once, with no question.
+    - An "Updating Dispatch Assistant" pop-up shows the download, counts down 3 s, then installs and restarts.
+    - The status bar button does the same.
+    - A failed download or install is shown in the pop-up; the application stays usable.
+    - Automatic checks only show the status bar button. Unlike the SMS app, they do not force the update.
 - **No OM-A in the installer.** `rules/oma_rev41.py` is excluded, and the release gate `packaging/check_no_oma.py`
   refuses a build that contains OM-A rule text, a PDF or a database.
   - The OM-A rules come from an imported **OM-A rules pack** (`rules/oma_pack.py`, JSON). Packs are checked and accept

@@ -50,9 +50,25 @@ class EdtoPage(QWidget):
                      f"<td>{spec.get('edto_threshold_min', '-')} min</td><td>{mx or '-'} min</td>"
                      f"<td>{(dist.get(fam) or {}).get(str(mx), '-')} NM</td><td>{spd.get(fam, '-')} kt</td>"
                      f"<td>{wt.get(fam, '-')} kg</td><td>{'yes' if spec.get('lvo_approach') else 'NO'}</td></tr>")
+        # operator statement 2026-12-06: EDTO 180 min for some registrations, OM-A not yet updated (OPR-EDTO180-001)
+        from ...engine.edto_approval import R_EDTO180, diversion_distance
+        regs180 = p(R_EDTO180, "registrations", []) or []
+        if regs180:
+            for fam in ("A320", "A330"):
+                spec = p("OMA-2.3.1-01", fam, {}) or {}
+                mine = [r for r in regs180 if r in spec.get("edto_registrations", []) or
+                        r in (p("OMA-2.3.3-01", fam, []) or [])]
+                if not mine:
+                    continue
+                d180, _src180 = diversion_distance(self.services.repo.load_ruleset(), fam, 180)
+                h.append(f"<tr><td>{fam}</td><td>{escape(', '.join(mine))}</td>"
+                         f"<td>{spec.get('edto_threshold_min', '-')} min</td><td>180 min (and 120)</td>"
+                         f"<td>{f'{d180:.0f} NM' if d180 else 'unknown'}</td><td>{spd.get(fam, '-')} kt</td>"
+                         f"<td>{wt.get(fam, '-')} kg</td><td>{'yes' if spec.get('lvo_approach') else 'NO'}</td></tr>")
         h.append("</table><p style='color:var(--muted);'>" + status("OMA-2.3.1-01") + "; " + status("OMA-10.5.2-01") +
-                 ". OM-A 10.5.2.1 also lists an A320 180-minute entry; the Ops Specs and 10.5.1.4.1 give 120 min, "
-                 "which the app applies (operator 2026-11-17: EDTO 120 min only for now, no 180).</p>")
+                 "; " + status(R_EDTO180) + ". 180 min rows: operator statement 2026-12-06 - the OM-A (Ops Specs, "
+                 "10.5.2) is not updated yet, so 120 min stays available for these aircraft. A 180 min distance not "
+                 "given in OM-A 10.5.2 Table 3 is 'unknown' until entered in rule " + R_EDTO180 + ".</p>")
 
         prec = p("OMA-10.5.1.7-01", "precision", {}) or {}
         npa = p("OMA-10.5.1.7-01", "npa_circling", {}) or {}
