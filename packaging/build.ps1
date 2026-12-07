@@ -26,6 +26,16 @@ if (-not $SkipTests) {
 
 # version of the installed application (not committed)
 Set-Content -Path cleartogo\_build.py -Encoding utf8 -Value "VERSION = `"$Version`""
+# Read-only access code for the license key list (rule OPR-LIC-001): written into the compiled program only, from the
+# environment (release workflow: secret KEYLIST_TOKEN); the source file is put back afterwards. Never committed.
+$tokenFile = 'cleartogo\online\keylist_token.py'
+$tokenSource = [IO.File]::ReadAllText((Join-Path $root $tokenFile))
+if ($env:KEYLIST_TOKEN) {
+    if ($env:KEYLIST_TOKEN -notmatch '^[A-Za-z0-9_]+$') { throw 'KEYLIST_TOKEN has unexpected characters' }
+    [IO.File]::WriteAllText((Join-Path $root $tokenFile), $tokenSource.Replace('TOKEN = ""', "TOKEN = `"$env:KEYLIST_TOKEN`""))
+} else {
+    Write-Warning 'KEYLIST_TOKEN not set: this build cannot read the key list (it will not open with a license key).'
+}
 $dist = 'build\dist\ClearToGo'
 $report = 'build\nuitka-report.xml'
 try {
@@ -48,6 +58,7 @@ try {
     if ($LASTEXITCODE -ne 0) { throw 'Nuitka failed' }
 } finally {
     Remove-Item cleartogo\_build.py -ErrorAction SilentlyContinue
+    [IO.File]::WriteAllText((Join-Path $root $tokenFile), $tokenSource)
 }
 if (Test-Path $dist) { Remove-Item -Recurse -Force $dist }
 New-Item -ItemType Directory -Force 'build\dist' | Out-Null

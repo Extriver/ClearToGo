@@ -177,6 +177,17 @@ def _phase1_rules() -> list[Rule]:
              logic_ref="online.app_update / ui.updates",
              parameters={"releases_repo": "https://github.com/Extriver/ClearToGo-releases", "check_every_h": 1},
              verification_status=V.DRAFT, severity=Sev.INFO),
+        Rule("OPR-LIC-001", "License key list - a key works only while the supplier lists it",
+             "Operator decision 2026-12-07: the installed application reads the signed list of valid license keys "
+             "(fingerprints only, no names) from the supplier's private repository at start and every hour, with a "
+             "read-only access code. A revoked, deleted or expired key closes the application and asks for a new key. "
+             "Without a connection the last list is used for 7 days, then 'Try again' (the key is never asked for "
+             "again because of a missing connection). Only the list is downloaded; no flight, weather or user data is "
+             "sent.",
+             Src.DISPATCHER, "System", source_document="Operator decision (dispatcher, 2026-12-07)",
+             logic_ref="online.keylist / ui.license_dialog",
+             parameters={"check_every_h": 1, "offline_days": 7},
+             verification_status=V.DRAFT, severity=Sev.INFO),
         Rule("OPR-RWY-001", "Runway reference list - OurAirports (where no runways are entered)",
              "Operator decision 2026-12-05: where the airport database has no runways, the runways of the "
              "OurAirports list (public domain; true heading, length, width) are used, marked NOT VERIFIED and never "

@@ -61,8 +61,46 @@ def self_test(out: str) -> int:
         QApplication.instance() or QApplication([])
         return "Qt and all windows import"
 
+    def key_list():
+        """The key list protection works in the compiled program (2026-12-07; throwaway signing key, no network)."""
+        import json
+        import os
+        import tempfile
+        from datetime import date, datetime, timedelta, timezone
+        from pathlib import Path
+        from cryptography.hazmat.primitives import serialization
+        from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
+        from cleartogo import licensing
+        from cleartogo.online import keylist, keylist_token
+        if os.environ.get("KEYLIST_TOKEN") and not keylist_token.TOKEN:
+            raise AssertionError("the key list access code is not in the build")
+        priv = Ed25519PrivateKey.generate()
+        pub = licensing._b64e(priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
+        key = licensing.sign(licensing.License("SELFTEST", "Self test", date(2026, 1, 1), date(2026, 6, 30)), priv)
+
+        def lst(when, *keys):
+            data = licensing._b64e(json.dumps({"v": 1, "p": "ClearToGo", "published": when.strftime("%Y-%m-%dT%H:%M:%SZ"),
+                                               "keys": [keylist.fingerprint(k) for k in keys]}).encode())
+            return f"CTGL1.{data}.{licensing._b64e(priv.sign(f'CTGL1.{data}'.encode()))}"
+        t0 = datetime(2026, 5, 1, tzinfo=timezone.utc)
+        saved = keylist.download
+        try:
+            with tempfile.TemporaryDirectory() as d:
+                keylist.download = lambda: (lst(t0, key), t0)
+                assert keylist.check(key, Path(d), t0, pub).result == keylist.LISTED
+                keylist.download = lambda: (lst(t0, key), datetime(2026, 8, 1, tzinfo=timezone.utc))
+                assert keylist.check(key, Path(d), t0, pub).result == keylist.NOT_LISTED  # expired by server time
+                keylist.download = lambda: (_ for _ in ()).throw(OSError("offline"))
+                assert keylist.check(key, Path(d), t0 - timedelta(days=30), pub).result == keylist.UNAVAILABLE  # clock back
+                keylist.download = lambda: (lst(t0 + timedelta(hours=1)), t0)
+                assert keylist.check(key, Path(d), t0, pub).result == keylist.NOT_LISTED  # revoked
+        finally:
+            keylist.download = saved
+        return "listed / expired by server time / clock set back / revoked all handled" + (
+            "; access code built in" if keylist_token.TOKEN else "; no access code (local build)")
+
     for name, fn in (("pdf", pdf), ("license", license_check), ("database", database), ("no OM-A", oma_absent),
-                     ("qt", qt)):
+                     ("key list", key_list), ("qt", qt)):
         step(name, fn)
     lines.append("SELF-TEST OK" if ok else "SELF-TEST FAILED")
     with open(out, "w", encoding="utf-8") as f:

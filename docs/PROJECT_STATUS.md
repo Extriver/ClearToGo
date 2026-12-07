@@ -609,9 +609,26 @@ See git history and `docs/ARCHITECTURE.md`.
   License shows the status, "Enter license key..." and "Copy computer code". A warning appears 30 days before expiry.
 - An internal key "ISRAIR (internal use)" (no expiry, any computer) is in the keys folder for the operator's own
   computers.
-- **Not done yet:** private update delivery for customers (the releases repo is private, so no auto-updates); harder
-  code protection (Nuitka); moving the remaining ISRAIR-specific operator rules into packs; protection against
-  setting the computer clock back.
+- **Not done yet:** private update delivery for customers (the releases repo is private, so no auto-updates).
+  Done since: code protection (Nuitka), operator data into packs, key list + clock protection (2026-12-07).
+
+### License key list: revoked keys stop working (operator 2026-12-07, rule OPR-LIC-001)
+- **A key works only while the License Manager lists it.** The License Manager publishes a signed list of the valid
+  keys (fingerprints only, no customer names) to the PRIVATE repository `Extriver/license-lists`
+  (`cleartogo/keylist.txt`) after every issue, renewal, revocation or deletion, or with "Publish key lists".
+- **ClearToGo reads it** at start and every hour (`online/keylist.py`, network exception 6) with a read-only access
+  code built into the release only (secret `KEYLIST_TOKEN`; `online/keylist_token.py` stays empty in git).
+  - Revoked, deleted or expired: ClearToGo closes (within about an hour if it is open) and asks for a new key.
+  - No connection: the last list works for 7 days, then a "Verifying the license" window with 'Try again' (the key is
+    never asked for again because of a missing connection). That window also installs a newer version if there is one.
+  - Never downloaded (first start offline): the same window.
+  - A new key entered in the license window is checked against the list before it is saved.
+- **Security (audit 2026-12-07, as in OCC Hub):** the computer clock cannot revive an expired key (GitHub's time is used
+  online), and the offline days cannot be extended by editing files (state sealed for the computer, kept in every key
+  backup folder, newest wins; a clock set back more than 1 h is refused offline).
+- **Before the next release (operator):** add the secret `KEYLIST_TOKEN` to `Extriver/ClearToGo` (the same read-only
+  token as OCC Hub) and press License Manager > "Publish key lists" once. The release stops without them. The work
+  computers need internet at the first start of that version.
 
 ### No operator information in the installer (operator 2026-12-07)
 - The installer is sold to other operators, so the program carries **no operator name, flight numbers,

@@ -8,7 +8,7 @@ from pathlib import Path
 
 from PySide6.QtCore import Qt
 from PySide6.QtGui import QGuiApplication, QIcon
-from PySide6.QtWidgets import QApplication, QMessageBox
+from PySide6.QtWidgets import QApplication, QDialog, QMessageBox
 
 from .. import APP_NAME
 from .main_window import MainWindow
@@ -127,7 +127,7 @@ def _excepthook(exc_type, exc, tb):  # pragma: no cover - UI safety net
                              "An unexpected error occurred. The operation was not completed.\n\n" + text[-2000:])
 
 
-def license_gate(dialog_factory=None):
+def license_gate(dialog_factory=None, verify_factory=None):
     """The installed application opens only with a valid license key (operator 2026-12-06, ``licensing``). Returns the
     license status, or None when there is no valid key and the user closed the license window."""
     from .. import licensing
@@ -136,9 +136,23 @@ def license_gate(dialog_factory=None):
         return licensing.LicenseStatus(True, "Running from the source code - no license needed.")
     licensing.BACKUP_DIRS = licensing.default_backup_dirs()  # key kept per computer, not only per profile (2026-12-07)
     st = licensing.installed_status(data_dir())
+    from .license_dialog import LicenseDialog, VerifyDialog
     if st.valid:
-        return st
-    from .license_dialog import LicenseDialog
+        # The saved key is kept across updates; it must still be in the License Manager's list (2026-12-07).
+        from ..online import keylist
+        key = licensing.installed_key(data_dir())
+        kl = keylist.check(key, data_dir())
+        if kl.result == keylist.LISTED:
+            return st
+        if kl.result == keylist.UNAVAILABLE:  # no connection: 'Try again', never 'enter the key'
+            dlg = (verify_factory or VerifyDialog)(data_dir(), key, kl.reason)
+            res = dlg.exec()
+            if res == QDialog.DialogCode.Accepted:
+                return st
+            if res != VerifyDialog.NOT_LISTED:  # quit
+                return None
+            kl = dlg.last
+        st = licensing.LicenseStatus(False, kl.reason)  # revoked, deleted or expired: a new key is needed
     dlg = (dialog_factory or LicenseDialog)(data_dir(), reason=st.reason, startup=True)
     if dlg.exec() == LicenseDialog.DialogCode.Accepted and dlg.status is not None and dlg.status.valid:
         return dlg.status
@@ -190,6 +204,11 @@ def run(argv: list[str] | None = None) -> int:
         QMessageBox.critical(None, f"{APP_NAME} cannot start", startup_error_text(exc))
         return 1
     win.show()
+    from .. import licensing
+    if licensing.required():
+        from ..config import data_dir
+        from .license_dialog import LicenseWatch
+        win._license_watch = LicenseWatch(win, data_dir())
     if lic.warn:
         win.statusBar().showMessage(lic.text, 0)
     if restored:

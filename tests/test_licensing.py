@@ -104,8 +104,13 @@ def test_startup_gate(keys, tmp_path, monkeypatch):
         def exec(self):
             return 0
     assert ui_app.license_gate(Quit) is None and "No license key" in shown[-1]
-    licensing.install(_key(priv), tmp_path)
-    assert ui_app.license_gate(Quit).valid and len(shown) == 1  # valid key: no window
+    k = _key(priv)
+    licensing.install(k, tmp_path)
+    from cleartogo.online import keylist
+    from tests.test_keylist import signed_list
+    from datetime import datetime, timezone
+    monkeypatch.setattr(keylist, "download", lambda: (signed_list(priv, datetime.now(timezone.utc), k), None))
+    assert ui_app.license_gate(Quit).valid and len(shown) == 1  # valid, listed key: no window
 
 
 def test_settings_license_group(keys, tmp_path, monkeypatch):

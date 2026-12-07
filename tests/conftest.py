@@ -53,6 +53,11 @@ def _no_network(monkeypatch):
     from cleartogo.online import runway_fetch
     monkeypatch.setattr(runway_fetch, "fetch_runways",
                         lambda *a, **k: runway_fetch.RunwayFetch(source="offline", errors=["network disabled in tests"]))
+    from cleartogo.online import keylist
+
+    def keylist_offline():
+        raise OSError("network disabled in tests")
+    monkeypatch.setattr(keylist, "download", keylist_offline)
 
 
 @pytest.fixture(autouse=True)
