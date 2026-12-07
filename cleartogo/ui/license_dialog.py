@@ -52,6 +52,8 @@ class LicenseDialog(QDialog):
         btns.addWidget(self.activate_btn)
         btns.addWidget(close)
         lay.addLayout(btns)
+        if startup:  # an older version may not read the key list at all: look for a newer one here too (2026-12-07)
+            QTimer.singleShot(500, lambda: install_newer_version(self.msg))
 
     def activate(self, text: Optional[str] = None) -> bool:
         text = text if text is not None else self.key.toPlainText()
@@ -61,6 +63,8 @@ class LicenseDialog(QDialog):
             kl = keylist.check(text, self.data)
             if kl.result != keylist.LISTED:
                 st = licensing.LicenseStatus(False, kl.reason, st.license)
+            if kl.result == keylist.UNAVAILABLE:  # list not readable (e.g. a replaced access code): newer version?
+                install_newer_version(self.msg)
         if st.valid:
             st = licensing.install(text, self.data)
         self.status = st
@@ -120,15 +124,21 @@ class VerifyDialog(QDialog):
         return False
 
     def install_newer_version(self) -> None:
-        from ..online import app_update
-        res = app_update.check()
-        if not res.available:
-            return
-        self.msg.setText(f"A newer ClearToGo version ({res.available}) was found - installing it and restarting...")
-        QApplication.processEvents()
-        err = app_update.download_and_restart(res)
-        if err:
-            self.msg.setText(err)
+        install_newer_version(self.msg)
+
+
+def install_newer_version(msg: QLabel) -> None:
+    """Install a newer ClearToGo version at once, if there is one (installed program only), and restart. Used by the
+    license windows, which open before the main window where updates are normally installed."""
+    from ..online import app_update
+    res = app_update.check()
+    if not res.available:
+        return
+    msg.setText(f"A newer ClearToGo version ({res.available}) was found - installing it and restarting...")
+    QApplication.processEvents()
+    err = app_update.download_and_restart(res)
+    if err:
+        msg.setText(err)
 
 
 class LicenseWatch(QObject):
