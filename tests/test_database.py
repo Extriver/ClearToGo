@@ -95,7 +95,14 @@ def test_sync_supersedes_demo_rules_but_keeps_operator_edits(tmp_path):
     assert not rules["DEMO-RFF-001"].is_active
     assert rules["DEMO-WX-007"].verification_status == VerificationStatus.DEMO  # operator edit preserved
     assert rules["OMA-10.1.7.4-01"].verification_status == VerificationStatus.DRAFT
-    assert r.rule_history("DEMO-RFF-001")[0].reason == "Superseded by OM-A Rev 41 rule(s)"
+    assert r.rule_history("DEMO-RFF-001")[0].reason == "Superseded by OM-A rule(s)"
+    # Databases from before 2026-12-07 hold the older automatic text (with the OM-A revision): still not an operator
+    # edit, so the built-in definition keeps being updated.
+    with r.db.session() as s:
+        s.add(RuleHistoryRow(rule_id="DEMO-RFF-001", changed_at=datetime.now(timezone.utc), change_type="MODIFIED",
+                             reason="Superseded by OM-A Rev 41 rule(s)"))
+        assert not r._edited_by_operator(s, "DEMO-RFF-001")
+        assert r._edited_by_operator(s, "DEMO-WX-007")
 
 
 def test_save_and_list_assessment(repo):

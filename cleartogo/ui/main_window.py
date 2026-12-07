@@ -226,7 +226,7 @@ class MainWindow(QMainWindow):
         self.banner = banner
         self.integrity_issues: list[str] = []
         self.refresh_integrity()
-        info = QLabel(f"v{__version__} · OM-A Rev 41 (DRAFT rules)")
+        info = QLabel(f"v{__version__} · OM-A (DRAFT rules)")
         info.setObjectName("AppSub")
         top.addWidget(info)
         self.clock = QLabel()

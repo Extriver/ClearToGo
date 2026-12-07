@@ -65,7 +65,7 @@ def default_rules() -> list[Rule]:
         if r.rule_id in supersedes:
             r.verification_status = V.SUPERSEDED
             r.is_active = False
-            r.notes = f"Superseded by {', '.join(supersedes[r.rule_id])} (OM-A Rev 41)."
+            r.notes = f"Superseded by {', '.join(supersedes[r.rule_id])} (OM-A rules)."
     return rules + oma
 
 
@@ -341,14 +341,13 @@ def _phase1_rules() -> list[Rule]:
 
         # ------------------------------------------------------------- placeholders (OM-A required)
         Rule("PH-OMA-GEN-001", "OM-A requirements not yet implemented",
-             "OM-A Rev 41 sections relevant to dispatch that are not yet implemented as rules: EDTO route "
-             "geometry / ETP / CP and critical fuel computation (10.5 - checked as dispatcher checklist only), "
-             "en-route alternates / 60-minute rule "
-             "(10.1.5.5), USA/Canada take-off minima tables (10.1.5.1.3), failed ground equipment effects "
-             "(10.1.5.2.9), LVP / approach ban (10.4), conflict-zone procedures (3.7.1).",
+             "OM-A sections relevant to dispatch that are not yet implemented as rules: EDTO route "
+             "geometry / ETP / CP and critical fuel computation (checked as dispatcher checklist only), "
+             "en-route alternates / 60-minute rule, USA/Canada take-off minima tables, failed ground equipment "
+             "effects, LVP / approach ban, conflict-zone procedures.",
              Src.OMA, "OM-A", logic_ref="check_oma", verification_status=V.PLACEHOLDER,
              severity=Sev.CRITICAL,
-             required_information="Operator review of the implemented OM-A Rev 41 DRAFT rules; next OM-A "
+             required_information="Operator review of the implemented OM-A DRAFT rules; next OM-A "
                                   "sections to implement in priority order."),
         Rule("PH-OMA-ALT-001", "Alternate aerodrome requirements",
              "When a destination alternate is required, how many, and selection criteria.",

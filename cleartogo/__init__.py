@@ -12,7 +12,7 @@ except ImportError:
 APP_NAME = "ClearToGo"
 APP_TAGLINE = "dispatch compliance check"
 APP_SHORT_NAME = "ClearToGo"
-ENGINE_VERSION = "phase2-0.2.0 (OM-A Rev 41 draft rules)"
+ENGINE_VERSION = "phase2-0.2.0 (OM-A draft rules)"
 
 DISCLAIMER = (
     "DECISION-SUPPORT TOOL - NOT AN APPROVED DISPATCH RELEASE SYSTEM. "

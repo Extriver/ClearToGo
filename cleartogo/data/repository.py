@@ -522,7 +522,7 @@ class Repository:
                     continue
                 _apply_rule_dict(row, d)
                 row.updated_at = _now()
-                reason = ("Superseded by OM-A Rev 41 rule(s)"
+                reason = ("Superseded by OM-A rule(s)"
                           if rule.verification_status == VerificationStatus.SUPERSEDED
                           else "Built-in library definition updated")
                 s.add(RuleHistoryRow(rule_id=rule.rule_id, changed_at=_now(), change_type="MODIFIED",
@@ -534,8 +534,9 @@ class Repository:
     def _edited_by_operator(s, rule_id: str) -> bool:
         reasons = s.scalars(select(RuleHistoryRow.reason).where(RuleHistoryRow.rule_id == rule_id)).all()
         automatic = ("Imported from built-in library", "Initial import from built-in Phase 1 library",
-                     "Superseded by OM-A Rev 41 rule(s)", "Built-in library definition updated")
-        return any(r not in automatic for r in reasons)
+                     "Built-in library definition updated")
+        # "Superseded by OM-A ..." (older databases name the revision): written by the program, not the operator
+        return any(r not in automatic and not (r or "").startswith("Superseded by OM-A") for r in reasons)
 
     def list_rules(self) -> list[Rule]:
         with self.db.session() as s:

@@ -15,7 +15,7 @@ from cleartogo.rules.oma_rev41 import SUPERSEDES, oma_aircraft, oma_rules
 from cleartogo.rules.rule import RuleSet
 
 ROOT = Path(__file__).resolve().parent.parent / "cleartogo"
-FORBIDDEN = re.compile(r"(?i:israir)|\b6H\d|\bISR\d|\b4X-?[A-Z]{3}\b")
+FORBIDDEN = re.compile(r"(?i:israir)|\b6H ?\d|\bISR ?\d|\b4X-?[A-Z]{3}\b|OM-A Rev(ision)? ?\d")
 
 
 def _shipped_strings(path: Path):
