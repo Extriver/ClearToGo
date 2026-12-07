@@ -155,7 +155,7 @@ def make_pack(rules: list[Rule], supersedes: dict[str, list[str]], now: Optional
 
 def parse_pack(data: Any) -> OmaPack:
     if not isinstance(data, dict) or data.get("format") not in FORMATS:
-        raise PackError("This file is not an OM-A rules pack exported by the ClearToGo.")
+        raise PackError("This file is not an OM-A rules pack exported by ClearToGo.")
     # Every older format stays readable (operator 2026-12-07: an update never needs a new import - the pack installed
     # on a computer must keep working after any update). Only a NEWER format than this program knows is refused.
     v = data.get("format_version")
