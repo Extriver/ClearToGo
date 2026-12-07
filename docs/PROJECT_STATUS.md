@@ -612,6 +612,18 @@ See git history and `docs/ARCHITECTURE.md`.
 - **Not done yet:** private update delivery for customers (the releases repo is private, so no auto-updates).
   Done since: code protection (Nuitka), operator data into packs, key list + clock protection (2026-12-07).
 
+### Security audit (2026-12-07)
+- Penetration tests of the license, key list, data backup, OM-A rules pack, report, trip kit download and searches.
+  Report: `c:/AI Projects/License Manager/SECURITY_AUDIT_2026-12-07.md` (local only).
+- **Fixed and retested:**
+  - The trip kit download fetches only https addresses. Before, a server answer naming a `file://` address copied a
+    file of this computer into the trip kit folder.
+  - TAF, METAR, NAT and trip kit answers are size-capped, so a hostile server cannot fill the memory.
+- **Open (operator decision):**
+  - A data backup restores everything, including VERIFIED rules. Restore only your own backups.
+  - The remembered trip kit link is stored in the Windows user settings as plain text.
+  - A pack with text where a number belongs stops the assessment with an error (never VALID).
+
 ### License key list: revoked keys stop working (operator 2026-12-07, rule OPR-LIC-001)
 - **A key works only while the License Manager lists it.** The License Manager publishes a signed list of the valid
   keys (fingerprints only, no customer names) to the PRIVATE repository `Extriver/license-lists`

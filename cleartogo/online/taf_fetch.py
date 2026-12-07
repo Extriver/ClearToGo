@@ -18,6 +18,7 @@ from typing import Callable, Optional
 DEFAULT_URL = "https://aviationweather.gov/api/data/taf"
 METAR_URL = "https://aviationweather.gov/api/data/metar"
 USER_AGENT = "ClearToGo/1.0"
+MAX_BYTES = 20_000_000  # largest answer read (a real one is a few kB)
 _ICAO = re.compile(r"^[A-Z]{4}$")
 
 
@@ -42,7 +43,9 @@ def fetch_tafs(codes: list[str], url: str = DEFAULT_URL, timeout_s: float = 15.0
         req = urllib.request.Request(f"{url}?{q}", headers={"User-Agent": USER_AGENT})
         try:
             with open_(req, timeout_s) as resp:
-                body = resp.read()
+                body = resp.read(MAX_BYTES + 1)
+            if len(body) > MAX_BYTES:  # security audit 2026-12-07: a hostile answer cannot fill the memory
+                raise ValueError("answer too large")
             data = json.loads(body.decode("utf-8")) if body.strip() else []
         except Exception as exc:  # network, HTTP, JSON - all reported, never fatal
             out.errors.append(f"TAF download failed for {', '.join(part)}: {exc}")
@@ -86,7 +89,9 @@ def fetch_metars(codes: list[str], url: str = METAR_URL, timeout_s: float = 15.0
         req = urllib.request.Request(f"{url}?{q}", headers={"User-Agent": USER_AGENT})
         try:
             with open_(req, timeout_s) as resp:
-                body = resp.read()
+                body = resp.read(MAX_BYTES + 1)
+            if len(body) > MAX_BYTES:  # security audit 2026-12-07: a hostile answer cannot fill the memory
+                raise ValueError("answer too large")
             data = json.loads(body.decode("utf-8")) if body.strip() else []
         except Exception as exc:  # network, HTTP, JSON - all reported, never fatal
             out.errors.append(f"METAR download failed for {', '.join(part)}: {exc}")

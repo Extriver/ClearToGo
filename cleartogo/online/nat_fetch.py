@@ -12,6 +12,7 @@ from typing import Callable, Optional
 
 DEFAULT_URL = "https://nms.aim.faa.gov/datanat/nat.json"
 USER_AGENT = "ClearToGo/1.0"
+MAX_BYTES = 20_000_000  # largest answer read (a real one is a few kB)
 
 
 @dataclass
@@ -29,7 +30,10 @@ def fetch_nat(url: str = DEFAULT_URL, timeout_s: float = 15.0, opener: Optional[
     try:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with open_(req, timeout_s) as resp:
-            data = json.loads(resp.read().decode("utf-8"))
+            body = resp.read(MAX_BYTES + 1)
+        if len(body) > MAX_BYTES:  # security audit 2026-12-07: a hostile answer cannot fill the memory
+            raise ValueError("answer too large")
+        data = json.loads(body.decode("utf-8"))
     except Exception as exc:
         out.errors.append(f"NAT track download failed: {exc}")
         return out

@@ -25,6 +25,7 @@ from typing import Callable, Optional
 
 BASE = "https://tripkit.jeppesen.com/"
 USER_AGENT = "ClearToGo/1.0"
+MAX_BYTES = 1_000_000_000  # largest trip kit file read (a real one is tens of MB)
 COVERAGE = "EJEP02"          # WORLDWIDE TERMINAL CHARTS EFB COVERAGE
 BATCH = 15                   # airports per trip kit job
 POLL_S = 7.0
@@ -68,9 +69,16 @@ def parse_link(link: str) -> dict:
 
 
 def _default_get(url: str, timeout: float) -> bytes:
+    # Security audit 2026-12-07: the trip kit server names the file to download; only an https address is fetched
+    # (a 'file://' answer would have copied a file of this computer) and the size is capped.
+    if not url.lower().startswith("https://"):
+        raise urllib.error.URLError("the trip kit server gave an address that is not https - not downloaded")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
     with urllib.request.urlopen(req, timeout=timeout) as r:
-        return r.read()
+        data = r.read(MAX_BYTES + 1)
+    if len(data) > MAX_BYTES:
+        raise urllib.error.URLError("the trip kit download is too large")
+    return data
 
 
 def _q(params: dict) -> str:

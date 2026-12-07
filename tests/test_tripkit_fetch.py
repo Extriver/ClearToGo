@@ -141,3 +141,12 @@ def test_settings_download_button(tmp_path, monkeypatch):
     assert called == [dlg] and dlg.isVisible()
     dlg.close()
     del app
+
+
+def test_only_https_files_are_downloaded(tmp_path):
+    """Security audit 2026-12-07: the trip kit server names the file to download; a 'file://' (or http) address is
+    refused, so no file of this computer can be copied into the trip kit folder."""
+    import urllib.error
+    for url in ((tmp_path / "secret.txt").as_uri(), "http://example.com/a.pdf", "ftp://example.com/a.pdf"):
+        with pytest.raises(urllib.error.URLError):
+            tf._default_get(url, 5)
