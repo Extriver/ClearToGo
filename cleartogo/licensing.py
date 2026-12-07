@@ -3,7 +3,7 @@
 A license key is a text block ``CTG1.<data>.<signature>``:
 - data: who it is for, when it was issued, when it expires (or never) and, optionally, the computers it may run on;
 - signature: Ed25519, made with the operator's PRIVATE key, which never leaves the operator's computer
-  (tools/license_manager.py). The application holds only the PUBLIC key below: it can check a key, never make one.
+  (the separate License Manager program, outside this project). The application holds only the PUBLIC key below: it can check a key, never make one.
 
 Checked on the computer, without any network access (no live data - CLAUDE.md). Pure: no Qt, no database.
 """

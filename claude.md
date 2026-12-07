@@ -40,7 +40,8 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   most CONDITIONAL. Do not add any other network data retrieval.
 - **Installed application / public releases (operator 2026-12-04).** Every push to main runs
   `.github/workflows/release.yml` -> PUBLIC repo Extriver/ClearToGo-releases. The installer must carry NO OM-A content:
-  `rules/oma_rev41.py` is excluded from the build and `packaging/check_no_oma.py` stops the release if OM-A rule text,
+  `rules/oma_rev41.py` is excluded from the build (Nuitka-compiled since 2026-12-06: `--nofollow-import-to`; the build
+  also runs `ClearToGo.exe --self-test`) and `packaging/check_no_oma.py` stops the release if OM-A rule text,
   a PDF or a database is found. Never move OM-A text or values into other modules (they would be published); keep
   them in `oma_rev41.py`. On work computers the OM-A rules come from an imported pack (`rules/oma_pack.py`,
   Settings > OM-A rules) or a data backup (`data/backup.py`); without them every result is UNKNOWN. New OM-A rules
@@ -52,7 +53,8 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
 
 - **License keys (operator 2026-12-06, product is sold).** `cleartogo/licensing.py` (offline Ed25519 check, public key
   only). The PRIVATE signing key lives in `%USERPROFILE%\ClearToGo-license-keys` - never copy it into the project, commit
-  it, print it or send it anywhere; never put it in the installer. Keys are made with `tools/license_manager.py`.
+  it, print it or send it anywhere; never put it in the installer. Keys are made with the separate License Manager program
+  (`c:\AI Projects\License Manager`, one program for ClearToGo, OCC Hub and CabinReady; not in this repo).
   The releases repo Extriver/ClearToGo-releases is PRIVATE now (no public downloads).
 
 ## Working with the OM-A (Phase 2)

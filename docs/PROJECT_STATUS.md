@@ -602,8 +602,9 @@ See git history and `docs/ARCHITECTURE.md`.
   - The app holds only the public key (`cleartogo/licensing.py`).
   - It checks the key on the computer, with no network access.
 - **Making keys.** The private key is in `%USERPROFILE%\ClearToGo-license-keys\private_key.pem`, outside the project
-  and never committed. Keys are made with `license_manager.bat` (`tools/license_manager.py`, never in the installer)
-  and logged in `issued.csv`.
+  and never committed. Keys are made with the separate **License Manager** program (`c:/AI Projects/License Manager`,
+  2026-12-06: one program for ClearToGo, OCC Hub and CabinReady, with the record of every key; never in the installer).
+  It reads this signing key where it is, so every key already issued stays valid; the old `issued.csv` was imported.
 - **In the app.** The start-up license window shows the computer code with Copy and a box to paste the key. Settings >
   License shows the status, "Enter license key..." and "Copy computer code". A warning appears 30 days before expiry.
 - An internal key "ISRAIR (internal use)" (no expiry, any computer) is in the keys folder for the operator's own
@@ -644,7 +645,15 @@ See git history and `docs/ARCHITECTURE.md`.
 
 ### Installed application for work computers (operator 2026-12-04)
 - **Installer and updates.** A push to main runs `.github/workflows/release.yml`, which tests, builds
-  (`packaging/build.ps1`: PyInstaller + Velopack) and publishes to the PUBLIC repo Extriver/ClearToGo-releases.
+  (`packaging/build.ps1`: Nuitka + Velopack; PyInstaller until 2026-12-06) and publishes to the releases repo
+  Extriver/ClearToGo-releases (private since 2026-12-06).
+  - **Code protection (2026-12-06, product is sold).** Nuitka compiles the application's Python code to machine code
+    (no .py/.pyc of ClearToGo in the installer). PyMuPDF is too large to compile (out of memory) and is copied in
+    unchanged (public library). `packaging/launcher.py` sets `sys.frozen = True` (Nuitka does not; the license
+    requirement, data folder and updates depend on it). The build runs `ClearToGo.exe --self-test` (PDF, license
+    required, database, no OM-A module, Qt) and the OM-A gate on the compiled program (Nuitka report + scan of the
+    compiled strings, with a marker string as proof the scan sees them) before anything is packed. A release build
+    takes about 20-30 minutes.
   - Version 1.0.<commits>. The app installs per user to `%LOCALAPPDATA%\ClearToGo`; its data stays in
     `%LOCALAPPDATA%\ClearToGo-data`.
   - Update check at start, every hour (operator 2026-12-05) and on demand (Settings > Updates), with "Update to x.y.z" in the status bar

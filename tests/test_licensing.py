@@ -14,9 +14,9 @@ TODAY = date(2026, 12, 6)
 @pytest.fixture
 def keys(monkeypatch):
     from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
-    import tools.license_manager as lm
+    from cryptography.hazmat.primitives import serialization
     priv = Ed25519PrivateKey.generate()
-    pub = lm.public_key_text(priv)
+    pub = licensing._b64e(priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
     monkeypatch.setattr(licensing, "PUBLIC_KEY", pub)
     return priv, pub
 
@@ -82,22 +82,6 @@ def test_machine_code_stable_and_anonymous():
     assert a == licensing.machine_code("guid-1") != licensing.machine_code("guid-2")
     assert len(a) == 19 and a.count("-") == 3 and "guid" not in a.lower()
     assert len(licensing.machine_code()) == 19
-
-
-def test_license_manager_issues_and_logs(keys, tmp_path, monkeypatch):
-    import tools.license_manager as lm
-    pub = lm.create_keys(tmp_path)
-    monkeypatch.setattr(licensing, "PUBLIC_KEY", pub)
-    with pytest.raises(FileExistsError):
-        lm.create_keys(tmp_path)  # never replaced: it would invalidate every issued key
-    k = lm.issue("Sky Air", date(2027, 6, 30), ["AAAA-BBBB-CCCC-DDDD"], "trial", folder=tmp_path, today=TODAY)
-    st = licensing.check(k, today=TODAY, machine="AAAA-BBBB-CCCC-DDDD")
-    assert st.valid and st.license.customer == "Sky Air" and st.license.note == "trial"
-    assert "Sky Air" in (tmp_path / lm.LOG).read_text(encoding="utf-8")
-    with pytest.raises(ValueError):
-        lm.issue(" ", None, [], folder=tmp_path, today=TODAY)
-    with pytest.raises(ValueError):
-        lm.issue("X", date(2026, 1, 1), [], folder=tmp_path, today=TODAY)
 
 
 def test_startup_gate(keys, tmp_path, monkeypatch):

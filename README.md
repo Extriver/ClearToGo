@@ -51,7 +51,7 @@ https://github.com/Extriver/ClearToGo-releases (`.github/workflows/release.yml`,
 4. Trip kit charts are not in the backup. Download them in Settings > Jeppesen Trip Kit with the company link.
 
 **License key.** The installed ClearToGo opens only with a license key. The first start shows the computer code
-(Copy). Make a key on the operator's computer with `license_manager.bat`: customer, expiry (or none), computer codes
+(Copy). Make a key on the operator's computer with the separate License Manager program: customer, expiry (or none), computer codes
 (or empty = any computer). Then paste it into ClearToGo and click Activate (later: Settings > License). The signing key
 in `%USERPROFILE%\ClearToGo-license-keys` must stay private: keep a backup on company media; without it no new keys can
 be made.

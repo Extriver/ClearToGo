@@ -3,7 +3,8 @@
 Fails (exit 1) when the built application contains the OM-A rules module or any OM-A rule text (title /
 description / notes of the built-in OM-A rules), or a proprietary data file (PDF, database, trip kit, nav data).
 
-    python packaging/check_no_oma.py "build/dist/ClearToGo"
+    python packaging/check_no_oma.py "build/dist/ClearToGo"                                   (PyInstaller)
+    python packaging/check_no_oma.py "build/dist/ClearToGo" "build/nuitka-report.xml"         (Nuitka)
 """
 
 from __future__ import annotations
@@ -36,7 +37,45 @@ def _code_strings(code, acc: list[str]) -> None:
             _code_strings(c, acc)
 
 
-def main(folder: str) -> int:
+MARKER = "cleartogo/oma-rules"  # a string the application always contains (oma_pack.FORMAT): proves the scan sees it
+
+
+def check_nuitka(folder: str, report: str) -> int:
+    """Nuitka build (code protection, 2026-12-06): the Python code is compiled into ClearToGo.exe, so there is no
+    archive to open. Checks the compilation report for the OM-A module and scans the compiled program for OM-A text
+    (string constants are stored as UTF-8)."""
+    import xml.etree.ElementTree as ET
+    root = Path(folder)
+    problems: list[str] = []
+    for p in root.rglob("*"):
+        if p.is_file() and (p.suffix.lower() in FORBIDDEN_FILES or p.name.lower() in FORBIDDEN_FILES):
+            problems.append(f"proprietary data file in the build: {p.relative_to(root)}")
+        if "oma_rev41" in p.name.lower():
+            problems.append(f"OM-A rules module in the build: {p.relative_to(root)}")
+    modules = [m.get("name", "") for m in ET.parse(report).getroot().iter("module")]
+    if any("oma_rev41" in m for m in modules):
+        problems.append("OM-A rules module cleartogo.rules.oma_rev41 was compiled into the build")
+    if "cleartogo.rules.oma_pack" not in modules:
+        problems.append("cleartogo modules not found in the compilation report - check the build")
+    binaries = [p for p in root.glob("*.exe")] + [p for p in root.rglob("*") if p.is_file() and "cleartogo" in p.name.lower()]
+    blob = b"".join(p.read_bytes() for p in binaries)
+    if MARKER.encode() not in blob:
+        problems.append("application strings not found in the compiled program - cannot check the build")
+    texts = _texts()
+    leaks = [t for t in texts if t.encode("utf-8") in blob or t.encode("utf-16-le") in blob]
+    problems += [f"OM-A rule text in the build: {t!r}" for t in leaks]
+    print(f"Checked {len([m for m in modules if m.startswith('cleartogo')])} application modules, {len(texts)} OM-A texts "
+          f"(Nuitka build).")
+    for p in problems:
+        print("ERROR:", p)
+    if not problems:
+        print("OK - no OM-A content in the build.")
+    return 1 if problems else 0
+
+
+def main(folder: str, report: str = "") -> int:
+    if report:
+        return check_nuitka(folder, report)
     from PyInstaller.archive.readers import CArchiveReader, ZlibArchiveReader
 
     root = Path(folder)
@@ -86,4 +125,4 @@ def main(folder: str) -> int:
 
 
 if __name__ == "__main__":
-    raise SystemExit(main(sys.argv[1] if len(sys.argv) > 1 else "build/dist/ClearToGo"))
+    raise SystemExit(main(sys.argv[1] if len(sys.argv) > 1 else "build/dist/ClearToGo", sys.argv[2] if len(sys.argv) > 2 else ""))
