@@ -62,7 +62,8 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   only). The PRIVATE signing key lives in `%USERPROFILE%\ClearToGo-license-keys` - never copy it into the project, commit
   it, print it or send it anywhere; never put it in the installer. Keys are made with the separate License Manager program
   (`c:\AI Projects\License Manager`, one program for ClearToGo, OCC Hub and CabinReady; not in this repo).
-  The releases repo Extriver/ClearToGo-releases is PRIVATE now (no public downloads).
+  The releases repo Extriver/ClearToGo-releases is PUBLIC again (operator 2026-12-07, after the no-operator-data and
+  no-access-code checks): installed copies update from it without a login. Useless without a key.
 - **No operator information in the installer (operator 2026-12-07).** No operator name, flight numbers (6H/ISR),
   registrations (4X-...) or fleet in any shipped string (`tests/test_no_operator_data.py` checks every module except
   `oma_rev41.py`; `check_no_oma.py` scans the compiled build). Operator data lives in `oma_rev41.py` and reaches work
