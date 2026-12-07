@@ -134,6 +134,7 @@ def license_gate(dialog_factory=None):
     from ..config import data_dir
     if not licensing.required():
         return licensing.LicenseStatus(True, "Running from the source code - no license needed.")
+    licensing.BACKUP_DIRS = licensing.default_backup_dirs()  # key kept per computer, not only per profile (2026-12-07)
     st = licensing.installed_status(data_dir())
     if st.valid:
         return st

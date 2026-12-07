@@ -56,6 +56,12 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   it, print it or send it anywhere; never put it in the installer. Keys are made with the separate License Manager program
   (`c:\AI Projects\License Manager`, one program for ClearToGo, OCC Hub and CabinReady; not in this repo).
   The releases repo Extriver/ClearToGo-releases is PRIVATE now (no public downloads).
+- **No operator information in the installer (operator 2026-12-07).** No operator name, flight numbers (6H/ISR),
+  registrations (4X-...) or fleet in any shipped string (`tests/test_no_operator_data.py` checks every module except
+  `oma_rev41.py`; `check_no_oma.py` scans the compiled build). Operator data lives in `oma_rev41.py` and reaches work
+  computers in the OM-A pack: EDTO 180 registrations (OPR-EDTO180-001), the fleet types (`oma_aircraft`, pack key
+  `aircraft`), the home country (`OMA-2.3.7-01` `home_countries`). Examples use fictional values (XY123, ABC971).
+  Every OM-A rule the engine reads is in `airport_engine.REQUIRED_OMA_RULES`: a missing one = UNKNOWN.
 
 ## Working with the OM-A (Phase 2)
 - The operator has **no OM Part B**: all data must come from the OM-A. Where the OM-A says "refer to OM part B"

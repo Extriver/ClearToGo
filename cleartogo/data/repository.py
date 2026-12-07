@@ -695,7 +695,8 @@ class Repository:
             doc = s.get(OmaDocumentRow, doc_id)
             if doc is None:
                 raise ValueError(f"OM-A document {doc_id} not found")
-            path = Path(doc.file_path)
+            from ..config import oma_document_file
+            path = oma_document_file(doc.file_path) or Path(doc.file_path)
         if not indexer.available():
             with self.db.session() as s:
                 s.get(OmaDocumentRow, doc_id).status = "REGISTERED - text extraction library missing"

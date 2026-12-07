@@ -128,6 +128,10 @@ def parse(text: str, public_key: Optional[str] = None) -> License:
     if pub.startswith("__"):
         raise LicenseError("This copy of ClearToGo has no license verification key.")
     try:
+        # Only the exact text the License Manager made (2026-12-07): base64 lets the last character of a part change
+        # its unused bits (e.g. ...6DA -> ...6DB) without changing the bytes; such a copy is refused.
+        if _b64e(_b64d(parts[1])) != parts[1] or _b64e(_b64d(parts[2])) != parts[2] or len(_b64d(parts[2])) != 64:
+            raise ValueError("not the issued text")
         Ed25519PublicKey.from_public_bytes(_b64d(pub)).verify(_b64d(parts[2]), f"{parts[0]}.{parts[1]}".encode())
         d = json.loads(_b64d(parts[1]))
     except (InvalidSignature, ValueError):
@@ -163,21 +167,74 @@ def check(text: str, today: Optional[date] = None, machine: Optional[str] = None
 
 # ---------------------------------------------------------------- installed key
 
-def installed_key(data: Path) -> str:
-    p = Path(data) / LICENSE_FILE
-    return p.read_text(encoding="utf-8").strip() if p.is_file() else ""
+# Extra copies of the key besides the data folder, so a key is entered once per computer and never again after an
+# update (2026-12-07): the roaming profile (kept when a local profile is cleared) and a folder for every Windows user of
+# the computer (the key is tied to the computer anyway). Set by the license gate of the installed program; empty in tests.
+BACKUP_DIRS: list[Path] = []
+
+
+def default_backup_dirs() -> list[Path]:
+    import os
+    if os.environ.get("CLEARTOGO_DATA_DIR"):
+        return []
+    out = []
+    for var in ("APPDATA", "PROGRAMDATA"):
+        if os.environ.get(var):
+            out.append(Path(os.environ[var]) / "ClearToGo")
+    return out
+
+
+def _dirs(data: Path) -> list[Path]:
+    out: list[Path] = []
+    for d in [Path(data), *BACKUP_DIRS]:
+        if all(str(d).lower() != str(x).lower() for x in out):
+            out.append(d)
+    return out
+
+
+def _read_key(d: Path) -> str:
+    try:
+        p = Path(d) / LICENSE_FILE
+        return p.read_text(encoding="utf-8").strip() if p.is_file() else ""
+    except OSError:
+        return ""
+
+
+def _write_key(d: Path, key: str) -> bool:
+    try:
+        Path(d).mkdir(parents=True, exist_ok=True)
+        (Path(d) / LICENSE_FILE).write_text(key + "\n", encoding="utf-8")
+        return True
+    except OSError:
+        return False
+
+
+def installed_key(data: Path, **kw) -> str:
+    """The first valid key in the data folder or a backup copy (else the first key found, for its reason). A valid key
+    is copied back to every place that lost it or holds an older one."""
+    found = [k for k in (_read_key(d) for d in _dirs(data)) if k]
+    valid = next((k for k in found if check(k, **kw).valid), None)
+    if valid is None:
+        return found[0] if found else ""
+    for d in _dirs(data):
+        if _read_key(d) != valid:
+            _write_key(d, valid)
+    return valid
 
 
 def installed_status(data: Path, **kw) -> LicenseStatus:
-    return check(installed_key(data), **kw)
+    return check(installed_key(data, **kw), **kw)
 
 
 def install(text: str, data: Path, **kw) -> LicenseStatus:
     """Save the key if it is valid for this computer; an invalid key changes nothing."""
     st = check(text, **kw)
     if st.valid:
+        key = "".join(text.split())
         Path(data).mkdir(parents=True, exist_ok=True)
-        (Path(data) / LICENSE_FILE).write_text("".join(text.split()) + "\n", encoding="utf-8")
+        (Path(data) / LICENSE_FILE).write_text(key + "\n", encoding="utf-8")
+        for d in BACKUP_DIRS:
+            _write_key(d, key)
     return st
 
 

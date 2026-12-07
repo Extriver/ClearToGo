@@ -177,7 +177,8 @@ class OmaLibraryPage(QWidget):
             return
         self.cur_page = (doc_id, page_no)
         doc = next((d for d in self.docs if d.id == doc_id), None)
-        pdf = Path(doc.file_path) if doc and doc.file_path else None
+        from ...config import oma_document_file
+        pdf = oma_document_file(doc.file_path) if doc else None
         image = (not self.text_mode.isChecked() and pdf is not None and pdf.exists()
                  and self.page_image.open(pdf))
         if image:

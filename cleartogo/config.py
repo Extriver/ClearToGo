@@ -40,6 +40,19 @@ def oma_library_dir() -> Path:
     return path
 
 
+def oma_document_file(stored: str):
+    """The stored copy of an OM-A document: the path recorded in the database, or - when that folder moved (project
+    folder renamed, backup restored on another computer) - the file of the same name in this computer's OM-A
+    library folder. None if neither exists."""
+    if not stored:
+        return None
+    p = Path(stored)
+    if p.exists():
+        return p
+    here = data_dir() / "oma_library" / p.name
+    return here if here.exists() else None
+
+
 def tripkit_dir() -> Path:
     """Jeppesen Trip Kit PDFs (licensed to the operator - local only, never committed or sent anywhere)."""
     path = data_dir() / "tripkit"

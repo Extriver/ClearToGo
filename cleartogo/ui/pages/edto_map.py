@@ -342,7 +342,7 @@ class EdtoMapPage(QWidget):
         self.input.setPlaceholderText("IA: LLBG LGAV EDDB\nEA: LLBG LGAV EDDB")
         self.input.setMaximumHeight(96)
         self.fpl = QPlainTextEdit()
-        self.fpl.setPlaceholderText("Paste the ATC flight plan - (FPL-ISR971-IS -A332/H ... -LLBG2230 -N0459F340 "
+        self.fpl.setPlaceholderText("Paste the ATC flight plan - (FPL-ABC971-IS -A332/H ... -LLBG2230 -N0459F340 "
                                     "DAFNA ... -KJFK1139 KBOS -... RALT/BIKF CYYT) - or only the route "
                                     "(SUVAS DCT TEZAK N128 ...). Drawn automatically.")
         self.fpl.setMaximumHeight(96)

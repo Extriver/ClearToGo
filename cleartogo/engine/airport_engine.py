@@ -93,6 +93,41 @@ def oma_rules_missing_check() -> CheckResult:
                        rule_refs=["SYS-001"])
 
 
+# Every OM-A rule the calculations read (engine/*.py). Some calculations carry a fallback number for a missing
+# parameter; with the rule missing that number must never be used silently (another operator's pack, a damaged
+# rule base): the result is UNKNOWN and the missing rules are named (operator 2026-12-07, SYS-001).
+REQUIRED_OMA_RULES = (
+    "OMA-10.1.4.2-01", "OMA-10.1.4.2.1-01", "OMA-10.1.4.3-01", "OMA-10.1.5.1.1-01", "OMA-10.1.5.1.3-01",
+    "OMA-10.1.5.2.1-01", "OMA-10.1.5.2.10-01", "OMA-10.1.5.2.3-01", "OMA-10.1.5.2.4-01", "OMA-10.1.5.2.8-01",
+    "OMA-10.1.5.4-01", "OMA-10.1.5.4-02", "OMA-10.1.5.4-03", "OMA-10.1.5.4-04", "OMA-10.1.5.4-05", "OMA-10.1.5.4-06",
+    "OMA-10.1.5.4.1-01", "OMA-10.1.7-01", "OMA-10.1.7.4-01", "OMA-10.1.8.2-01", "OMA-10.1.8.2-02", "OMA-10.1.8.3-01",
+    "OMA-10.3.18.1.8-01", "OMA-10.3.18.3.4.4-01", "OMA-10.3.18.3.4.4-02", "OMA-10.3.18.3.4.5-01", "OMA-10.5.1-01",
+    "OMA-10.5.1.7-01", "OMA-10.5.1.7.5-01", "OMA-10.5.2-01", "OMA-2.3.1-01", "OMA-2.3.3-01", "OMA-2.3.7-01",
+    "OMA-6.1.4-01",
+)
+
+
+def required_rules_missing(rules: RuleSet) -> list[str]:
+    return [rid for rid in REQUIRED_OMA_RULES if rules.get(rid) is None]
+
+
+def oma_rules_incomplete_check(missing: list[str]) -> CheckResult:
+    from ..core.enums import CheckCategory
+    return CheckResult(CheckCategory.OMA, Status.UNKNOWN, title="OM-A rules incomplete",
+                       reasons=[f"{len(missing)} OM-A rule(s) used by the calculations are not in this computer's "
+                                f"rule base: {', '.join(missing)}. The result cannot be based on the OM-A (SYS-001)."],
+                       missing_info=["Import a complete OM-A rules pack: Settings > OM-A rules > 'Import OM-A rules...'"],
+                       rule_refs=["SYS-001"])
+
+
+def oma_gate_checks(rules: RuleSet) -> list[CheckResult]:
+    """UNKNOWN checks to put first when the OM-A rules are missing or incomplete (empty list = complete)."""
+    if not rules.has_oma_rules():
+        return [oma_rules_missing_check()]
+    missing = required_rules_missing(rules)
+    return [oma_rules_incomplete_check(missing)] if missing else []
+
+
 def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Optional[AirportInfo],
                    aircraft: Optional[AircraftType], data: Optional[AirportDataInput],
                    rules: RuleSet, now: datetime) -> AirportAssessment:
@@ -146,8 +181,7 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
                                       reasons=[f"Check failed with an internal error: {exc!r}. "
                                                "Result cannot be relied upon."]))
 
-    if not rules.has_oma_rules():
-        checks.insert(0, oma_rules_missing_check())
+    checks[:0] = oma_gate_checks(rules)
     if supplied:
         for c in checks:
             if c.category.name in ("RUNWAY", "APPROACH"):

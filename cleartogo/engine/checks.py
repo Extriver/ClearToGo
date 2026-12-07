@@ -1577,19 +1577,20 @@ def check_oma(ctx: AirportContext) -> CheckResult:
         return _type_approval(ctx, r, a, fam, uses, need)
     if not uses:
         r.status = Status.UNKNOWN
-        r.reasons.append("Authorisation for ISRAIR operations not recorded (OM-A 2.3.7 - 'ISRAIR Authorized Airports "
-                         "& Preferred Alternates').")
+        r.reasons.append("Authorisation for the operator's operations not recorded (OM-A 2.3.7 - authorised airports "
+                         "list).")
         if rule:
             r.missing_info.append(rule.required_information)
     elif need in uses:
-        r.reasons.append(f"Authorised for ISRAIR use as {need.lower()} (recorded: {', '.join(uses)}).")
+        r.reasons.append(f"Authorised for use as {need.lower()} (recorded: {', '.join(uses)}).")
     else:
         r.status = Status.INVALID
         r.reasons.append(f"Not authorised as {need.lower()} (recorded: {', '.join(uses)}). Non-scheduled / new "
                          "destinations require the OM-A 2.3.7.5 approval procedure.")
-    if a.region == "" and a.country and a.country.upper() not in ("ISRAEL", "IL"):
-        r.details.append("Outside Israel: operations to aerodromes without ATC tower service are not permitted "
-                         "(OM-A 2.3.7.3).")
+    home = [str(c).upper() for c in (ctx.rules.param(R_AUTH, "home_countries") or [])]
+    if home and a.region == "" and a.country and a.country.upper() not in home:
+        r.details.append("Outside the home country: operations to aerodromes without ATC tower service are not "
+                         "permitted (OM-A 2.3.7.3).")
     return r
 
 
@@ -1637,8 +1638,7 @@ def _type_approval(ctx: AirportContext, r: CheckResult, a, fam: str, uses: list[
 def check_regulatory(ctx: AirportContext) -> CheckResult:
     r = CheckResult(CheckCategory.REGULATORY, Status.UNKNOWN, rule_refs=["PH-REG-001"], pending_implementation=True)
     rule = ctx.rules.get("PH-REG-001")
-    r.reasons.append("Operator: ISRAIR, AOC issued by CAAI under IAR (operation) chapter 13. State-specific / foreign "
-                     "operator requirements are not yet implemented.")
+    r.reasons.append("State-specific / foreign operator requirements are not yet implemented.")
     if rule:
         r.missing_info.append(rule.required_information)
     return r

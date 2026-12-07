@@ -89,3 +89,15 @@ def test_old_user_settings_copied(tmp_path):
     assert theme.migrate_old_settings() >= 1
     assert theme.app_settings().value("ui/theme") == "dark"
     assert theme.migrate_old_settings() == 0  # ClearToGo has settings now - never overwritten
+
+
+def test_oma_document_found_after_the_folder_moved(tmp_path, monkeypatch):
+    """The database keeps the full path of the OM-A copy; after the project folder was renamed (2026-12-07) or a
+    backup restored elsewhere, the copy of the same name in this computer's OM-A library folder is used."""
+    from cleartogo import config
+    monkeypatch.setattr(config, "data_dir", lambda: tmp_path)
+    (tmp_path / "oma_library").mkdir()
+    (tmp_path / "oma_library" / "abc_TEST.pdf").write_bytes(b"%PDF-1.4 test")
+    assert config.oma_document_file(r"C:\old folder\data\oma_library\abc_TEST.pdf") == tmp_path / "oma_library" / "abc_TEST.pdf"
+    assert config.oma_document_file(r"C:\old folder\data\oma_library\missing.pdf") is None
+    assert config.oma_document_file("") is None

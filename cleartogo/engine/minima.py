@@ -264,7 +264,8 @@ def circling_policy(h: int, v: int, rules) -> tuple[int, int, str]:
     mdh = max(h, rules.param(R_CIRC, "min_mdh_ft", 1000))
     add = rules.param(R_CIRC, "ceiling_add_ft", 500)
     vis = max(v, rules.param(R_CIRC, "visibility_m", 5000))
-    return mdh + add, vis, f"circling MDH {mdh} ft (chart {h}, min 1000) + {add} ft = {mdh + add} ft, visibility {vis} m"
+    floor = rules.param(R_CIRC, "min_mdh_ft", 1000)
+    return mdh + add, vis, f"circling MDH {mdh} ft (chart {h}, min {floor}) + {add} ft = {mdh + add} ft, visibility {vis} m"
 
 
 def _circling(ctx: AirportContext, h: int, v: int, res: MinimaResult) -> tuple[int, int]:
@@ -343,7 +344,7 @@ def _landing_options(ctx: AirportContext) -> MinimaResult:
         h, v = _inexperienced_dest(ctx, ap.minimum_height_ft, ap.minimum_visibility_m, res)
         if ap.category == "CIRCLING":
             c, vis = _circling(ctx, h, v, res)
-            desc = f"{ap.label} circling: ceiling {c} ft, visibility {vis} m (ISRAIR circling policy)"
+            desc = f"{ap.label} circling: ceiling {c} ft, visibility {vis} m (OM-A circling policy)"
         elif ap.category == "NPA":
             c, vis = h, v
             desc = f"{ap.label} (NPA): ceiling >= MDH {c} ft, RVR/visibility {vis} m"

@@ -1,4 +1,5 @@
-"""Release gate: the public installer must not carry the OM-A (operator 2026-12-04).
+"""Release gate: the public installer must not carry the OM-A (operator 2026-12-04) or the operator's name /
+registrations (operator 2026-12-07).
 
 Fails (exit 1) when the built application contains the OM-A rules module or any OM-A rule text (title /
 description / notes of the built-in OM-A rules), or a proprietary data file (PDF, database, trip kit, nav data).
@@ -37,6 +38,13 @@ def _code_strings(code, acc: list[str]) -> None:
             _code_strings(c, acc)
 
 
+def operator_words() -> list[str]:
+    """Words that identify the operator: never in the installer (operator 2026-12-07)."""
+    from cleartogo.rules.oma_rev41 import oma_rules
+    regs = [r.parameters.get("registrations") or [] for r in oma_rules() if r.rule_id == "OPR-EDTO180-001"]
+    return ["israir"] + [str(x) for x in (regs[0] if regs else [])]
+
+
 MARKER = "cleartogo/oma-rules"  # a string the application always contains (oma_pack.FORMAT): proves the scan sees it
 
 
@@ -64,6 +72,10 @@ def check_nuitka(folder: str, report: str) -> int:
     texts = _texts()
     leaks = [t for t in texts if t.encode("utf-8") in blob or t.encode("utf-16-le") in blob]
     problems += [f"OM-A rule text in the build: {t!r}" for t in leaks]
+    low = blob.lower()
+    for w in operator_words():  # operator name / registrations: the installer is sold to other operators (2026-12-07)
+        if w.lower().encode("utf-8") in low or w.lower().encode("utf-16-le") in low:
+            problems.append(f"operator information in the build: {w!r}")
     print(f"Checked {len([m for m in modules if m.startswith('cleartogo')])} application modules, {len(texts)} OM-A texts "
           f"(Nuitka build).")
     for p in problems:

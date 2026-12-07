@@ -263,6 +263,8 @@ class SettingsPage(QWidget):
             QMessageBox.warning(self, "Import OM-A rules", f"Nothing was imported.{chr(10) * 2}{exc}")
             return False
         added = self.services.repo.sync_default_rules()
+        from ...data.demo import sync_oma_aircraft
+        sync_oma_aircraft(self.services.repo)
         self.main.status(f"OM-A rules imported: {pack.summary} ({added} rule changes).")
         self.refresh()
         if hasattr(self.main, "refresh_integrity"):
@@ -270,7 +272,7 @@ class SettingsPage(QWidget):
         return True
 
     def export_oma_rules(self, path: str | None = None) -> bool:
-        from ...rules.library import oma_source
+        from ...rules.library import oma_fleet, oma_source
         from ...rules.oma_pack import write_pack
         rules, supersedes, where = oma_source()
         if where == "missing":
@@ -280,13 +282,13 @@ class SettingsPage(QWidget):
                                                   "OM-A rules pack (*.json)")
             if not path:
                 return False
-        write_pack(Path(path), rules, supersedes)
+        write_pack(Path(path), rules, supersedes, oma_fleet())
         self.main.status(f"OM-A rules pack saved: {path} - company-confidential, company computers only.")
         return True
 
     def export_backup(self, path: str | None = None) -> bool:
         from ...data.backup import export_backup
-        from ...rules.library import oma_source
+        from ...rules.library import oma_fleet, oma_source
         from ...rules.oma_pack import make_pack
         if path is None:
             path, _ = QFileDialog.getSaveFileName(self, "Export data backup", "dispatch-backup.zip", "Backup (*.zip)")
@@ -295,7 +297,7 @@ class SettingsPage(QWidget):
         rules, supersedes, where = oma_source()
         try:
             info = export_backup(Path(path), data_dir(), Path(self.services.db_path),
-                                 oma_pack=make_pack(rules, supersedes) if where == "built-in" else None,
+                                 oma_pack=make_pack(rules, supersedes, aircraft=oma_fleet()) if where == "built-in" else None,
                                  app_version=__version__)
         except Exception as exc:  # noqa: BLE001 - disk full, locked file, ...
             QMessageBox.warning(self, "Export data backup", f"The backup was not saved.{chr(10) * 2}{exc}")

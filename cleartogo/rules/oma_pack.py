@@ -11,12 +11,13 @@ The pack is plain JSON (no code is ever loaded from it): every rule is checked b
 from __future__ import annotations
 
 import json
-from dataclasses import dataclass
+from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
 from typing import Any, Optional
 
 from ..core.enums import RuleSourceType, Severity, VerificationStatus
+from ..core.models import AircraftType
 from .rule import Rule, clean_parameters
 
 FORMAT = "cleartogo/oma-rules"
@@ -37,11 +38,13 @@ class OmaPack:
     supersedes: dict[str, list[str]]
     exported_at: str = ""
     revision: str = ""
+    aircraft: list[AircraftType] = field(default_factory=list)  # operator fleet types (optional, 2026-12-07)
 
     @property
     def summary(self) -> str:
         oma = sum(1 for r in self.rules if r.rule_id.startswith("OMA-"))
         return (f"{oma} OM-A rules, {len(self.rules) - oma} operator rules"
+                + (f", {len(self.aircraft)} aircraft types" if self.aircraft else "")
                 + (f", OM-A Rev {self.revision}" if self.revision else "")
                 + (f", exported {self.exported_at[:16].replace('T', ' ')}Z" if self.exported_at else ""))
 
@@ -108,16 +111,45 @@ def rule_from_dict(d: Any, where: str) -> Rule:
     return rule
 
 
-def make_pack(rules: list[Rule], supersedes: dict[str, list[str]], now: Optional[datetime] = None) -> dict:
+_AC_FIELDS = {"code": str, "name": str, "engine_count": int, "max_crosswind_kt": float, "max_tailwind_kt": float,
+              "min_runway_length_m": int, "min_runway_width_m": int, "required_rff_category": int,
+              "data_source": str, "approach_category": str, "oma_family": str}
+
+
+def aircraft_from_dict(d: Any, where: str) -> AircraftType:
+    if not isinstance(d, dict):
+        raise PackError(f"{where}: not an aircraft type")
+    vals: dict[str, Any] = {}
+    for k, typ in _AC_FIELDS.items():
+        v = d.get(k)
+        if v is None:
+            if k in ("code", "name"):
+                raise PackError(f"{where}: '{k}' is missing")
+            vals[k] = "" if typ is str else None
+            continue
+        if typ is str:
+            if not isinstance(v, str):
+                raise PackError(f"{where}: '{k}' must be text")
+        elif isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
+            raise PackError(f"{where}: '{k}' must be a number")
+        vals[k] = typ(v) if typ is not str else v.strip()
+    if not vals["code"]:
+        raise PackError(f"{where}: aircraft code is empty")
+    return AircraftType(is_demo=False, **vals)
+
+
+def make_pack(rules: list[Rule], supersedes: dict[str, list[str]], now: Optional[datetime] = None,
+              aircraft: Optional[list[AircraftType]] = None) -> dict:
     now = now or datetime.now(timezone.utc)
     revs = sorted({r.revision for r in rules if r.rule_id.startswith("OMA-") and r.revision})
     return {
         "format": FORMAT, "format_version": FORMAT_VERSION,
         "exported_at": now.replace(tzinfo=None).isoformat(timespec="seconds"),
         "revision": "/".join(revs),
-        "notice": "ISRAIR OM-A content - company proprietary. Keep on company computers only; never publish.",
+        "notice": "Operator OM-A content - company proprietary. Keep on company computers only; never publish.",
         "supersedes": {k: list(v) for k, v in supersedes.items()},
         "rules": [rule_as_dict(r) for r in rules],
+        "aircraft": [{k: getattr(a, k) for k in _AC_FIELDS} for a in (aircraft or []) if not a.is_demo],
     }
 
 
@@ -140,8 +172,14 @@ def parse_pack(data: Any) -> OmaPack:
     if not isinstance(sup, dict) or not all(isinstance(k, str) and isinstance(v, list)
                                              and all(isinstance(x, str) for x in v) for k, v in sup.items()):
         raise PackError("'supersedes' must map a rule ID to a list of rule IDs.")
+    raw_ac = data.get("aircraft") or []  # packs exported before 2026-12-07 have none
+    if not isinstance(raw_ac, list):
+        raise PackError("'aircraft' must be a list.")
+    aircraft = [aircraft_from_dict(d, f"aircraft {i + 1}") for i, d in enumerate(raw_ac)]
+    if len({a.code for a in aircraft}) != len(aircraft):
+        raise PackError("The pack lists an aircraft type twice.")
     return OmaPack(rules, {k: list(v) for k, v in sup.items()}, str(data.get("exported_at") or ""),
-                   str(data.get("revision") or ""))
+                   str(data.get("revision") or ""), aircraft)
 
 
 def read_pack(path: Path) -> OmaPack:
@@ -152,8 +190,10 @@ def read_pack(path: Path) -> OmaPack:
     return parse_pack(data)
 
 
-def write_pack(path: Path, rules: list[Rule], supersedes: dict[str, list[str]]) -> None:
-    Path(path).write_text(json.dumps(make_pack(rules, supersedes), indent=1, ensure_ascii=False), encoding="utf-8")
+def write_pack(path: Path, rules: list[Rule], supersedes: dict[str, list[str]],
+               aircraft: Optional[list[AircraftType]] = None) -> None:
+    Path(path).write_text(json.dumps(make_pack(rules, supersedes, aircraft=aircraft), indent=1, ensure_ascii=False),
+                          encoding="utf-8")
 
 
 # ------------------------------------------------------------------ the pack installed on this computer

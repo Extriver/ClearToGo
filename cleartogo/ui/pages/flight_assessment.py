@@ -72,7 +72,7 @@ EDTO_COLS = [
     ("To", "End of the WX window, HHMM UTC."),
     ("APCH", "Planned approach: a saved approach from the Approach Minima Database (CAT C minima, OM-A 10.5.1.7.2) "
              "or 'Manual' + OM-A category. CAT I / II / III: DH + 200 ft, visibility + 800 m. NPA or circling: "
-             "MDH + 400 ft, visibility + 1500 m. Circling: Israir policy first (MDH >= 1000 ft, + 500 ft, 5000 m), "
+             "MDH + 400 ft, visibility + 1500 m. Circling: the OM-A circling policy first (rule OMA-10.1.5.2.1-01), "
              "then + 400 ft / + 1500 m."),
     ("RWY", "Runway of the planned approach."),
     ("DH/MDH", "Published DH (precision) or MDH (non-precision / circling), ft."),
@@ -116,7 +116,7 @@ class FlightAssessmentPage(QWidget):
         g = QGroupBox("Flight")
         f = QFormLayout(g)
         self.flight_no = QLineEdit()
-        self.flight_no.setPlaceholderText("e.g. 6H123")
+        self.flight_no.setPlaceholderText("e.g. XY123")
         self.flight_date = QDateEdit()
         self.flight_date.setDisplayFormat("dd MMM yyyy")
         self.flight_date.setCalendarPopup(True)

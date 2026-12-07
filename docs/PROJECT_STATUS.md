@@ -613,6 +613,24 @@ See git history and `docs/ARCHITECTURE.md`.
   code protection (Nuitka); moving the remaining ISRAIR-specific operator rules into packs; protection against
   setting the computer clock back.
 
+### No operator information in the installer (operator 2026-12-07)
+- The installer is sold to other operators, so the program carries **no operator name, flight numbers,
+  registrations or fleet**. `tests/test_no_operator_data.py` checks every shipped string (all modules except
+  `oma_rev41.py`); `packaging/check_no_oma.py` also scans the compiled build. Examples use fictional values (XY123).
+- **Moved into the OM-A rules pack** (from `oma_rev41.py`):
+  - the EDTO 180 registrations (rule OPR-EDTO180-001);
+  - the fleet types A320 / A330 (`oma_aircraft`, pack key `aircraft`; older packs without it still import);
+  - the home country (`OMA-2.3.7-01` parameter `home_countries`).
+- **Every OM-A rule the calculations read** is listed in `airport_engine.REQUIRED_OMA_RULES`. If one is missing (an
+  incomplete or another operator's pack), the result is UNKNOWN with the missing rules named, never a built-in number.
+- OM-A library paths are re-linked to this computer's library folder when the stored folder moved.
+- **Action for the operator:** `oma_rev41.py` changed. Export a new OM-A rules pack (Settings > OM-A rules) and import
+  it on the work computers **before** they get this version, otherwise the fleet and the EDTO 180 registrations are
+  missing there (results UNKNOWN).
+- **License keys:** only the exact issued key text is accepted (a changed last base64 letter is refused), and the key is
+  kept in the roaming profile and `%ProgramData%\ClearToGo` too, so it is entered once per computer and never again
+  after an update.
+
 ### Rebrand: Dispatch Assistant -> ClearToGo (operator 2026-12-06)
 - The app is renamed ClearToGo everywhere, with the tagline "dispatch compliance check": window, taskbar, installer,
   reports, code package `cleartogo` and GitHub repos `Extriver/ClearToGo` / `Extriver/ClearToGo-releases`.

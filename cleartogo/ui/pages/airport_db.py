@@ -37,7 +37,7 @@ AIRPORT_FIELDS = [
     FieldSpec("rff_category", "RFF category (published)", "int"),
     FieldSpec("oma_category", "OM-A aerodrome category (10.1.4.3)", "choice", choices=["", "A", "B", "C"]),
     FieldSpec("authorized_uses", "Authorised uses (DESTINATION, ALTERNATE, REFUELING)", "list",
-              tooltip="From 'ISRAIR Authorized Airports & Preferred Alternates' (OM-A 2.3.7). Empty = unknown."),
+              tooltip="From the operator's authorised airports list (OM-A 2.3.7). Empty = unknown."),
     FieldSpec("isolated", "Isolated aerodrome", "bool"),
     FieldSpec("us_special_pic", "USA Special PIC airport", "bool"),
     FieldSpec("data_source", "Data source / reference (e.g. AIP AD 2, date)", required=True),

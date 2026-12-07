@@ -558,9 +558,43 @@ def oma_rules() -> list[Rule]:
              "service. Non-scheduled / new destinations require the 2.3.7.5 approval procedure (VP Operations).",
              Src.OMA, "OM-A", chapter="2.3 Operations Specifications", section="2.3.7", **CH2,
              logic_ref="check_oma", verification_status=V.DRAFT, severity=Sev.CRITICAL,
-             parameters={"list_authorized_uses": ["DESTINATION", "ALTERNATE"]},
+             parameters={"list_authorized_uses": ["DESTINATION", "ALTERNATE"], "home_countries": ["ISRAEL", "IL"]},
              required_information="A/B/C category per airport.",
              notes="PDF p.88-92 (OM-A 2-39..43). Per-type lists imported (A320, A330). Operator 2026-11-16: every "
                    "airport on a type list is authorised as destination and alternate; the A330 four-column table "
                    "has no pairing meaning (both columns destination and alternate)."),
+        # operator rule kept with the OM-A rules (registrations are company data, never in the installer)
+        Rule("OPR-EDTO180-001", "EDTO 180 min approval per registration (operator statement - OM-A not yet updated)",
+             "Operator statement 2026-12-06: the airline is approved for EDTO with a maximum diversion time of 180 "
+             "minutes for the listed registrations. The OM-A (Ops Specs 2.3.1, 10.5.2) is not updated yet: for these "
+             "registrations the dispatcher chooses per EDTO alternate 'EDTO (120 min)' or 'EDTO (180 min)' (or a "
+             "60-min airport); every other aircraft keeps 120 min. The 180 min maximum diversion distance is taken "
+             "from OM-A 10.5.2 Table 3 where it is given; where it is not (A330), from max_diversion_distance_nm here "
+             "- empty until the operator enters it (then the 180 min distance is unknown: no circle, no suggestion "
+             "radius). EDTO alternate weather minima and period of validity are the same for 120 and 180 min "
+             "(OM-A 10.5.1.7).",
+             Src.DISPATCHER, "EDTO", source_document="Operator statement (dispatcher, 2026-12-06)",
+             logic_ref="engine.edto_approval",
+             parameters={"registrations": ["4X-ABI", "4X-BAK", "4X-BAL"], "max_diversion_min": 180,
+                         "max_diversion_distance_nm": {"A320": None, "A330": None}},
+             verification_status=V.DRAFT, severity=Sev.CRITICAL),
+    ]
+
+
+# --------------------------------------------------------------------------- fleet (moved from data/demo.py 2026-12-07)
+
+OMA_AIRCRAFT_SOURCE = ("OM-A: 2.3.1/2.3.3 (Ops Specs, fleet), 10.1.4.2 (RFFS), 10.1.5 (approach cat C), "
+                       "10.3.18.3.4.4/.5 (crosswind, A330 min width 45 m). Tailwind: rule OMA-10.3.18.3.4.4-02.")
+
+
+def oma_aircraft() -> list:
+    """The operator's fleet types - values come from OM-A rules, not from this record (except name/category)."""
+    from ..core.models import AircraftType
+    return [
+        AircraftType("A320", "AIRBUS A-320-232", 2, max_crosswind_kt=None, max_tailwind_kt=None,
+                     min_runway_length_m=None, min_runway_width_m=None, required_rff_category=None,
+                     is_demo=False, data_source=OMA_AIRCRAFT_SOURCE, approach_category="C", oma_family="A320"),
+        AircraftType("A330", "AIRBUS A-330-243", 2, max_crosswind_kt=None, max_tailwind_kt=None,
+                     min_runway_length_m=None, min_runway_width_m=45, required_rff_category=None,
+                     is_demo=False, data_source=OMA_AIRCRAFT_SOURCE, approach_category="C", oma_family="A330"),
     ]

@@ -166,7 +166,7 @@ class MainWindow(QMainWindow):
         sl.setSpacing(6)
         logo = QLabel()
         logo.setAlignment(Qt.AlignmentFlag.AlignHCenter)
-        logo.setToolTip(f"{APP_SHORT_NAME} - ISRAIR Flight Dispatch")
+        logo.setToolTip(f"{APP_SHORT_NAME} - dispatch compliance check")
         from pathlib import Path
         icon = Path(__file__).resolve().parent.parent / "resources" / "app.png"
         if icon.exists():

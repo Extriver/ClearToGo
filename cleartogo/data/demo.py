@@ -80,20 +80,19 @@ def demo_airports() -> list[AirportInfo]:
     ]
 
 
-OMA_AIRCRAFT_SOURCE = ("ISRAIR OM-A: 2.3.1/2.3.3 (Ops Specs, fleet), 10.1.4.2 (RFFS), 10.1.5 (approach cat C), "
-                       "10.3.18.3.4.4/.5 (crosswind, A330 min width 45 m). Tailwind: rule OMA-10.3.18.3.4.4-02.")
-
-
 def oma_aircraft() -> list[AircraftType]:
-    """Real ISRAIR fleet types - values come from OM-A rules, not from this record (except name/category)."""
-    return [
-        AircraftType("A320", "AIRBUS A-320-232", 2, max_crosswind_kt=None, max_tailwind_kt=None,
-                     min_runway_length_m=None, min_runway_width_m=None, required_rff_category=None,
-                     is_demo=False, data_source=OMA_AIRCRAFT_SOURCE, approach_category="C", oma_family="A320"),
-        AircraftType("A330", "AIRBUS A-330-243", 2, max_crosswind_kt=None, max_tailwind_kt=None,
-                     min_runway_length_m=None, min_runway_width_m=45, required_rff_category=None,
-                     is_demo=False, data_source=OMA_AIRCRAFT_SOURCE, approach_category="C", oma_family="A330"),
-    ]
+    """The operator's fleet types: built into the source copy (``oma_rev41.py``), else from this computer's OM-A
+    rules pack. The installer carries no operator fleet (operator 2026-12-07)."""
+    from ..rules.library import oma_fleet
+    return oma_fleet()
+
+
+
+
+def _builtin_fleet_record(ac: AircraftType) -> bool:
+    """A fleet record made by the application (source copy / OM-A pack), not by the operator: its data source starts
+    with the OM-A reference ("OM-A: 2.3.1/..."; before 2026-12-07 it had the operator's name in front)."""
+    return "OM-A: 2.3.1" in ac.data_source[:40]
 
 
 def demo_aircraft() -> list[AircraftType]:
@@ -238,17 +237,24 @@ def seed_reference_data(repo) -> dict[str, int]:
             added_ap += 1
         elif current.is_demo and current != a:
             repo.save_airport(a)  # fictional demo records are refreshed to the current definition
-    added_ac = 0
-    existing_ac = {a.code: a for a in repo.list_aircraft()}
-    for ac in demo_aircraft() + oma_aircraft():
-        cur = existing_ac.get(ac.code)
+    added_ac = sync_oma_aircraft(repo, demo_aircraft())
+    added_rules = repo.sync_default_rules()
+    return {"airports": added_ap, "aircraft": added_ac, "rules": added_rules}
+
+
+def sync_oma_aircraft(repo, extra: Optional[list[AircraftType]] = None) -> int:
+    """Insert the operator fleet types (source copy / imported OM-A pack) and the given extra types that do not exist
+    yet; refresh a built-in fleet record, keeping a tailwind value the operator may have entered. Returns the number
+    added. Records the operator created themselves are never changed."""
+    added = 0
+    existing = {a.code: a for a in repo.list_aircraft()}
+    for ac in (extra or []) + oma_aircraft():
+        cur = existing.get(ac.code)
         if cur is None:
             repo.save_aircraft(ac)
-            added_ac += 1
-        elif cur.data_source.startswith("ISRAIR OM-A") and cur != ac:
-            # built-in OM-A record: refresh, but keep a tailwind value the operator may have entered
+            added += 1
+        elif _builtin_fleet_record(cur) and cur != ac:
             if cur.max_tailwind_kt is not None:
                 ac.max_tailwind_kt = cur.max_tailwind_kt
             repo.save_aircraft(ac)
-    added_rules = repo.sync_default_rules()
-    return {"airports": added_ap, "aircraft": added_ac, "rules": added_rules}
+    return added

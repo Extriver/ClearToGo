@@ -706,8 +706,8 @@ class DispatchFlowPage(QWidget):
         g0 = QGroupBox("AFP - paste the ATC flight plan to fill the flight (optional)")
         v0 = QVBoxLayout(g0)
         self.afp = QPlainTextEdit()
-        self.afp.setPlaceholderText("(FPL-ISR971-IS -A332/H-... -LLBG2230 -N0459F340 DAFNA ... -KJFK1139 KBOS "
-                                    "-... REG/4XBAK RALT/BIKF CYYT) - drawn on the EDTO Map as soon as it is pasted.")
+        self.afp.setPlaceholderText("(FPL-ABC971-IS -A332/H-... -LLBG2230 -N0459F340 DAFNA ... -KJFK1139 KBOS "
+                                    "-... REG/XXABC RALT/BIKF CYYT) - drawn on the EDTO Map as soon as it is pasted.")
         self.afp.setMinimumHeight(170)  # its own step (redesign 2026-12-04): room for a whole AFP
         # a pasted AFP goes to the EDTO Map and is drawn there at once (operator 2026-11-20)
         self._afp_timer = QTimer(self)
@@ -754,7 +754,7 @@ class DispatchFlowPage(QWidget):
                                 "no CAT II/III and no VIS/RVR conversion (OM-A 10.1.5.2.10).")
         self.flight_no = QLineEdit()
         self.flight_no.setMaxLength(12)
-        self.flight_no.setPlaceholderText("e.g. 6H123 (optional)")
+        self.flight_no.setPlaceholderText("e.g. XY123 (optional)")
         # step layout (redesign 'New flight 1', 2026-12-04): labels above the fields, three columns
         f1 = QGridLayout()
         f1.setHorizontalSpacing(16)

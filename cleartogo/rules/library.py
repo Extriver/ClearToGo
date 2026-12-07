@@ -43,6 +43,19 @@ def oma_source() -> tuple[list[Rule], dict[str, list[str]], str]:
     return [], {}, "missing"
 
 
+def oma_fleet() -> list:
+    """The operator's fleet types (AircraftType): built into the source copy, else from the imported OM-A rules pack,
+    else none. Never in the installer (operator 2026-12-07)."""
+    try:
+        from .oma_rev41 import oma_aircraft
+        return oma_aircraft()
+    except ImportError:
+        pass
+    from .oma_pack import installed_pack
+    pack = installed_pack()
+    return list(pack.aircraft) if pack is not None else []
+
+
 def default_rules() -> list[Rule]:
     """All built-in rules: Phase 1 library (with superseded rules deactivated) + OM-A Rev 41 rules."""
     oma, supersedes, _ = oma_source()
@@ -176,20 +189,6 @@ def _phase1_rules() -> list[Rule]:
              parameters={"source_url": "https://davidmegginson.github.io/ourairports-data/runways.csv",
                          "timeout_s": 60},
              verification_status=V.DRAFT, severity=Sev.INFO),
-        Rule("OPR-EDTO180-001", "EDTO 180 min approval per registration (operator statement - OM-A not yet updated)",
-             "Operator statement 2026-12-06: the airline is approved for EDTO with a maximum diversion time of 180 "
-             "minutes for the listed registrations. The OM-A (Ops Specs 2.3.1, 10.5.2) is not updated yet: for these "
-             "registrations the dispatcher chooses per EDTO alternate 'EDTO (120 min)' or 'EDTO (180 min)' (or a "
-             "60-min airport); every other aircraft keeps 120 min. The 180 min maximum diversion distance is taken "
-             "from OM-A 10.5.2 Table 3 where it is given; where it is not (A330), from max_diversion_distance_nm here "
-             "- empty until the operator enters it (then the 180 min distance is unknown: no circle, no suggestion "
-             "radius). EDTO alternate weather minima and period of validity are the same for 120 and 180 min "
-             "(OM-A 10.5.1.7).",
-             Src.DISPATCHER, "EDTO", source_document="Operator statement (dispatcher, 2026-12-06)",
-             logic_ref="engine.edto_approval",
-             parameters={"registrations": ["4X-ABI", "4X-BAK", "4X-BAL"], "max_diversion_min": 180,
-                         "max_diversion_distance_nm": {"A320": None, "A330": None}},
-             verification_status=V.DRAFT, severity=Sev.CRITICAL),
         Rule("OPR-TKD-001", "Jeppesen Trip Kit - downloaded with the company trip kit link (minima import)",
              "Operator decision 2026-12-04: Approach Minima Database > Import Jeppesen trip kit > 'Download with "
              "trip kit link' downloads the terminal charts (coverage EJEP02) of the airports on the active "

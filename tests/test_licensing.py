@@ -124,3 +124,40 @@ def test_settings_license_group(keys, tmp_path, monkeypatch):
     assert "Licensed to ISRAIR" in page.license_lbl.text()
     assert page.copy_computer_code() == licensing.machine_code()
     win.close()
+
+
+def test_every_changed_letter_is_refused(keys):
+    """2026-12-07: a key changed in its last letter (base64's unused bits, e.g. ...6DA -> ...6DB) was accepted.
+    Now every single-letter change of a key is refused."""
+    priv, _ = keys
+    k = _key(priv, expires=date(2027, 12, 7))
+    assert licensing.check(k, today=TODAY).valid
+    abc = "ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789-_"
+    accepted = [(i, c) for i in range(len(k)) if k[i] != "." for c in abc
+                if c != k[i] and licensing.check(k[:i] + c + k[i + 1:], today=TODAY).valid]
+    assert accepted == []
+
+
+def test_key_survives_a_lost_data_folder_and_another_windows_user(keys, tmp_path, monkeypatch):
+    """2026-12-07: the key is entered once per computer - a lost data folder or another Windows user of the same
+    computer finds it in a backup copy and gets it back."""
+    priv, _ = keys
+    user1, user2, common = tmp_path / "user1", tmp_path / "user2", tmp_path / "common"
+    monkeypatch.setattr(licensing, "BACKUP_DIRS", [common])
+    k = _key(priv)
+    assert licensing.install(k, user1).valid
+    (user1 / licensing.LICENSE_FILE).unlink()                      # profile cleared
+    assert licensing.installed_status(user1).valid
+    assert (user1 / licensing.LICENSE_FILE).is_file()              # copied back
+    assert licensing.installed_status(user2).valid                 # another Windows user, same computer
+    (user1 / licensing.LICENSE_FILE).write_text("CTG1.bad.key", encoding="utf-8")
+    assert licensing.installed_key(user1) == k                     # a broken copy does not hide the valid one
+    assert (user1 / licensing.LICENSE_FILE).read_text(encoding="utf-8").strip() == k
+
+
+def test_backup_dirs_only_for_the_real_data_folder(monkeypatch):
+    monkeypatch.setenv("CLEARTOGO_DATA_DIR", "C:/somewhere")
+    assert licensing.default_backup_dirs() == []
+    monkeypatch.delenv("CLEARTOGO_DATA_DIR")
+    monkeypatch.setenv("PROGRAMDATA", "C:/ProgramData")
+    assert any(str(d).replace("\\", "/") == "C:/ProgramData/ClearToGo" for d in licensing.default_backup_dirs())

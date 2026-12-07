@@ -31,11 +31,13 @@ def rule_pages(notes: str) -> list[int]:
 
 
 def oma_pdf(repo) -> Optional[Path]:
+    from ..config import oma_document_file
     """The OM-A PDF registered in the OM-A Library (stored copy), else a PDF in the library folder."""
     try:
         for d in repo.list_oma_documents():
-            if d.file_path and Path(d.file_path).exists():
-                return Path(d.file_path)
+            found = oma_document_file(d.file_path)
+            if found:
+                return found
     except Exception:  # noqa: BLE001 - no library yet
         pass
     from ..config import oma_library_dir
