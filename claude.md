@@ -51,6 +51,13 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   `%LOCALAPPDATA%\ClearToGo-data` (`config.DATA_FOLDER`). Never make them the same folder. `data/rebrand.py` copies the old
   `%LOCALAPPDATA%\DispatchAssistant` data once; old pack / backup formats still import.
 
+- **Customers: install fresh, import once, updates never remove anything (operator 2026-12-07).** A new customer
+  installs an empty program (fictional demo data only, no OM-A) and gets the operator's data by import (data backup
+  and/or OM-A rules pack). An update must never delete, reset or re-require anything: data stays in
+  `ClearToGo-data` (never in the program folder); pack and backup formats stay readable forever (raise
+  `FORMAT_VERSION` only with code that still reads every older format); never add to
+  `airport_engine.REQUIRED_OMA_RULES` a rule that customers' packs lack (`tests/test_updates_keep_data.py` stops it -
+  operator decision first). Database changes stay additive.
 - **License keys (operator 2026-12-06, product is sold).** `cleartogo/licensing.py` (offline Ed25519 check, public key
   only). The PRIVATE signing key lives in `%USERPROFILE%\ClearToGo-license-keys` - never copy it into the project, commit
   it, print it or send it anywhere; never put it in the installer. Keys are made with the separate License Manager program

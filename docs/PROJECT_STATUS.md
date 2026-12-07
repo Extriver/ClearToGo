@@ -612,6 +612,22 @@ See git history and `docs/ARCHITECTURE.md`.
 - **Not done yet:** private update delivery for customers (the releases repo is private, so no auto-updates).
   Done since: code protection (Nuitka), operator data into packs, key list + clock protection (2026-12-07).
 
+### Customers: fresh install, one import, updates keep everything (operator 2026-12-07)
+- **A new customer** downloads the installer and gets an empty ClearToGo: fictional demo data only, no OM-A, no
+  operator information. It opens only with their license key. The operator then sends their data, which they import
+  once:
+  - Settings > Data backup > Import: database, OM-A rules, OM-A library and waypoints;
+  - or only the OM-A rules pack (Settings > OM-A rules).
+- **Updates never remove anything and never need a new import.**
+  - The data folder (`%LOCALAPPDATA%\ClearToGo-data`) is not touched by an update. It keeps the database, OM-A rules
+    pack, OM-A library, waypoints, trip kit, license key and key list state.
+  - Packs and backups of every older format still import.
+  - A new version may not need an OM-A rule that the customers' packs lack.
+  - `tests/test_updates_keep_data.py` checks all of this, including that starting a new version leaves every file and
+    record in place.
+- A restore (data backup) replaces only the database, OM-A rules, OM-A library and waypoints. The old copies are kept
+  in `before-restore-<time>`. The license key and the key list state are never touched by a restore.
+
 ### Security audit (2026-12-07)
 - Penetration tests of the license, key list, data backup, OM-A rules pack, report, trip kit download and searches.
   Report: `c:/AI Projects/License Manager/SECURITY_AUDIT_2026-12-07.md` (local only).

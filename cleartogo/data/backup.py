@@ -122,8 +122,9 @@ def read_backup(source: Path) -> BackupInfo:
             m = json.loads(z.read(MANIFEST).decode("utf-8"))
             if not isinstance(m, dict) or m.get("format") not in FORMATS:
                 raise BackupError("This file is not a ClearToGo data backup.")
-            if m.get("format_version") != FORMAT_VERSION:
-                raise BackupError("This backup was made by another version of the application - update the "
+            v = m.get("format_version")  # older formats stay readable; only a newer one is refused
+            if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= FORMAT_VERSION:
+                raise BackupError("This backup was made by a newer version of the application - update the "
                                   "application and try again.")
             if not z.read(DB_NAME)[:16].startswith(b"SQLite format 3"):
                 raise BackupError("The database in the backup is damaged - not restored.")
