@@ -46,7 +46,7 @@ class LicenseDialog(QDialog):
         btns.addStretch(1)
         self.activate_btn = QPushButton("Activate")
         self.activate_btn.setObjectName("Primary")
-        self.activate_btn.clicked.connect(self.activate)
+        self.activate_btn.clicked.connect(lambda: self.activate())  # clicked(bool) would pass False as the key text
         close = QPushButton("Quit ClearToGo" if startup else "Close")
         close.clicked.connect(self.reject)
         btns.addWidget(self.activate_btn)

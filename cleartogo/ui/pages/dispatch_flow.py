@@ -386,7 +386,7 @@ class DispatchFlowPage(QWidget):
         self.new_btn = QPushButton("New flight")
         self.new_btn.setObjectName("Primary")
         self.new_btn.setToolTip("Clear the current flight and start a new one (saved approaches are kept).")
-        self.new_btn.clicked.connect(self.new_flight)
+        self.new_btn.clicked.connect(lambda: self.new_flight())  # clicked(bool) would pass False as confirm
         th.addWidget(self.new_btn)
         # operator 2026-12-04: hide the flights list to give the result panel more room
         self.hide_flights_btn = QPushButton("«")

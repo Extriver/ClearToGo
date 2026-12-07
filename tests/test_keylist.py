@@ -250,3 +250,18 @@ def test_hourly_watch_closes_on_a_revoked_key(keys, tmp_path, monkeypatch):
     app.processEvents()
     assert quit_ and "no longer active" in shown[-1]
     w.close()
+
+
+def test_the_activate_button_uses_the_pasted_key(keys, tmp_path, monkeypatch):
+    """1.0.50 bug (2026-12-07): the button's clicked(bool) reached activate() as the key text (False), so every key got
+    'No license key entered.'. Click the real button."""
+    from PySide6 import QtWidgets
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from cleartogo.ui.license_dialog import LicenseDialog
+    a = _key(keys)
+    serve(monkeypatch, signed_list(keys, datetime.now(timezone.utc), a))
+    dlg = LicenseDialog(tmp_path)
+    dlg.key.setPlainText(a)
+    dlg.activate_btn.click()
+    assert dlg.status.valid, dlg.status.reason
+    assert licensing.installed_key(tmp_path) == "".join(a.split())

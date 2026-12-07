@@ -1709,3 +1709,24 @@ def test_flow_checklist_order_and_passed_items():
     ok = FlowRow("XDST", "DEST", "-", approach="ILS RWY 13L", final_minima="200 ft / VIS 800 m (x)")
     ok.wx_status = Status.VALID
     assert flow_checklist(ok) == [{"level": "ok", "name": "Weather", "text": "TAF meets 200 ft / VIS 800 m in the window"}]
+
+
+def test_new_flight_button_asks_first(tmp_path, monkeypatch):
+    """The 'New flight' button's clicked(bool) reached new_flight() as confirm=False, so a flight was cleared without
+    asking (found 2026-12-07). Click the real button."""
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
+    asked = []
+    monkeypatch.setattr(df.QMessageBox, "question",
+                        lambda *a, **k: asked.append(a[1]) or df.QMessageBox.StandardButton.No)
+    win = MainWindow(Services(tmp_path / "n.db"))
+    try:
+        p = win.page("Dispatch Flow")
+        monkeypatch.setattr(p, "_has_flight", lambda: True)
+        p.new_btn.click()
+        assert asked == ["New flight"]
+    finally:
+        win.close()
