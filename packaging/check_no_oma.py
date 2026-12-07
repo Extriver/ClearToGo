@@ -45,6 +45,9 @@ def operator_words() -> list[str]:
     return ["israir"] + [str(x) for x in (regs[0] if regs else [])]
 
 
+# The operator's OM-A revision or PDF name and its flight numbers (6H / ISR): never in the public installer.
+OPERATOR_PATTERNS = rb"OM-A Rev(?:ision)? ?\d|(?i:OMA_REV\d+\.pdf)|(?<![A-Za-z0-9])(?:6H|ISR) ?\d{3,4}(?![0-9])"
+
 MARKER = "cleartogo/oma-rules"  # a string the application always contains (oma_pack.FORMAT): proves the scan sees it
 
 
@@ -76,6 +79,9 @@ def check_nuitka(folder: str, report: str) -> int:
     for w in operator_words():  # operator name / registrations: the installer is sold to other operators (2026-12-07)
         if w.lower().encode("utf-8") in low or w.lower().encode("utf-16-le") in low:
             problems.append(f"operator information in the build: {w!r}")
+    import re
+    for m in re.finditer(OPERATOR_PATTERNS, blob):  # 2026-12-07 public release check: OM-A revision / file, flights
+        problems.append(f"operator information in the build: {m.group(0).decode('latin-1')!r}")
     print(f"Checked {len([m for m in modules if m.startswith('cleartogo')])} application modules, {len(texts)} OM-A texts "
           f"(Nuitka build).")
     for p in problems:

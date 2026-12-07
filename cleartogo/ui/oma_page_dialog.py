@@ -165,7 +165,7 @@ def open_rule_source(parent, repo, rule_id: str, find: str = "") -> Optional[Oma
     if pdf is None:
         QMessageBox.information(parent, "OM-A source",
                                 "No OM-A is registered on this PC. Open OM-A Library -> 'Register OM-A document "
-                                f"(PDF)' and choose OMA_REV41.pdf. Then the source pages open here.\n\n({rule_id}: PDF "
+                                f"(PDF)' and choose your OM-A PDF. Then the source pages open here.\n\n({rule_id}: PDF "
                                 f"page {pages[0]})")
         return None
     dlg = OmaPageDialog(pdf, pages, f"{rule_id} {rule.title if rule else ''}".strip(), parent, find=find)
