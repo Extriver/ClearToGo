@@ -642,10 +642,13 @@ See git history and `docs/ARCHITECTURE.md`.
 
 ### License key list: revoked keys stop working (operator 2026-12-07, rule OPR-LIC-001)
 - **A key works only while the License Manager lists it.** The License Manager publishes a signed list of the valid
-  keys (fingerprints only, no customer names) to the PRIVATE repository `Extriver/license-lists`
-  (`cleartogo/keylist.txt`) after every issue, renewal, revocation or deletion, or with "Publish key lists".
-- **ClearToGo reads it** at start and every hour (`online/keylist.py`, network exception 6) with a read-only access
-  code built into the release only (secret `KEYLIST_TOKEN`; `online/keylist_token.py` stays empty in git).
+  keys (fingerprints only, no customer names, padded with stable dummies so the number of keys does not show) to the
+  PUBLIC repository `Extriver/license-lists-public` (`cleartogo/keylist.txt`) after every issue, renewal, revocation or
+  deletion, or with "Publish key lists". Public since 2026-12-07 (operator): reading it gives nothing, a changed list is
+  refused by its signature, and there is no access code in the program that could be extracted and misused to cut every
+  customer off. The License Manager also writes the old PRIVATE copy (`Extriver/license-lists`) for versions up to
+  1.0.49, which read it with a built-in access code; delete that code once every computer runs a newer version.
+- **ClearToGo reads it** at start and every hour (`online/keylist.py`, network exception 6), no access code.
   - Revoked, deleted or expired: ClearToGo closes (within about an hour if it is open) and asks for a new key.
   - No connection: the last list works for 7 days, then a "Verifying the license" window with 'Try again' (the key is
     never asked for again because of a missing connection). That window also installs a newer version if there is one.
@@ -654,9 +657,8 @@ See git history and `docs/ARCHITECTURE.md`.
 - **Security (audit 2026-12-07, as in OCC Hub):** the computer clock cannot revive an expired key (GitHub's time is used
   online), and the offline days cannot be extended by editing files (state sealed for the computer, kept in every key
   backup folder, newest wins; a clock set back more than 1 h is refused offline).
-- **Before the next release (operator):** add the secret `KEYLIST_TOKEN` to `Extriver/ClearToGo` (the same read-only
-  token as OCC Hub) and press License Manager > "Publish key lists" once. The release stops without them. The work
-  computers need internet at the first start of that version.
+- **Before the next release (operator):** License Manager > "Publish key lists" once, so the public list exists. The
+  release stops without it (secret `KEYLIST_TOKEN` is no longer used by new builds).
 
 ### No operator information in the installer (operator 2026-12-07)
 - The installer is sold to other operators, so the program carries **no operator name, flight numbers,

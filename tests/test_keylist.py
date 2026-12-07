@@ -151,9 +151,13 @@ def test_state_kept_in_every_backup_folder(keys, tmp_path, monkeypatch):
         assert (tmp_path / d / keylist.STATE_FILE).is_file()
 
 
-def test_no_token_in_the_source_code():
-    from cleartogo.online import keylist_token
-    assert keylist_token.TOKEN == ""
+def test_the_list_is_read_without_an_access_code():
+    """2026-12-07: the list is public (signed, fingerprints only): no access code in the program to extract."""
+    import importlib.util
+    import inspect
+    assert importlib.util.find_spec("cleartogo.online.keylist_token") is None
+    assert keylist.URL.startswith("https://raw.githubusercontent.com/Extriver/license-lists-public/")
+    assert "Authorization" not in inspect.getsource(keylist._download_from_github)
 
 
 def test_malformed_lists_never_crash(keys, tmp_path, monkeypatch):

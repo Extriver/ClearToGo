@@ -179,8 +179,8 @@ def _phase1_rules() -> list[Rule]:
              verification_status=V.DRAFT, severity=Sev.INFO),
         Rule("OPR-LIC-001", "License key list - a key works only while the supplier lists it",
              "Operator decision 2026-12-07: the installed application reads the signed list of valid license keys "
-             "(fingerprints only, no names) from the supplier's private repository at start and every hour, with a "
-             "read-only access code. A revoked, deleted or expired key closes the application and asks for a new key. "
+             "(fingerprints only, no names) from the supplier's public repository at start and every hour (no access "
+             "code; a changed list is refused by its signature). A revoked, deleted or expired key closes the application and asks for a new key. "
              "Without a connection the last list is used for 7 days, then 'Try again' (the key is never asked for "
              "again because of a missing connection). Only the list is downloaded; no flight, weather or user data is "
              "sent.",

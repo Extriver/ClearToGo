@@ -71,9 +71,7 @@ def self_test(out: str) -> int:
         from cryptography.hazmat.primitives import serialization
         from cryptography.hazmat.primitives.asymmetric.ed25519 import Ed25519PrivateKey
         from cleartogo import licensing
-        from cleartogo.online import keylist, keylist_token
-        if os.environ.get("KEYLIST_TOKEN") and not keylist_token.TOKEN:
-            raise AssertionError("the key list access code is not in the build")
+        from cleartogo.online import keylist
         priv = Ed25519PrivateKey.generate()
         pub = licensing._b64e(priv.public_key().public_bytes(serialization.Encoding.Raw, serialization.PublicFormat.Raw))
         key = licensing.sign(licensing.License("SELFTEST", "Self test", date(2026, 1, 1), date(2026, 6, 30)), priv)
@@ -96,8 +94,7 @@ def self_test(out: str) -> int:
                 assert keylist.check(key, Path(d), t0, pub).result == keylist.NOT_LISTED  # revoked
         finally:
             keylist.download = saved
-        return "listed / expired by server time / clock set back / revoked all handled" + (
-            "; access code built in" if keylist_token.TOKEN else "; no access code (local build)")
+        return "listed / expired by server time / clock set back / revoked all handled"
 
     for name, fn in (("pdf", pdf), ("license", license_check), ("database", database), ("no OM-A", oma_absent),
                      ("key list", key_list), ("qt", qt)):

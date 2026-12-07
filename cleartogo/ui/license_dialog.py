@@ -63,7 +63,7 @@ class LicenseDialog(QDialog):
             kl = keylist.check(text, self.data)
             if kl.result != keylist.LISTED:
                 st = licensing.LicenseStatus(False, kl.reason, st.license)
-            if kl.result == keylist.UNAVAILABLE:  # list not readable (e.g. a replaced access code): newer version?
+            if kl.result == keylist.UNAVAILABLE:  # list not readable (e.g. moved by an older version): newer version?
                 install_newer_version(self.msg)
         if st.valid:
             st = licensing.install(text, self.data)

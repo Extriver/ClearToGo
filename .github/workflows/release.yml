@@ -103,27 +103,17 @@ jobs:
           exit 0
 
       - name: Key list access
-        # License keys work only while the License Manager lists them (rule OPR-LIC-001): the build carries a read-only
-        # access code to the PRIVATE list. Stop here if it is missing or cannot read the list.
+        # License keys work only while the License Manager lists them (rule OPR-LIC-001). The list is PUBLIC (signed,
+        # fingerprints only - no access code in the program, 2026-12-07). Stop here if the program could not read it.
         shell: pwsh
-        env:
-          KEYLIST_TOKEN: ${{ secrets.KEYLIST_TOKEN }}
         run: |
-          if (-not $env:KEYLIST_TOKEN) {
-            Write-Output "::error title=KEYLIST_TOKEN missing::Add the secret KEYLIST_TOKEN (read-only access to Extriver/license-lists) in Settings > Secrets and variables > Actions."
-            exit 1
-          }
-          if ($env:KEYLIST_TOKEN -notmatch '^[A-Za-z0-9_]+$') { Write-Output "::error::KEYLIST_TOKEN has unexpected characters"; exit 1 }
-          $h = @{ Authorization = "Bearer $env:KEYLIST_TOKEN"; Accept = "application/vnd.github.raw+json"; "User-Agent" = "cleartogo-release" }
-          try { $list = Invoke-RestMethod -Headers $h "https://api.github.com/repos/Extriver/license-lists/contents/cleartogo/keylist.txt" }
-          catch { Write-Output "::error title=Key list not readable::Publish the ClearToGo key list (License Manager > Publish key lists) and check the token. $($_.Exception.Message)"; exit 1 }
+          try { $list = Invoke-RestMethod -Headers @{ "User-Agent" = "ClearToGo/1.0" } "https://raw.githubusercontent.com/Extriver/license-lists-public/main/cleartogo/keylist.txt" }
+          catch { Write-Output "::error title=Key list not readable::Publish the ClearToGo key list (License Manager > Publish key lists). $($_.Exception.Message)"; exit 1 }
           if (-not "$list".Trim().StartsWith("CTGL1.")) { Write-Output "::error::cleartogo/keylist.txt is not a ClearToGo key list"; exit 1 }
           Write-Host "Key list readable."
 
       - name: Test, build, check no OM-A, pack
         shell: pwsh
-        env:
-          KEYLIST_TOKEN: ${{ secrets.KEYLIST_TOKEN }}
         run: |
           ./packaging/build.ps1 -Version ${{ steps.version.outputs.version }} -Pack -Python python
           if ($LASTEXITCODE -ne 0) { exit 1 }

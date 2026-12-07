@@ -2,9 +2,10 @@
 Manager lists it - a revoked or deleted key stops working.
 
 The list holds fingerprints only (sha256 of the key text, no customer names) and is signed with the ClearToGo signing
-key: ``CTGL1.<data>.<signature>``. It is read from the PRIVATE repository Extriver/license-lists through the GitHub API
-with a read-only access code built into the installed program (``keylist_token``). The request carries the access code
-and a generic client name only - no flight, weather or user data.
+key: ``CTGL1.<data>.<signature>``. It is read from the PUBLIC repository Extriver/license-lists-public (operator
+2026-12-07): reading it gives nothing and a changed list is refused (signature), and no access code is built into the
+program that could be extracted and misused. The request carries a generic client name only - no flight, weather or
+user data.
 
 Checked at start and every hour. Offline, the last list is used for GRACE days. Security (audit 2026-12-07):
 - the time of the last download and the latest time seen are kept sealed for this computer (an edited or copied file is
@@ -28,7 +29,7 @@ from typing import Callable, Optional
 from .. import licensing
 
 PREFIX = "CTGL1"
-URL = "https://api.github.com/repos/Extriver/license-lists/contents/cleartogo/keylist.txt"
+URL = "https://raw.githubusercontent.com/Extriver/license-lists-public/main/cleartogo/keylist.txt"
 LIST_FILE = "keylist.txt"
 STATE_FILE = "keylist-checked.txt"
 GRACE = timedelta(days=7)
@@ -50,12 +51,7 @@ def _download_from_github() -> tuple[str, Optional[datetime]]:
     """The list text and GitHub's time. Raises on any failure."""
     import urllib.request
     from email.utils import parsedate_to_datetime
-    from .keylist_token import TOKEN
-    if not TOKEN:
-        raise RuntimeError("this version was built without access to the key list")
-    req = urllib.request.Request(URL, headers={"Authorization": f"Bearer {TOKEN}",
-                                               "Accept": "application/vnd.github.raw+json",
-                                               "X-GitHub-Api-Version": "2022-11-28", "User-Agent": "ClearToGo/1.0"})
+    req = urllib.request.Request(URL, headers={"User-Agent": "ClearToGo/1.0", "Cache-Control": "no-cache"})
     try:
         with urllib.request.urlopen(req, timeout=15) as res:  # noqa: S310 - fixed https URL
             text = res.read(1_000_000).decode("utf-8", "replace")
