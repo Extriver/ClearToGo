@@ -74,7 +74,7 @@ def airport_to_domain(row: AirportRow) -> AirportInfo:
         oma_category=row.oma_category or "", authorized_uses=list(row.authorized_uses or []),
         isolated=bool(row.isolated), us_special_pic=bool(row.us_special_pic),
         runways=[Runway(r.designator, r.true_heading_deg, r.length_m, r.width_m, r.tora_m, r.toda_m,
-                        r.asda_m, r.lda_m, r.surface, r.lighting) for r in row.runways],
+                        r.asda_m, r.lda_m, r.surface, r.lighting, r.data_source or "") for r in row.runways],
         approaches=[Approach(a.runway, a.approach_type, a.name, a.minimum_height_ft, a.minimum_visibility_m,
                              list(a.required_navaids or []), a.is_precision, a.category or "",
                              True if a.alternate_minima_authorized is None else a.alternate_minima_authorized)
@@ -318,7 +318,8 @@ class Repository:
             row.updated_at = _now()
             row.runways = [RunwayRow(designator=r.designator, true_heading_deg=r.true_heading_deg,
                                      length_m=r.length_m, width_m=r.width_m, tora_m=r.tora_m, toda_m=r.toda_m,
-                                     asda_m=r.asda_m, lda_m=r.lda_m, surface=r.surface, lighting=r.lighting)
+                                     asda_m=r.asda_m, lda_m=r.lda_m, surface=r.surface, lighting=r.lighting,
+                                     data_source=r.data_source)
                            for r in a.runways if not r.is_reference]  # reference list: never stored
             row.approaches = [ApproachRow(runway=p.runway, approach_type=p.approach_type, name=p.name,
                                           minimum_height_ft=p.minimum_height_ft,

@@ -563,6 +563,26 @@ See git history and `docs/ARCHITECTURE.md`.
 - RWYCC is not an input: precipitation is assessed at RWYCC 5 and flagged.
 - Open interpretation questions Q1–Q7 are listed in the requirements register.
 
+### Runways from the Jeppesen trip kit airport charts (operator 2026-12-08)
+- **Why:** the OurAirports list is volunteer data and can be out of date (EINN renumbered 06/24 -> 05/23 is still
+  06/24 there; its heading field is also wrong at several airports - BIKF, LTFM, LPPR, HECA checked against the runway
+  end coordinates).
+- **Airports database > 'Import runways from trip kit…'** (`data/jeppesen_runways.py`, `data/runway_import.py`,
+  `ui/runway_import_dialog.py`): reads the 10-9 airport chart pages found through each trip kit PDF's table of contents
+  (252 airports in ~12 s, nothing written next to the PDFs). Per runway direction: designator, true heading (magnetic
+  bearing on the diagram + the chart's variation, only if the bearing matches the runway number and the two ends are
+  180 deg apart), length (label written along the runway, only if unambiguous and not shorter than TORA/LDA), width,
+  LDA ('Landing beyond Threshold'), TORA ('From rwy head' footnote or value; 'NA' = take-off not available, noted),
+  lighting text. TODA / ASDA / surface are not on the chart.
+- Nothing is guessed: an empty cell stays empty, anything that does not fit is listed for manual entry. Ticked
+  airports are saved as entered runways with `Runway.data_source` 'Jeppesen trip kit 10-9 <date> (<file> p.N) - NOT
+  VERIFIED' (new additive column `runways.data_source`) and a note in the airport record; they replace the
+  reference list for that airport. Airports that already have entered runways are never overwritten. Editing a runway
+  makes it an entered runway.
+- Checked on all 18 trip kits: 767 runways; true headings within 2.5 deg of the runway end coordinates for 684 of 686.
+- An approach to a runway missing only from the reference list is UNKNOWN (not INVALID) with the advice to enter the
+  runways (2026-12-08).
+
 ### Runways from the OurAirports reference list (operator 2026-12-05)
 - Only 4 demo airports had runway records, so the wind check said "no runway data" at all 255 charted airports.
 - Where no runways are entered, the app now uses the bundled OurAirports runway list (public domain):

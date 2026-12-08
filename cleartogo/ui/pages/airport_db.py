@@ -122,7 +122,10 @@ class AirportDatabasePage(QWidget):
         b_del = QPushButton("Delete airport")
         b_del.setObjectName("Danger")
         b_del.clicked.connect(self._delete_airport)
-        al.addLayout(hbox(b_quick, b_add, b_edit, b_del, None))
+        b_rwimp = QPushButton("Import runways from trip kit…")
+        b_rwimp.setToolTip("Read runway data from the Jeppesen trip kit airport charts (10-9) - saved as NOT VERIFIED")
+        b_rwimp.clicked.connect(lambda: self.import_runways())
+        al.addLayout(hbox(b_quick, b_add, b_edit, b_del, b_rwimp, None))
         split = QSplitter(Qt.Orientation.Vertical)
         self.ap_table = make_table(["ICAO", "Name", "Country", "OM-A cat", "Authorised", "Hours", "RFF", "Runways",
                                     "Approaches", "Demo", "Source"])
@@ -141,7 +144,7 @@ class AirportDatabasePage(QWidget):
         b_rw_del.clicked.connect(self._delete_runway)
         dl.addLayout(hbox(b_rw_add, b_rw_edit, b_rw_del, None))
         self.rw_table = make_table(["RWY", "True hdg", "Length", "Width", "TORA", "TODA", "ASDA", "LDA",
-                                    "Surface", "Lighting"])
+                                    "Surface", "Lighting", "Source"])
         dl.addWidget(self.rw_table)
         b_ap_add = QPushButton("Add approach")
         b_ap_add.clicked.connect(self._add_approach)
@@ -281,10 +284,26 @@ class AirportDatabasePage(QWidget):
         rws = a.runways if a else []
         aps = a.approaches if a else []
         fill_table(self.rw_table, [[r.designator, r.true_heading_deg, r.length_m, r.width_m, r.tora_m, r.toda_m,
-                                    r.asda_m, r.lda_m, r.surface, r.lighting] for r in rws])
+                                    r.asda_m, r.lda_m, r.surface, r.lighting,
+                                    r.data_source or "entered"] for r in rws])
         fill_table(self.appr_table, [[p.label, p.runway, p.approach_type, p.category, p.minimum_height_ft,
                                       p.minimum_visibility_m, ", ".join(p.required_navaids),
                                       "yes" if p.alternate_minima_authorized else "NOT AUTH"] for p in aps])
+
+    def import_runways(self):
+        """'Import runways from trip kit' window (operator 2026-12-08); the list refreshes when it closes."""
+        from ..runway_import_dialog import RunwayImportDialog
+        dlg = RunwayImportDialog(self.services, self)
+        dlg.finished.connect(lambda *_: self._after_runway_import(dlg))
+        dlg.show()
+        self._rw_dlg = dlg
+        return dlg
+
+    def _after_runway_import(self, dlg) -> None:
+        if dlg.saved:
+            self.refresh()
+            self.main.status(f"Runways of {dlg.saved} airport(s) imported from the Jeppesen trip kit - NOT VERIFIED "
+                             "until checked against the charts.")
 
     def _quick_entry(self) -> None:
         from PySide6.QtWidgets import QInputDialog

@@ -18,8 +18,8 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
 - Navigraph data in `data/navdata/` is licensed to the user personally: never commit, copy into the repo or send it
   externally (like the OM-A). Tests use small fictional nav files.
 - Jeppesen Trip Kit PDFs in `data/tripkit/` (and their `minima-cache.json`) are licensed to the company: never commit,
-  copy into the repo or send externally. The app only READS them (`data/jeppesen_tripkit.py`, `data/tripkit_import.py`);
-  imported minima are NOT VERIFIED. The trip kit link (access token) is a credential: never store it in the project.
+  copy into the repo or send externally. The app only READS them (`data/jeppesen_tripkit.py`, `data/tripkit_import.py`; runways from the 10-9
+  airport charts: `data/jeppesen_runways.py`, `data/runway_import.py`); imported minima and runways are NOT VERIFIED. The trip kit link (access token) is a credential: never store it in the project.
   Tests draw fictional charts.
 - **No live data feeds** (operator decision), with SIX exceptions. (1) NAT track messages downloaded from the FAA
   NMS (`online/nat_fetch.py`, rule OPR-NAT-001, operator 2026-11-30) for the 'NAT tracks' window and the EDTO Map track overlay (2026-12-04) - information only.

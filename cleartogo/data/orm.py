@@ -107,6 +107,8 @@ class RunwayRow(Base):
     lda_m: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)
     surface: Mapped[str] = mapped_column(String(40), default="")
     lighting: Mapped[str] = mapped_column(String(80), default="")
+    # where the values come from: "" = entered by the dispatcher; e.g. "Jeppesen trip kit 10-9 ... NOT VERIFIED"
+    data_source: Mapped[str] = mapped_column(String(200), default="")
     airport: Mapped[AirportRow] = relationship(back_populates="runways")
 
 
