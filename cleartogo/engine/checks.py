@@ -771,7 +771,14 @@ def check_approaches(ctx: AirportContext) -> CheckResult:
         elif ap.category != "CIRCLING" and ap.runway not in usable_rwys:
             st = Status.INVALID
             known = [rw.designator for rw in a.runways]
-            if ap.runway not in known:
+            if ap.runway not in known and all(rw.is_reference for rw in a.runways):
+                # Only the reference list (NOT VERIFIED) contradicts the approach - it may be out of date (e.g. EINN
+                # renumbered 06/24 -> 05/23, operator 2026-12-08). Not proven unusable: UNKNOWN, never VALID (SYS-001).
+                st = Status.UNKNOWN
+                row["remarks"].append(f"runway {ap.runway} is not in the reference runway list for {ctx.icao} "
+                                      f"({', '.join(known)}; OurAirports, NOT VERIFIED - may be out of date, e.g. "
+                                      "renumbered runways) - enter the airport's runways in the Airports database")
+            elif ap.runway not in known:
                 row["remarks"].append(f"runway {ap.runway} does not exist in the runway data for {ctx.icao} (runways: "
                                       f"{', '.join(known)}) - check the runway number of this approach")
             else:

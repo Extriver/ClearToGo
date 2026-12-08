@@ -183,3 +183,25 @@ def test_calculation_states_country_rules_and_conversion():
     assert "USA alternate table applied" in t and "1 1/2SM" in t
     *_, x = assess("ALT1", [ILSV], "27008KT 9999 BKN030", edto=True)
     assert "rules applied" not in minima_summary(x)
+
+
+def test_approach_runway_missing_only_from_the_reference_list_is_unknown_not_invalid():
+    """EINN case 2026-12-08: the bundled OurAirports list still says 06/24, the airport's runways are now 05/23. The
+    reference list is NOT VERIFIED and may be out of date: an approach to RWY 05 is UNKNOWN (enter the runways), never
+    INVALID or VALID. Entered runways that lack the runway keep INVALID."""
+    from types import SimpleNamespace
+    from cleartogo.core.models import REFERENCE_RUNWAYS, Runway
+    from cleartogo.engine.checks import check_approaches
+    app = Approach("05", "ILS", "ILS RWY 05", 200, 550, [], True, "CAT I", vis_kind="RVR")
+
+    def result(source):
+        rwys = [Runway("06", 52.0, 3199, 45, data_source=source), Runway("24", 232.0, 3199, 45, data_source=source)]
+        ctx = SimpleNamespace(airport=SimpleNamespace(approaches=[app], runways=rwys), notam_effects=None,
+                              usable_runways=rwys, runway_rows=[], icao="XRWY", landing_minima={}, approach_rows=[], flags={}, available_approaches=[],
+                              role=SimpleNamespace(is_arrival=True))
+        return check_approaches(ctx)
+    ref = result(REFERENCE_RUNWAYS)
+    text = " ".join(ref.reasons) + str(ref.details)
+    assert ref.status == Status.UNKNOWN, (ref.status, text)
+    assert "not in the reference runway list" in text and "Airports database" in text
+    assert result("").status == Status.INVALID
