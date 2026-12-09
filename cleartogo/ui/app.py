@@ -116,6 +116,8 @@ def _log_error(text: str) -> None:
             sys.stderr.write(text)
     except (OSError, ValueError):  # UnicodeEncodeError is a ValueError
         pass
+    from ..diagnostics import log_error
+    log_error(text)  # kept for Settings > 'Save diagnostics...' (operator 2026-12-10)
 
 
 def _apply_restore() -> str | None:

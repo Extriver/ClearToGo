@@ -157,6 +157,17 @@ class SettingsPage(QWidget):
         self.update_btn.clicked.connect(self.check_updates)
         gul.addLayout(hbox(self.update_btn, None))
         lay.addWidget(gu)
+        gs = QGroupBox("Support")
+        gsl = QVBoxLayout(gs)
+        sl = QLabel("If something does not work, save a diagnostics file and email it to your ClearToGo supplier. It is a "
+                    "text file you can read first: versions, license status (not the key), counts of rules and records, "
+                    "and recent errors - no OM-A text, flight, weather or NOTAM data.")
+        sl.setWordWrap(True)
+        gsl.addWidget(sl)
+        self.diag_btn = QPushButton("Save diagnostics...")
+        self.diag_btn.clicked.connect(lambda: self.save_diagnostics())
+        gsl.addLayout(hbox(self.diag_btn, None))
+        lay.addWidget(gs)
         g2 = QGroupBox("Demo data")
         g2l = QVBoxLayout(g2)
         n = QLabel("Re-adds any missing FICTIONAL demo airports (XDMA-XDMD), demo aircraft types (DMO1, DMO2) and "
@@ -370,6 +381,24 @@ class SettingsPage(QWidget):
         if ok and dlg.status is not None:
             self.main.status(dlg.status.text)
         return bool(ok)
+
+    def save_diagnostics(self, path: str | None = None) -> str | None:
+        """Write the diagnostics text file (cleartogo/diagnostics.py); nothing is sent."""
+        from datetime import datetime
+        from ...diagnostics import report
+        if path is None:
+            default = Path.home() / "Desktop" / f"ClearToGo-diagnostics-{datetime.now():%Y%m%d-%H%M}.txt"
+            path, _ = QFileDialog.getSaveFileName(self, "Save diagnostics", str(default), "Text file (*.txt)")
+        if not path:
+            return None
+        try:
+            Path(path).write_text(report(), encoding="utf-8")
+        except OSError as exc:
+            QMessageBox.warning(self, "Save diagnostics", f"The file could not be saved: {exc}")
+            return None
+        QMessageBox.information(self, "Save diagnostics", f"Saved:\n{path}\n\nOpen it to see what it contains, then "
+                                "email it to your ClearToGo supplier.")
+        return path
 
     def check_updates(self) -> None:
         ctl = getattr(self.main, "updates", None)
