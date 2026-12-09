@@ -87,6 +87,8 @@ jobs:
           python -m pip install --upgrade pip
           python -m pip install -r requirements.txt -r packaging/requirements-build.txt
           dotnet tool install -g vpk --version ${{ env.VPK_VERSION }}
+          # setup wizard ClearToGo-Setup.exe (packaging/setup.iss, operator 2026-12-09)
+          if (-not (Test-Path "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe")) { choco install innosetup -y --no-progress }
 
       - name: Get previous release (for small delta updates)
         shell: pwsh
@@ -127,4 +129,9 @@ jobs:
           vpk upload github --repoUrl $env:RELEASES_REPO --token $env:RELEASES_TOKEN -o build/releases `
             --publish --tag "v$v" --releaseName "ClearToGo $v"
           if ($LASTEXITCODE -ne 0) { Write-Output "::error title=Upload failed::vpk could not create the release in ClearToGo-releases. 'Resource not accessible by personal access token' = the token needs Repository access: ClearToGo-releases and Contents: Read and write. Then Re-run all jobs."; exit 1 }
-          Write-Host "Published $v - installer: $env:RELEASES_REPO/releases/latest"
+          # The setup wizard for new computers (not used by updates: installed copies keep updating through Velopack)
+          $env:GH_TOKEN = $env:RELEASES_TOKEN
+          $repo = $env:RELEASES_REPO.Replace("https://github.com/", "")
+          gh release upload "v$v" build/releases/ClearToGo-Setup.exe --repo $repo --clobber
+          if ($LASTEXITCODE -ne 0) { Write-Output "::error title=Setup wizard not uploaded::ClearToGo-Setup.exe could not be added to release v$v."; exit 1 }
+          Write-Host "Published $v - installer: $env:RELEASES_REPO/releases/latest (ClearToGo-Setup.exe)"

@@ -108,5 +108,9 @@ def self_test(out: str) -> int:
 if __name__ == "__main__":
     if len(sys.argv) > 2 and sys.argv[1] == "--self-test":
         raise SystemExit(self_test(sys.argv[2]))
+    from cleartogo.setup_steps import main as setup_step
+    done = setup_step(sys.argv[1:])  # steps of the setup wizard (ClearToGo-Setup.exe): no window
+    if done is not None:
+        raise SystemExit(done)
     from cleartogo.ui.app import run
     raise SystemExit(run())

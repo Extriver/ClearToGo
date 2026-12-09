@@ -314,3 +314,25 @@ def test_weather_page_downloads_taf_metar_online(qapp, tmp_path, monkeypatch):
     added, problems = w.download(taf_fetcher=tafs, metar_fetcher=metars)
     assert len(added) == 2 and not problems
     win.close()
+
+
+def test_installed_taskbar_id_matches_the_installer_shortcut(monkeypatch, tmp_path):
+    """Taskbar icon on a new computer (operator 2026-12-09): the installed program must carry the AppUserModelID of
+    Velopack's Start menu shortcut ('velopack.' + pack id), else Windows shows a placeholder icon."""
+    import re
+    import sys
+    from pathlib import Path
+    from cleartogo.ui import app
+    build = (Path(__file__).resolve().parent.parent / "packaging" / "build.ps1").read_text(encoding="utf-8")
+    pack_id = re.search(r"vpk pack --packId (\S+)", build).group(1)
+    assert app.taskbar_app_id() == app.APP_ID  # run from the source
+    current = tmp_path / "ClearToGo" / "current"
+    current.mkdir(parents=True)
+    (tmp_path / "ClearToGo" / "ClearToGo.exe").write_bytes(b"")  # Velopack's launcher
+    monkeypatch.setattr(sys, "frozen", True, raising=False)
+    monkeypatch.setattr(sys, "executable", str(current / "ClearToGo.exe"))
+    assert app.taskbar_app_id() == f"velopack.{pack_id}"
+    values = dict(app._relaunch_values())
+    assert values[5] == f"velopack.{pack_id}"
+    assert values[2] == f'"{tmp_path / "ClearToGo" / "ClearToGo.exe"}"'  # pinned: starts through the launcher
+    assert values[3] == f"{current / 'ClearToGo.exe'},0"

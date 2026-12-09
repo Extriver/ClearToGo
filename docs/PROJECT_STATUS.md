@@ -728,6 +728,21 @@ See git history and `docs/ARCHITECTURE.md`.
     Until then there is no circle and no suggestion radius.
 - **OM-A rules unchanged.** `oma_rev41.py` is unchanged, so no new OM-A pack is needed.
 
+### Setup wizard and taskbar icon (operator 2026-12-09)
+- **Taskbar icon** on a new computer was a placeholder: the window said it was app 'ClearToGo.App' while Velopack's
+  Start menu shortcut is 'velopack.ClearToGo', so Windows could not tie them. The installed program now uses the
+  shortcut's ID (`ui/app.py` `taskbar_app_id`), sets it before the window is shown, and the icon comes from the exe.
+  Test pins the ID to the pack id in `build.ps1`.
+- **ClearToGo-Setup.exe** (Inno Setup, `packaging/setup.iss`, images `packaging/setup_images.py`): Welcome -> desktop
+  shortcut choice -> Ready -> Installing -> **License key** (computer code shown; key checked with the key list and
+  saved, or 'enter later') -> Finish (Launch ClearToGo). It runs Velopack's installer silently, so location
+  (`%LOCALAPPDATA%\ClearToGo`, no admin), updates and uninstall are unchanged. The key step runs the installed program
+  (`--setup-info`, `--setup-activate <key file>`, `cleartogo/setup_steps.py`; key in a file, never on a command line);
+  Velopack starts the program after installing: the wizard sets `CLEARTOGO_FROM_SETUP=1` only for that run, so it closes at once (Velopack 1.2.161 Setup.exe crashes on `-- args`).
+- **Updates do not use the wizard** (operator 2026-12-09): installed copies update inside the program as before.
+- Build: Inno Setup 6 needed (`winget install JRSoftware.InnoSetup`; the release workflow installs it). Each release
+  gets ClearToGo-Setup.exe (for new computers) next to Velopack's files.
+
 ### Installed application for work computers (operator 2026-12-04)
 - **Installer and updates.** A push to main runs `.github/workflows/release.yml`, which tests, builds
   (`packaging/build.ps1`: Nuitka + Velopack; PyInstaller until 2026-12-06) and publishes to the releases repo

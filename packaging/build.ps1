@@ -76,5 +76,15 @@ if ($Pack) {
         --mainExe 'ClearToGo.exe' --packTitle 'ClearToGo' --packAuthors 'ClearToGo' --runtime win-x64 `
         --icon 'cleartogo\resources\app.ico' --outputDir $out
     if ($LASTEXITCODE -ne 0) { throw 'vpk pack failed' }
-    Write-Host "Installer: $out\ClearToGo-win-Setup.exe"
+
+    # The setup wizard customers download (operator 2026-12-09): ClearToGo-Setup.exe (Inno Setup, packaging\setup.iss)
+    # wraps Velopack's installer and asks for the license key during installation.
+    & $Python packaging\setup_images.py build\setup
+    if ($LASTEXITCODE -ne 0) { throw 'Setup wizard images failed' }
+    $iscc = @("$env:LOCALAPPDATA\Programs\Inno Setup 6\ISCC.exe", "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe",
+              "$env:ProgramFiles\Inno Setup 6\ISCC.exe") | Where-Object { Test-Path $_ } | Select-Object -First 1
+    if (-not $iscc) { throw 'Inno Setup 6 (ISCC.exe) not found: winget install JRSoftware.InnoSetup' }
+    & $iscc /Q "/DMyVersion=$Version" packaging\setup.iss
+    if ($LASTEXITCODE -ne 0) { throw 'Setup wizard build failed' }
+    Write-Host "Installer: $out\ClearToGo-Setup.exe (wizard); $out\ClearToGo-win-Setup.exe (Velopack, one click)"
 }

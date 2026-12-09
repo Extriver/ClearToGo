@@ -57,16 +57,9 @@ class LicenseDialog(QDialog):
 
     def activate(self, text: Optional[str] = None) -> bool:
         text = text if text is not None else self.key.toPlainText()
-        st = licensing.check(text)
-        if st.valid and licensing.required():
-            # A key works only while the License Manager lists it (operator 2026-12-07): checked before it is saved.
-            kl = keylist.check(text, self.data)
-            if kl.result != keylist.LISTED:
-                st = licensing.LicenseStatus(False, kl.reason, st.license)
-            if kl.result == keylist.UNAVAILABLE:  # list not readable (e.g. moved by an older version): newer version?
-                install_newer_version(self.msg)
-        if st.valid:
-            st = licensing.install(text, self.data)
+        st, kl = keylist.activate(text, self.data)
+        if kl is not None and kl.result == keylist.UNAVAILABLE:  # list not readable (e.g. moved by an older version)
+            install_newer_version(self.msg)
         self.status = st
         if st.valid:
             self.accept()

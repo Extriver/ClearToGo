@@ -210,3 +210,21 @@ def check(key: str, data: Path, now: Optional[datetime] = None, public_key: Opti
     return KeyListCheck(NOT_LISTED, "This license key is no longer active (revoked or replaced by the supplier). "
                                     "Ask your ClearToGo supplier for a new license key.")
 
+
+
+# ---------------------------------------------------------------- activation
+
+def activate(text: str, data: Path) -> tuple[licensing.LicenseStatus, Optional[KeyListCheck]]:
+    """Check a pasted key (signature, computer, dates, and - installed program - the License Manager's key list) and
+    save it when valid. Used by the license window and by the setup wizard (ClearToGo-Setup.exe, operator
+    2026-12-09). An invalid key changes nothing. Never raises."""
+    st = licensing.check(text)
+    kl = None
+    if st.valid and licensing.required():
+        # A key works only while the License Manager lists it (operator 2026-12-07): checked before it is saved.
+        kl = check(text, data)
+        if kl.result != LISTED:
+            st = licensing.LicenseStatus(False, kl.reason, st.license)
+    if st.valid:
+        st = licensing.install(text, data)
+    return st, kl

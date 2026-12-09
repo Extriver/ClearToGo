@@ -17,7 +17,28 @@ from .theme import TitleBarStyler, apply_theme, saved_mode
 
 ICON = Path(__file__).resolve().parent.parent / "resources" / "app.ico"
 RUN_BAT = Path(__file__).resolve().parent.parent.parent / "run.bat"
-APP_ID = "ClearToGo.App"
+APP_ID = "ClearToGo.App"  # run from the source (run.bat)
+# Installed: the ID Velopack gives its Start menu / desktop shortcuts (vpk pack --packId ClearToGo). The window must
+# carry the same ID, or Windows cannot tie the taskbar button to the shortcut and shows a placeholder icon on a new
+# computer (operator 2026-12-09).
+INSTALLED_APP_ID = "velopack.ClearToGo"
+
+
+def taskbar_app_id() -> str:
+    return INSTALLED_APP_ID if getattr(sys, "frozen", False) else APP_ID
+
+
+def _relaunch_values() -> list[tuple[int, str]]:
+    """PKEY_AppUserModel_* values (pid, text) for the main window: ID, start command, name, icon."""
+    if getattr(sys, "frozen", False):
+        exe = Path(sys.executable)
+        stub = exe.parent.parent / exe.name  # Velopack's launcher next to 'current': survives updates
+        start = stub if stub.exists() else exe
+        return [(5, INSTALLED_APP_ID), (2, f'"{start}"'), (4, APP_NAME), (3, f"{exe},0")]  # icon built into the exe
+    values = [(5, APP_ID), (4, APP_NAME), (3, f"{ICON},0")]
+    if RUN_BAT.exists():
+        values.insert(1, (2, f'"{RUN_BAT}"'))  # pinned to the taskbar: starts the app as run.bat does
+    return values
 
 
 def app_icon() -> QIcon:
@@ -30,7 +51,7 @@ def _windows_taskbar_id() -> None:
     if sys.platform == "win32":
         try:
             import ctypes
-            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(taskbar_app_id())
         except (AttributeError, OSError):  # pragma: no cover - older Windows: default icon
             pass
 
@@ -39,7 +60,7 @@ def windows_taskbar_icon(win) -> bool:
     """Windows 11 shows a placeholder on the taskbar for an own app ID unless the window carries its relaunch
     properties (app ID, icon, start command, name) - operator 2026-12-04: 'fix this icon'. Set on the main window
     through its property store (shell32 SHGetPropertyStoreForWindow). Never raises; True if the icon was set."""
-    if sys.platform != "win32" or not ICON.exists():
+    if sys.platform != "win32" or not (ICON.exists() or getattr(sys, "frozen", False)):
         return False
     try:
         import ctypes
@@ -75,12 +96,7 @@ def windows_taskbar_icon(win) -> bool:
         fmt = guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3")  # PKEY_AppUserModel_*
         ok = True
         try:
-            values = [(5, APP_ID), (4, APP_NAME), (3, f"{ICON},0")]
-            if getattr(sys, "frozen", False):  # installed application: its own exe
-                values.insert(1, (2, f'"{sys.executable}"'))
-            elif RUN_BAT.exists():
-                values.insert(1, (2, f'"{RUN_BAT}"'))  # pinned to the taskbar: starts the app as run.bat does
-            for pid, text in values:
+            for pid, text in _relaunch_values():
                 buf = ctypes.create_unicode_buffer(text)
                 pv = PROPVARIANT(31, 0, 0, 0, ctypes.cast(buf, ctypes.c_void_p), None)
                 ok &= set_value(store, ctypes.byref(PROPERTYKEY(fmt, pid)), ctypes.byref(pv)) == 0
@@ -203,6 +219,7 @@ def run(argv: list[str] | None = None) -> int:
         _log_error("".join(traceback.format_exception(exc)))
         QMessageBox.critical(None, f"{APP_NAME} cannot start", startup_error_text(exc))
         return 1
+    windows_taskbar_icon(win)  # before show: the taskbar button is created with the right identity and icon
     win.show()
     from .. import licensing
     if licensing.required():
@@ -219,5 +236,4 @@ def run(argv: list[str] | None = None) -> int:
                                 + "Your data and settings were copied from the old installation:" + chr(10)
                                 + copied_from + chr(10) * 2 + "You can uninstall 'Dispatch Assistant' (Windows Settings > "
                                 "Apps) once ClearToGo works - your data stays in ClearToGo.")
-    windows_taskbar_icon(win)  # after show: the window handle exists
     return app.exec()

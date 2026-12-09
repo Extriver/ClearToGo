@@ -265,3 +265,57 @@ def test_the_activate_button_uses_the_pasted_key(keys, tmp_path, monkeypatch):
     dlg.activate_btn.click()
     assert dlg.status.valid, dlg.status.reason
     assert licensing.installed_key(tmp_path) == "".join(a.split())
+
+
+# ---------------------------------------------------------------- setup wizard (operator 2026-12-09)
+
+def _setup(argv, monkeypatch, data):
+    from cleartogo import setup_steps
+    monkeypatch.setenv("CLEARTOGO_DATA_DIR", str(data))
+    return setup_steps.main([str(a) for a in argv])
+
+
+def test_setup_wizard_activates_the_key_like_the_license_window(keys, tmp_path, monkeypatch):
+    """ClearToGo-Setup.exe asks for the key during installation: same checks (incl. the key list), key from a file."""
+    monkeypatch.setattr(licensing, "required", lambda: True)  # as the installed program
+    data, out, key_file = tmp_path / "data", tmp_path / "out.txt", tmp_path / "key.txt"
+    assert _setup(["--setup-info", out], monkeypatch, data) == 0
+    code, state, _ = out.read_text(encoding="utf-8-sig").split("\n", 2)
+    assert code == licensing.machine_code() and state == "NONE"
+
+    a, revoked = _key(keys, "A"), _key(keys, "R")
+    serve(monkeypatch, signed_list(keys, datetime.now(timezone.utc), a))
+    key_file.write_text(revoked, encoding="utf-8")
+    assert _setup(["--setup-activate", key_file, out], monkeypatch, data) == 0
+    assert out.read_text(encoding="utf-8-sig").startswith("FAIL\n")  # not in the key list: refused, nothing saved
+    assert licensing.installed_key(data) == ""
+
+    key_file.write_text("﻿" + a[:40] + "\n" + a[40:] + "\n", encoding="utf-8")  # pasted with a line break
+    assert _setup(["--setup-activate", key_file, out], monkeypatch, data) == 0
+    result = out.read_text(encoding="utf-8-sig")
+    assert result.startswith("OK\n") and "Test Air" in result
+    assert licensing.installed_key(data) == "".join(a.split())
+    _setup(["--setup-info", out], monkeypatch, data)
+    assert out.read_text(encoding="utf-8-sig").split("\n")[1] == "LICENSED"
+
+
+def test_setup_wizard_offline_key_is_not_saved(keys, tmp_path, monkeypatch):
+    monkeypatch.setattr(licensing, "required", lambda: True)
+    key_file, out = tmp_path / "key.txt", tmp_path / "out.txt"
+    key_file.write_text(_key(keys), encoding="utf-8")
+    _setup(["--setup-activate", key_file, out], monkeypatch, tmp_path / "data")  # keys fixture: no network
+    result = out.read_text(encoding="utf-8-sig")
+    assert result.startswith("FAIL\n") and "internet" in result
+    assert licensing.installed_key(tmp_path / "data") == ""
+
+
+def test_setup_steps_leave_normal_starts_alone(tmp_path, monkeypatch):
+    from cleartogo import setup_steps
+    monkeypatch.delenv(setup_steps.SETUP_ENV, raising=False)
+    assert setup_steps.main([]) is None
+    assert setup_steps.main(["--veloapp-install", "1.0.60"]) is None  # Velopack hooks: handled by the program
+    monkeypatch.setenv(setup_steps.SETUP_ENV, "1")  # started by Velopack's installer inside the wizard
+    assert setup_steps.main([]) == 0
+    assert setup_steps.main(["--veloapp-install", "1.0.60"]) is None  # hooks still run
+    monkeypatch.setenv(setup_steps.SETUP_ENV, "")  # cleared by the wizard before 'Launch ClearToGo'
+    assert setup_steps.main([]) is None
