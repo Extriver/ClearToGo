@@ -798,14 +798,15 @@ class DispatchFlowPage(QWidget):
         self.alt_in.setMaxLength(4)
         self.alt_in.setPlaceholderText("ICAO")
         self.alt_in.returnPressed.connect(self._add_alt)
-        add_a, rem_a = QPushButton("Add"), QPushButton("Remove")
+        add_a, rem_a = QPushButton("+ Add"), QPushButton("Remove selected")
+        add_a.setObjectName("Primary")
         add_a.clicked.connect(self._add_alt)
         rem_a.clicked.connect(self._rem_alt)
         self.suggest_alt_btn = QPushButton("Suggest alternates...")
         self.suggest_alt_btn.setToolTip("Authorised airports near the destination, checked with TAFs downloaded "
                                         "online (aviationweather.gov). You choose which to add.")
         self.suggest_alt_btn.clicked.connect(lambda: self.suggest_edto(roles=("ALTN",)))
-        v2.addLayout(self._hl(self.alt_in, add_a, rem_a))
+        v2.addWidget(self._add_row("Add an alternate:", self.alt_in, add_a, rem_a))
         self.alt_list = QListWidget()
         self.alt_list.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         v2.addWidget(self.alt_list)
@@ -825,7 +826,8 @@ class DispatchFlowPage(QWidget):
             w.setPlaceholderText("HHMM")
             w.setMaxLength(4)
             w.setMaximumWidth(60)
-        add_e, rem_e = QPushButton("Add"), QPushButton("Remove")
+        add_e, rem_e = QPushButton("+ Add"), QPushButton("Remove selected")
+        add_e.setObjectName("Primary")
         add_e.clicked.connect(self._add_edto)
         rem_e.clicked.connect(self._rem_edto)
         # operator 2026-11-29: suggest other EDTO airports from the authorised list, with downloaded TAFs (OPR-WXN-001)
@@ -839,8 +841,8 @@ class DispatchFlowPage(QWidget):
                                       "airports, not EDTO), checked with TAFs downloaded online (aviationweather.gov). "
                                       "You choose which to add.")
         self.suggest60_btn.clicked.connect(lambda: self.suggest_edto(roles=("60 MIN",)))
-        e3.addLayout(self._hl(self.edto_in, self.edto_kind, QLabel("WX"), self.edto_from, QLabel("-"), self.edto_to,
-                              add_e, rem_e))
+        e3.addWidget(self._add_row("Add an airport:", self.edto_in, self.edto_kind, QLabel("WX"), self.edto_from,
+                                   QLabel("-"), self.edto_to, add_e, rem_e))
         self.edto_table = QTableWidget(0, 4)
         self.edto_table.setHorizontalHeaderLabels(["Airport", "Type", "From (Z)", "To (Z)"])
         self.edto_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
@@ -1067,6 +1069,18 @@ class DispatchFlowPage(QWidget):
             else:
                 h.addWidget(w)
         return h
+
+    def _add_row(self, title: str, *ws) -> QFrame:
+        """The 'add an airport' strip: tinted, dashed frame with a title, so it does not read as part of the table
+        below it (operator 2026-12-11: 'very easy to miss')."""
+        f = QFrame()
+        f.setObjectName("AddRow")
+        label = QLabel(title)
+        label.setObjectName("AddRowTitle")
+        h = self._hl(label, *ws)
+        h.setContentsMargins(10, 6, 10, 6)
+        f.setLayout(h)
+        return f
 
     def _hb(self, *ws) -> QWidget:
         w = QWidget()
