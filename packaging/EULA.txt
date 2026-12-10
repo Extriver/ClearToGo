@@ -1,0 +1,39 @@
+﻿ClearToGo - END USER LICENSE AGREEMENT
+
+Please read this agreement before installing ClearToGo. By installing or using ClearToGo you accept it. If you do not accept it, do not install or use ClearToGo.
+
+1. LICENSE
+ClearToGo (the "Software") is licensed, not sold. The supplier from whom you obtained your license key (the "Supplier") grants you a non-exclusive, non-transferable right to install and use the Software for your organisation's internal operations, on the computers and for the period stated in your license key. A license key may be used only by the organisation it was issued to.
+
+2. LICENSE KEYS
+The Software checks your license key on the computer and, at least every 7 days, against a list of valid keys published by the Supplier on the internet. Only the list is downloaded; no data about you, your computers or your use of the Software is sent. A key that has expired, has been revoked, or cannot be checked may stop the Software from opening.
+
+3. RESTRICTIONS
+You may not: (a) copy, sell, rent, lend, sublicense or distribute the Software or a license key to anyone else; (b) remove, bypass or tamper with the license check; (c) reverse engineer, decompile or disassemble the Software, except where the law (or an open-source license under section 8) allows it despite this restriction; (d) use the Software to build a competing product.
+
+4. DECISION SUPPORT ONLY
+The Software is a decision-support tool. It does not replace your operator's manuals, approved procedures, regulatory requirements or the professional judgement of qualified personnel. Results depend on the data entered or imported, which may be incomplete, out of date or wrong. You remain fully responsible for checking every result and for every operational decision.
+
+5. YOUR DATA
+Your data is stored on your own computers. The Supplier does not receive it unless you send it (for example a diagnostics file for support). You are responsible for your own backups.
+
+6. UPDATES
+The Software checks for and installs updates automatically. Updates may add, change or remove features. They do not remove your data.
+
+7. OWNERSHIP
+The Software and all intellectual property rights in it remain with the Supplier and its licensors. All rights not expressly granted in this agreement are reserved.
+
+8. THIRD-PARTY COMPONENTS
+The Software includes open-source components that are licensed under their own licenses. Nothing in this agreement limits your rights under those licenses.
+
+9. NO WARRANTY
+To the maximum extent permitted by law, the Software is provided "as is" and "as available", without warranty of any kind, express or implied, including fitness for a particular purpose, accuracy and non-infringement. The Supplier does not warrant that the Software is error-free or will run without interruption.
+
+10. LIMITATION OF LIABILITY
+To the maximum extent permitted by law, the Supplier is not liable for any indirect, incidental, special or consequential damages, or for loss of data, revenue or profit, or for any operational consequence of decisions made with the Software. The Supplier's total liability under this agreement is limited to the license fees you paid for the Software in the 12 months before the claim.
+
+11. TERMINATION
+This license ends automatically if you breach this agreement, or when your license key expires or is revoked. You must then stop using the Software and uninstall it.
+
+12. ENTIRE AGREEMENT
+This agreement, together with any written agreement between your organisation and the Supplier, is the entire agreement about the Software. If such a written agreement conflicts with this one, the written agreement prevails. If any part of this agreement is found unenforceable, the rest remains in effect.

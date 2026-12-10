@@ -34,6 +34,7 @@ PrivilegesRequired=lowest
 CreateAppDir=no
 DisableProgramGroupPage=yes
 DisableWelcomePage=no
+LicenseFile=EULA.txt
 Uninstallable=no
 ArchitecturesAllowed=x64compatible
 ArchitecturesInstallIn64BitMode=x64compatible
