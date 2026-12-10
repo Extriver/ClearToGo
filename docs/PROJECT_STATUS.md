@@ -728,6 +728,15 @@ See git history and `docs/ARCHITECTURE.md`.
     Until then there is no circle and no suggestion radius.
 - **OM-A rules unchanged.** `oma_rev41.py` is unchanged, so no new OM-A pack is needed.
 
+### License agreement, diagnostics, add-airport strip (operator 2026-12-10/11)
+- Setup wizard shows a License Agreement page (`packaging/EULA.txt`, `LicenseFile=` in `setup.iss`); updates skip it.
+  Same agreement in OCC Hub (Hebrew) and CabinReady. Customer setup guides and manuals are kept outside the repo
+  (`C:\AI Projects\Customer Guides`, PDFs).
+- Settings > Support > "Save diagnostics..." (`cleartogo/diagnostics.py`): text report for support, capped error log
+  (`logs/errors.log`); never keys, OM-A text or flight data.
+- Dispatch Flow: the add rows for alternates and en-route airports are a tinted, labelled strip ("Add an airport:",
+  primary "+ Add", "Remove selected"; theme `QFrame#AddRow`).
+
 ### Setup wizard and taskbar icon (operator 2026-12-09)
 - **Taskbar icon** on a new computer was a placeholder: the window said it was app 'ClearToGo.App' while Velopack's
   Start menu shortcut is 'velopack.ClearToGo', so Windows could not tie them. The installed program now uses the
