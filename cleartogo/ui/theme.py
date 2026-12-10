@@ -39,7 +39,7 @@ QLabel#Clock {{ color: {p['text']}; font-family: '{MONO}'; font-size: 10pt; padd
 /* ---- page content ---- */
 QLabel#PageTitle {{ font-family: '{HEAD}'; font-weight: 600; font-size: 16pt; color: {p['text']}; padding: 2px 0 0 0; }}
 QLabel#Muted {{ color: {p['muted']}; }}
-QFrame#AddRow {{ background-color: {p['accent_soft']}; border: 1px dashed {p['accent']}; border-radius: {r}px; }}
+QFrame#AddRow {{ background-color: {p['accent_soft']}; border: 1px solid {p['accent']}; border-radius: {r}px; }}
 QFrame#AddRow QLabel#AddRowTitle {{ color: {p['accent']}; font-weight: 600; }}
 QFrame#Card {{ background-color: {p['panel']}; border: 1px solid {p['border']}; border-radius: {r + 2}px; }}
 QLabel#CardValue {{ font-family: '{HEAD}'; font-weight: 600; font-size: 22pt; }}
