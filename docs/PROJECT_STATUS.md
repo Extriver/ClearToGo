@@ -728,6 +728,18 @@ See git history and `docs/ARCHITECTURE.md`.
     Until then there is no circle and no suggestion radius.
 - **OM-A rules unchanged.** `oma_rev41.py` is unchanged, so no new OM-A pack is needed.
 
+### Fleet drop-downs from the OM-A pack (operator 2026-12-11)
+- The aircraft type drop-downs (Airport Database type filter and 'Import authorised airports list', EDTO Map
+  'Aircraft', EDTO Assessment approval rows) listed the operator's two families as fixed strings. They now come from
+  `data/fleet.py` `fleet_families(repo)`: the OM-A pack fleet (`oma_family`), the non-demo aircraft types in the
+  database and the imported authorised lists. Without a pack the lists are empty and the list import asks for the
+  family as text. The EDTO Map takes the family of the flight-plan / Flight Assessment type from the aircraft record
+  (`edto_suggest_dialog.family_for`). `approval_list.family_from_name` removed (`fleet.family_in_name`).
+  `tests/test_no_operator_data.py` stops any screen string equal to a pack family.
+- Still in non-UI code (not drop-downs, operator decision open): `approval_list.A320_CORRECTIONS` (corrections of the
+  operator's own list), `edto_map.route.aircraft_family` (ICAO designator prefix -> family fallback) and the
+  OPR-RFF flow rule's default parameter.
+
 ### License agreement, diagnostics, add-airport strip (operator 2026-12-10/11)
 - Setup wizard shows a License Agreement page (`packaging/EULA.txt`, `LicenseFile=` in `setup.iss`); updates skip it.
   Same agreement in OCC Hub (Hebrew) and CabinReady. Customer setup guides and manuals are kept outside the repo

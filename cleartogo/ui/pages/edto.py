@@ -43,7 +43,12 @@ class EdtoPage(QWidget):
         dist = p("OMA-10.5.2-01", "max_diversion_distance_nm", {}) or {}
         spd = p("OMA-10.5.2-01", "diversion_speed_kt", {}) or {}
         wt = p("OMA-10.5.2-01", "reference_weight_kg", {}) or {}
-        for fam in ("A320", "A330"):
+        from ...data.fleet import fleet_families
+        # the fleet comes from the OM-A pack (and the Ops Specs rule itself), never from the program
+        ops = rules.get("OMA-2.3.1-01")
+        fams = sorted(set(fleet_families(self.services.repo)) |
+                      {k for k, v in (ops.parameters if ops else {}).items() if isinstance(v, dict)})
+        for fam in fams:
             spec = p("OMA-2.3.1-01", fam, {}) or {}
             mx = spec.get("edto_max_diversion_min")
             h.append(f"<tr><td>{fam}</td><td>{escape(', '.join(spec.get('edto_registrations', [])))}</td>"
@@ -54,7 +59,7 @@ class EdtoPage(QWidget):
         from ...engine.edto_approval import R_EDTO180, diversion_distance
         regs180 = p(R_EDTO180, "registrations", []) or []
         if regs180:
-            for fam in ("A320", "A330"):
+            for fam in fams:
                 spec = p("OMA-2.3.1-01", fam, {}) or {}
                 mine = [r for r in regs180 if r in spec.get("edto_registrations", []) or
                         r in (p("OMA-2.3.3-01", fam, []) or [])]

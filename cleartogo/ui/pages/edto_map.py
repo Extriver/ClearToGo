@@ -34,7 +34,7 @@ from PySide6.QtWidgets import (
 
 from ...data.geodata import airport_position, coastlines
 from ...edto_map.geo import AzimuthalEquidistant, CIRCLE_TYPES, centre_of, circle, great_circle, parse_spec
-from ...edto_map.route import (RoutePoint, WaypointStore, aircraft_family, fir_eets, fmt_eet, is_fpl, parse_fpl,
+from ...edto_map.route import (RoutePoint, WaypointStore, fir_eets, fmt_eet, is_fpl, parse_fpl,
                                parse_route_only, resolve)
 from ...palette import c as pal
 from ..widgets import hbox, page_header
@@ -353,7 +353,7 @@ class EdtoMapPage(QWidget):
         self._redraw.timeout.connect(self.draw)
         self.fpl.textChanged.connect(self._redraw.start)
         self.type = QComboBox()
-        self.type.addItems(["A320", "A330"])
+        self._fill_types()  # the fleet comes from the OM-A pack, never from the program
         # EA circle time: 120 min, or 180 min for the aircraft approved for it (operator 2026-12-06)
         self.ea_min = QComboBox()
         self.ea_min.addItem("EA 120 min", 120)
@@ -423,8 +423,9 @@ class EdtoMapPage(QWidget):
             fpl = parse_fpl(text)
         if fpl.errors:
             return [], [], fpl.errors
-        fam = aircraft_family(fpl.aircraft)
-        if fam:
+        from ..edto_suggest_dialog import family_for
+        fam = family_for(self.services.repo, fpl.aircraft) if fpl.aircraft else ""
+        if fam and self.type.findText(fam) >= 0:
             self.type.setCurrentText(fam)
         from ...config import data_dir
         from ...edto_map.navdata import cached
@@ -465,9 +466,21 @@ class EdtoMapPage(QWidget):
             return "", ""
         return flow.dep.text().strip().upper(), flow.dest.text().strip().upper()
 
+    def _fill_types(self) -> None:
+        """Aircraft drop-down = the OM-A families on this computer (pack fleet, aircraft types, imported lists)."""
+        from ...data.fleet import fleet_families
+        cur = self.type.currentText()
+        self.type.blockSignals(True)
+        self.type.clear()
+        self.type.addItems(fleet_families(self.services.repo))
+        if cur and self.type.findText(cur) >= 0:
+            self.type.setCurrentText(cur)
+        self.type.blockSignals(False)
+
     def refresh(self) -> None:
         """Opening the page draws what is pasted (e.g. the route sent from Dispatch Flow 'Paste AFP')."""
         self._redraw.stop()
+        self._fill_types()
         if self.fpl.toPlainText().strip() or self.input.toPlainText().strip():
             self.draw()
 
@@ -606,8 +619,11 @@ class EdtoMapPage(QWidget):
     def _from_flight(self) -> None:
         fa = self.main.page("Flight Assessment")
         codes = [c for c, _ in fa._edto_alternates()] if fa else []
-        if fa and fa.aircraft.currentText().upper() in ("A320", "A330"):
-            self.type.setCurrentText(fa.aircraft.currentText().upper())
+        if fa and fa.aircraft.currentText().strip():
+            from ..edto_suggest_dialog import family_for
+            fam = family_for(self.services.repo, fa.aircraft.currentText().strip().upper())
+            if fam and self.type.findText(fam) >= 0:
+                self.type.setCurrentText(fam)
         lines = [ln for ln in self.input.toPlainText().splitlines() if not ln.strip().upper().startswith("EA")]
         lines.append("EA: " + " ".join(codes))
         self.input.setPlainText("\n".join(ln for ln in lines if ln.strip()))

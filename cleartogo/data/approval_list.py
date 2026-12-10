@@ -259,11 +259,3 @@ def summary(entries: list[ApprovalEntry]) -> dict:
         "red": [e for e in entries if e.red],
         "grey": [e for e in entries if e.shading],
     }
-
-
-def family_from_name(name: str) -> Optional[str]:
-    n = name.upper().replace("-", "").replace(" ", "")
-    for fam in ("A320", "A330"):
-        if fam in n:
-            return fam
-    return None

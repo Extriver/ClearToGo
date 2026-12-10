@@ -103,3 +103,38 @@ def test_every_oma_rule_the_engine_reads_is_required():
         used |= set(re.findall(r'"(OMA-[0-9A-Za-z.\-]+)"', path.read_text(encoding="utf-8")))
     from cleartogo.engine.airport_engine import REQUIRED_OMA_RULES
     assert used <= set(REQUIRED_OMA_RULES), sorted(used - set(REQUIRED_OMA_RULES))
+
+
+def test_no_type_drop_down_is_built_into_the_program():
+    """The aircraft type drop-downs (Airport Database filter and list import, EDTO Map, EDTO page) list the
+    operator's families from the OM-A pack - no screen may carry them as fixed strings (operator 2026-12-11)."""
+    fams = {a.oma_family for a in oma_aircraft() if a.oma_family}
+    assert fams
+    hits = []
+    for path in (ROOT / "ui").rglob("*.py"):
+        for line, text in _shipped_strings(path):
+            if text.strip().upper() in fams:
+                hits.append(f"{path.relative_to(ROOT)}:{line}: {text!r}")
+    assert not hits, "Fleet family fixed in a screen:\n" + "\n".join(hits)
+
+
+def test_fleet_families_come_from_the_pack_types_and_lists(tmp_path, monkeypatch):
+    from cleartogo.data.database import Database
+    from cleartogo.data.fleet import fleet_families
+    from cleartogo.data.repository import Repository
+    from cleartogo.rules import library
+    monkeypatch.setitem(sys.modules, "cleartogo.rules.oma_rev41", None)  # installed application
+    monkeypatch.setattr(oma_pack, "installed_pack_path", lambda: tmp_path / "oma_rules.json")
+    oma_pack._cache.clear()
+    try:
+        assert library.oma_fleet() == []
+        repo = Repository(Database(tmp_path / "f.db"))
+        assert fleet_families(repo) == []  # a new customer without a pack: nothing built in
+        oma_pack.write_pack(tmp_path / "oma_rules.json", oma_rules(), SUPERSEDES,
+                            [AircraftType("XY1", "FICTIONAL JET", 2, data_source="OM-A: test", oma_family="XY10")])
+        oma_pack._cache.clear()
+        repo.save_aircraft(AircraftType("XY2", "FICTIONAL JET 2", 2, data_source="test", oma_family="xy20"))
+        repo.save_aircraft(AircraftType("DMO9", "DEMO", 2, data_source="demo", oma_family="DMO", is_demo=True))
+        assert fleet_families(repo) == ["XY10", "XY20"]  # demo types never appear
+    finally:
+        oma_pack._cache.clear()

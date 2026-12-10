@@ -1,6 +1,7 @@
 import pytest
 
-from cleartogo.data.approval_list import ApprovalEntry, family_from_name, validate
+from cleartogo.data.approval_list import ApprovalEntry, validate
+from cleartogo.data.fleet import family_in_name
 
 pymupdf = pytest.importorskip("pymupdf")
 
@@ -54,9 +55,12 @@ def test_a320_corrections():
     assert es[1].icao == "LLBG" and not es[1].note
 
 
-def test_family_from_name():
-    assert family_from_name("A320.pdf") == "A320"
-    assert family_from_name("a330 3.pdf") == "A330"
+def test_family_in_name_uses_the_fleet_of_this_computer():
+    fams = ["XY10", "XY20"]  # fictional families
+    assert family_in_name("XY10.pdf", fams) == "XY10"
+    assert family_in_name("xy-20 3.pdf", fams) == "XY20"
+    assert family_in_name("A320.pdf", fams) is None  # nothing built into the program
+    assert family_in_name("XY10 XY20.pdf", fams) is None  # ambiguous: the dispatcher chooses
 
 
 def _make_list_pdf(path):

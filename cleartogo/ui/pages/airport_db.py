@@ -185,7 +185,7 @@ class AirportDatabasePage(QWidget):
         imp.setObjectName("Primary")
         imp.clicked.connect(self._import_list)
         self.fam_filter = QComboBox()
-        self.fam_filter.addItems(["All types", "A320", "A330"])
+        self.fam_filter.addItem("All types")  # the fleet comes from the OM-A pack (_fill_family_filter)
         self.fam_filter.currentTextChanged.connect(lambda _: self._refresh_approvals())
         self.review_only = QCheckBox("Only entries needing review")
         self.review_only.toggled.connect(lambda _: self._refresh_approvals())
@@ -229,8 +229,20 @@ class AirportDatabasePage(QWidget):
 
     # ------------------------------------------------------------------ authorised airports lists
 
+    def _fill_family_filter(self) -> None:
+        """Type filter = the families on this computer (OM-A pack fleet, aircraft types, imported lists)."""
+        from ...data.fleet import fleet_families
+        cur = self.fam_filter.currentText()
+        self.fam_filter.blockSignals(True)
+        self.fam_filter.clear()
+        self.fam_filter.addItems(["All types"] + fleet_families(self.services.repo))
+        i = self.fam_filter.findText(cur)
+        self.fam_filter.setCurrentIndex(max(i, 0))
+        self.fam_filter.blockSignals(False)
+
     def _refresh_approvals(self) -> None:
         repo = self.services.repo
+        self._fill_family_filter()
         lists = [x for x in repo.approval_lists() if x.active]
         self.lists_lbl.setText("Loaded lists: " + ("; ".join(
             f"{x.aircraft_family}: '{x.title}' ({x.entry_count} rows, imported {x.imported_at:%d %b %Y %H:%MZ})"
@@ -247,19 +259,28 @@ class AirportDatabasePage(QWidget):
                                            r.source_ref, r.note, r.marking] for r in rows])
 
     def _import_list(self) -> None:
-        from ...data.approval_list import family_from_name
+        from ...data.fleet import family_in_name, fleet_families
         path, _ = QFileDialog.getOpenFileName(self, "Authorised airports list", "", "PDF (*.pdf)")
         if not path:
             return
-        fam_guess = family_from_name(Path(path).name) or "A320"
+        fams = fleet_families(self.services.repo)
+        if fams:
+            fam_field = FieldSpec("family", "Aircraft type", "choice", choices=fams)
+            fam_guess = family_in_name(Path(path).name, fams) or fams[0]
+        else:  # no OM-A pack yet: the dispatcher types the OM-A aircraft family
+            fam_field = FieldSpec("family", "Aircraft type (OM-A family)", required=True,
+                                  tooltip="The aircraft family as used in the OM-A tables. Import the OM-A rules "
+                                          "(Settings) to choose from the fleet list.")
+            fam_guess = ""
         d = FormDialog("Import authorised airports list", [
-            FieldSpec("family", "Aircraft type", "choice", choices=["A320", "A330"]),
-            FieldSpec("title", "List title", required=True)], {"family": fam_guess, "title": Path(path).stem}, self,
+            fam_field, FieldSpec("title", "List title", required=True)],
+            {"family": fam_guess, "title": Path(path).stem}, self,
             note="The import REPLACES the active list for that aircraft type. The PDF must be a two-column "
                  "ICAO / IATA table.")
         if not d.exec():
             return
         v = d.result_values
+        v["family"] = str(v["family"]).strip().upper()
         try:
             res = self.services.repo.import_approval_list(v["family"], Path(path), v["title"])
         except Exception as exc:  # noqa: BLE001
