@@ -90,12 +90,12 @@ QTableWidget::item:selected, QTreeWidget::item:selected, QListWidget::item:selec
 
 /* ---- tabs ---- */
 QTabWidget::pane {{ border: 1px solid {p['border']}; background-color: {p['panel']}; border-radius: {r}px; top: -1px; }}
-QTabBar::tab {{ background-color: {p['panel2']}; color: {p['muted']}; padding: 9px 22px; margin-right: 3px;
+QTabBar::tab {{ background-color: {p['panel2']}; color: {p['muted']}; padding: 6px 16px; margin-right: 3px;
     margin-top: 4px; border: 1px solid {p['border']}; border-bottom: none; border-top-left-radius: 8px;
-    border-top-right-radius: 8px; font-size: 10pt; font-weight: 600; }}
+    border-top-right-radius: 8px; font-size: 9pt; font-weight: 600; }}
 QTabBar::tab:hover {{ color: {p['text']}; background-color: {p['hover']}; }}
 QTabBar::tab:selected {{ color: {p['accent']}; background-color: {p['panel']}; border: 1px solid {p['border']};
-    border-top: 4px solid {p['accent']}; border-bottom: 1px solid {p['panel']}; margin-top: 0; }}
+    border-top: 3px solid {p['accent']}; border-bottom: 1px solid {p['panel']}; margin-top: 0; }}
 
 QTextBrowser {{ background-color: {p['panel']}; border: 1px solid {p['border']}; border-radius: {r}px;
     font-family: '{FONT}'; font-size: 9pt; padding: 8px; }}
