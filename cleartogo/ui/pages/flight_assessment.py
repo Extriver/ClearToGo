@@ -645,7 +645,7 @@ class FlightAssessmentPage(QWidget):
                    if r else "")
             if m["approach"] in ("CAT II", "CAT III"):
                 text += " (LVO!)"
-                tip += " Requires LVO approval and crew qualification (A330: CAT I only)."
+                tip += " Requires LVO approval for the aircraft (Ops Specs) and crew qualification."
         elif kind == "chart":
             text, tip = "no CAT C", f"{sel.label}: CAT C minima incomplete in the Approach Minima Database."
         elif dh_t or vis_t:

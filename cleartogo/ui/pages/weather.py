@@ -59,7 +59,7 @@ class WeatherPage(QWidget):
         lay.addLayout(hbox(QLabel("TAF window"), self.win_start, QLabel("-"), self.win_end, None))
         # operator 2026-12-04 (rule OPR-WXD-001): latest TAF / METAR downloaded online - decode only, not to a flight
         self.codes = QLineEdit()
-        self.codes.setPlaceholderText("ICAO codes, e.g. LLBG KJFK BIKF")
+        self.codes.setPlaceholderText("ICAO codes, e.g. EGLL KJFK BIKF")
         self.codes.returnPressed.connect(lambda: self.download())
         self.get_taf, self.get_metar = QCheckBox("TAF"), QCheckBox("METAR")
         self.get_taf.setChecked(True)

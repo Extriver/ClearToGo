@@ -9,7 +9,7 @@ import zipfile
 
 import pytest
 
-from cleartogo.edto_map.route import (WaypointStore, aircraft_family, parse_fpl, parse_latlon,
+from cleartogo.edto_map.route import (WaypointStore, parse_fpl, parse_latlon,
                                                parse_ofp_coordinates, resolve)
 
 FPL = """(FPL-ISR971-IS
@@ -37,7 +37,10 @@ def test_parse_fpl_fields_and_route():
                      "ORW", "KJFK"]
     vias = {i.name: i.via for i in r.items}
     assert vias["TSTBB"] == "W13" and vias["TSTDD"] == "UL619" and vias["TSTEE"] == "UL620" and vias["ORW"] == "DCT"
-    assert aircraft_family(r.aircraft) == "A330" and aircraft_family("A20N") == "A320"
+    from cleartogo.data.fleet import family_of_type
+    assert family_of_type(r.aircraft, ["A320", "A330"]) == "A330" and family_of_type("A20N", ["A320", "A330"]) == "A320"
+    assert family_of_type(r.aircraft, ["B737"]) == ""  # only this computer's fleet
+    assert family_of_type("B38M", ["B737", "B787"]) == "B737" and family_of_type("B789", ["B737", "B787"]) == "B787"
 
 
 def test_parse_fpl_rejects_text_without_flight_plan():

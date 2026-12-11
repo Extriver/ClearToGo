@@ -237,7 +237,9 @@ class Repository:
     def import_approval_list(self, family: str, path: Path, title: str = "") -> dict[str, Any]:
         """Import an 'Authorized Airports' PDF for one aircraft family; replaces the active list for that family."""
         from .approval_list import parse_pdf
-        entries = parse_pdf(path, family)
+        # the operator's corrections of its own lists come from the OM-A pack (rule OPR-APL-001), not the program
+        fixes = (self.load_ruleset().param("OPR-APL-001", "corrections", {}) or {}).get(family.strip().upper())
+        entries = parse_pdf(path, family, fixes if isinstance(fixes, list) else None)
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         return self.store_approval_list(family, entries, title or path.stem, str(path), digest)
 

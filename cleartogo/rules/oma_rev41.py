@@ -578,6 +578,30 @@ def oma_rules() -> list[Rule]:
              parameters={"registrations": ["4X-ABI", "4X-BAK", "4X-BAL"], "max_diversion_min": 180,
                          "max_diversion_distance_nm": {"A320": None, "A330": None}},
              verification_status=V.DRAFT, severity=Sev.CRITICAL),
+        # operator rule kept with the OM-A rules (fleet values are company data, never in the installer)
+        Rule("OPR-RFF-001", "RFF in Dispatch Flow - A330 below category 8 is red",
+             "Operator decision 2026-11-29: in Dispatch Flow, an airport whose available RFFS category (published, or "
+             "lowered by NOTAM) is below the value below for the aircraft family is NOT SUITABLE (red), for every role. "
+             "Stricter than OM-A 10.1.4.2 / 10.1.4.2.1 (which allow one / two categories below with coordination); "
+             "the Flight Assessment page still shows the OM-A assessment. Unknown RFF adds nothing in the flow. "
+             "A320: not set (no flow RFF check).",
+             Src.DISPATCHER, "RFF", source_document="Operator decision (dispatcher, 2026-11-29)",
+             logic_ref="checks._rff_flow_flag / flow.flow_row",
+             parameters={"flow_red_below": {"A330": 8}},
+             verification_status=V.DRAFT, severity=Sev.RESTRICTIVE),
+        # operator corrections of the authorised airports lists (company data, never in the installer)
+        Rule("OPR-APL-001", "Authorised airports lists - operator corrections applied at import",
+             "Operator 2026-11-16: rows of the type lists whose source document is wrong (columns swapped, ICAO "
+             "truncated, wrong IATA) are corrected when the list PDF is imported. The source values are kept in the "
+             "entry note. Rows: [source ICAO, source IATA, ICAO, IATA, reason] per aircraft family.",
+             Src.DISPATCHER, "Airports", source_document="Operator confirmation (dispatcher, 2026-11-16)",
+             logic_ref="data.approval_list.parse_pdf",
+             parameters={"corrections": {"A320": [
+                             ["PEK", "ZBA", "ZBAA", "PEK", "columns swapped and ICAO truncated in source - Beijing Capital"],
+                             ["PVG", "ZSP", "ZSPD", "PVG", "columns swapped and ICAO truncated in source - Shanghai Pudong"],
+                             ["SZX", "ZGS", "ZGSZ", "SZX", "columns swapped and ICAO truncated in source - Shenzhen"],
+                             ["UCFM", "FRU", "UCFM", "BSZ", "IATA for UCFM is BSZ (operator)"]]}},
+             verification_status=V.DRAFT, severity=Sev.ADVISORY),
     ]
 
 
@@ -598,3 +622,62 @@ def oma_aircraft() -> list:
                      min_runway_length_m=None, min_runway_width_m=45, required_rff_category=None,
                      is_demo=False, data_source=OMA_AIRCRAFT_SOURCE, approach_category="C", oma_family="A330"),
     ]
+
+
+# --------------------------------------------------------------------------- A330 authorised airports lists
+# (moved from data/approval_list.py 2026-12-11: company data, never in the installer)
+# The five A330 PDFs are scanned images without a text layer. They were transcribed by reading the
+# rendered page images at high resolution (2026-11-16); every row was checked against the image.
+# Format: (file, raw ICAO, raw IATA, note)
+A330_TRANSCRIPTION: list[tuple[str, str, str, str]] = []
+_A330_PAIRS = [  # A330 1.pdf - four columns: ICAO IATA | ICAO IATA (meaning of the pairing not stated)
+    ("LKPR", "PRG", "EDDB", "BER"), ("LLER", "ETM", "LLBG", "TLV"), ("LGRP", "RHO", "LGAV", "ATH"),
+    ("LGAV", "ATH", "LBWN", "VAR"), ("LIRF", "FCO", "LIPX", "VRN"), ("EYVI", "VNO", "EYKA", "KUN"),
+    ("LIPX", "VRN", "LIRF", "FCO"), ("LBWN", "VAR", "LGAV", "ATH"), ("LLBG", "TLV", "LCLK", "LCA"),
+    ("LCLK", "LCA", "LLBG", "TLV"), ("LHBP", "BUD", "LKPR", "PRG"), ("EINN", "SNN", "EIDW", "DUB"),
+    ("ENBR", "BGO", "ENGM", "OSL"), ("EGLL", "LHR", "EHAM", "AMS"), ("LFPG", "CGD", "EGLL", "LHR"),
+    ("EHAM", "AMS", "EGLL", "LHR"), ("LEMD", "MAD", "LEBL", "BCN"), ("EDDF", "FRA", "EDDM", "MUC"),
+    ("LEBL", "BCN", "LEMD", "MAD"), ("EDDM", "MUC", "EDDF", "FRA"), ("EIDW", "DUB", "EINN", "SNN"),
+    ("LPPT", "LIS", "LPPR", "OPO"), ("LPPR", "OPO", "LPPT", "LIS"), ("EDDB", "BER", "LHBP", "BUD"),
+    ("LKPR", "PRG", "LHBP", "BUD"), ("EYKA", "KUN", "EYVI", "VNO"), ("ENGM", "OSL", "ENBR", "BGO"),
+    ("UGTB", "TBS", "UBBB", "GYD"), ("EPKK", "KRK", "EPKT", "KTW"), ("EPWA", "WAW", "EPKK", "KRK"),
+    ("EPKT", "KTW", "EPKK", "KRK"), ("EPRZ", "RZE", "EPKK", "KRK"), ("LROP", "OTP", "LBWN", "VAR"),
+    ("LIMC", "MXP", "LIRF", "FCO"),
+]
+for a, b, c, d in _A330_PAIRS:
+    # operator 2026-11-16: the pairing has no meaning - both airports authorised as destination and alternate
+    A330_TRANSCRIPTION.append(("A330 1.pdf", a, b, f"4-column table, left (same row as {c})"))
+    A330_TRANSCRIPTION.append(("A330 1.pdf", c, d, f"4-column table, right (same row as {a})"))
+A330_TRANSCRIPTION += [("A330 2.pdf", a, b, "") for a, b in [
+    ("OMDW", "DWC"), ("UAAA", "ALA"), ("OJAI", "AMM"), ("OBBI", "BAH"), ("UBBB", "GYD"), ("VOBL", "BLR"),
+    ("", "BKK"), ("ZBAA", "PEK"), ("ZUUU", "CTU"), ("OMDB", "DXB"), ("ZGGG", "CAN"), ("HYD", "VOHS"),
+    ("VABB", "BOM"), ("VIDP", "DEL"), ("PVG", "ZSPD"), ("SZX", "ZGSZ"), ("UTTT", "TAS"), ("ZHCC", "CGO"),
+    ("UCFM", "BSZ"), ("UTAT", "TAZ"), ("UATT", "AKX"), ("UAII", "CIT")]]
+A330_TRANSCRIPTION += [("a330 3.pdf", a, b, "") for a, b in [
+    ("HAAB", "ADD"), ("GMAD", "AGA"), ("GMMN", "CMN"), ("HTDA", "DAR"), ("HDAM", "JIB"), ("FLKK", "LUN"),
+    ("HTKJ", "JRO"), ("GMMX", "RAK"), ("HKMO", "MBA"), ("HKJK", "NBO"), ("HTZA", "ZNZ")]]
+A330_TRANSCRIPTION += [("a330 4.pdf", a, b, "") for a, b in [("BIKF", "KEF"), ("BGSF", "SFJ"), ("LPLA", "TER")]]
+A330_TRANSCRIPTION += [("a330 5.pdf", a, b, "") for a, b in [
+    ("KJFK", "JFK"), ("KMIA", "MIA"), ("KEWR", "EWR"), ("KBDL", "BDL"), ("KBWI", "BWI"), ("KFLL", "FLL"),
+    ("KBOS", "BOS"), ("KTUS", "TUS"), ("KPHL", "PHL"), ("KMZJ", "MZJ"), ("KIAD", "IAD"), ("CYQX", "YQX"),
+    ("CYYR", "YYR"), ("CYHZ", "YHZ"), ("CYYT", "YYT"), ("CYUL", "YUL"), ("CYYZ", "YYZ"), ("KORD", "ORD")]]
+
+
+# Operator corrections (confirmed by the operator, 2026-11-16).
+# key: (file, source ICAO, source IATA) -> (ICAO, IATA, reason). The source values are kept in the entry note.
+A330_CORRECTIONS: dict[tuple[str, str, str], tuple[str, str, str]] = {
+    ("A330 2.pdf", "", "BKK"): ("VTBS", "BKK", "ICAO added - BKK is Bangkok (Suvarnabhumi) International"),
+    ("A330 1.pdf", "LFPG", "CGD"): ("LFPG", "CDG", "IATA corrected - Paris Charles de Gaulle is CDG"),
+    ("A330 2.pdf", "HYD", "VOHS"): ("VOHS", "HYD", "columns swapped in source - Hyderabad"),
+    ("A330 2.pdf", "PVG", "ZSPD"): ("ZSPD", "PVG", "columns swapped in source - Shanghai Pudong"),
+    ("A330 2.pdf", "SZX", "ZGSZ"): ("ZGSZ", "SZX", "columns swapped in source - Shenzhen"),
+}
+
+
+def a330_entries() -> list:
+    """The transcribed A330 lists with the operator corrections, validated (ApprovalEntry list)."""
+    from ..data.approval_list import ApprovalEntry, apply_corrections, validate
+    es = [ApprovalEntry(row=i + 1, raw_icao=a, raw_iata=b, source_ref=f, note=n)
+          for i, (f, a, b, n) in enumerate(A330_TRANSCRIPTION)]
+    apply_corrections(es, A330_CORRECTIONS, lambda e: (e.source_ref, e.raw_icao, e.raw_iata))
+    return validate(es, flag_duplicates=False)

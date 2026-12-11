@@ -94,10 +94,11 @@ def validate(entries: list[ApprovalEntry], flag_duplicates: bool = True) -> list
     return entries
 
 
-def parse_pdf(path: Path, family: Optional[str] = None) -> list[ApprovalEntry]:
+def parse_pdf(path: Path, family: Optional[str] = None, corrections: Optional[list] = None) -> list[ApprovalEntry]:
     """Extract rows (with red text and shading) from an ICAO/IATA table PDF.
 
-    Operator corrections for the family (e.g. A320_CORRECTIONS) are applied before validation."""
+    ``corrections``: the operator's corrections for this list - rows [source ICAO, source IATA, ICAO, IATA, reason]
+    from rule OPR-APL-001 (OM-A pack, never in the installer). Applied before validation."""
     import pymupdf
 
     doc = pymupdf.open(str(path))
@@ -140,8 +141,9 @@ def parse_pdf(path: Path, family: Optional[str] = None) -> list[ApprovalEntry]:
                               red=any(c == 0xFF0000 for _, _, c in cells))
             e.shading = _shading(pix, zoom, x0, x1, yc)
             entries.append(e)
-    if family == "A320":
-        apply_corrections(entries, A320_CORRECTIONS, lambda e: (e.raw_icao.strip().upper(), e.raw_iata.strip().upper()))
+    if corrections:
+        apply_corrections(entries, corrections_table(corrections),
+                          lambda e: (e.raw_icao.strip().upper(), e.raw_iata.strip().upper()))
     return validate(entries)
 
 
@@ -175,61 +177,14 @@ def cross_check(entries: list[ApprovalEntry], other: dict[str, set[str]], other_
     return entries
 
 
-# --------------------------------------------------------------------------- A330 lists (scanned images)
-# The five A330 PDFs are scanned images without a text layer. They were transcribed by reading the
-# rendered page images at high resolution (2026-11-16); every row was checked against the image.
-# Format: (file, raw ICAO, raw IATA, note)
-A330_TRANSCRIPTION: list[tuple[str, str, str, str]] = []
-_A330_PAIRS = [  # A330 1.pdf - four columns: ICAO IATA | ICAO IATA (meaning of the pairing not stated)
-    ("LKPR", "PRG", "EDDB", "BER"), ("LLER", "ETM", "LLBG", "TLV"), ("LGRP", "RHO", "LGAV", "ATH"),
-    ("LGAV", "ATH", "LBWN", "VAR"), ("LIRF", "FCO", "LIPX", "VRN"), ("EYVI", "VNO", "EYKA", "KUN"),
-    ("LIPX", "VRN", "LIRF", "FCO"), ("LBWN", "VAR", "LGAV", "ATH"), ("LLBG", "TLV", "LCLK", "LCA"),
-    ("LCLK", "LCA", "LLBG", "TLV"), ("LHBP", "BUD", "LKPR", "PRG"), ("EINN", "SNN", "EIDW", "DUB"),
-    ("ENBR", "BGO", "ENGM", "OSL"), ("EGLL", "LHR", "EHAM", "AMS"), ("LFPG", "CGD", "EGLL", "LHR"),
-    ("EHAM", "AMS", "EGLL", "LHR"), ("LEMD", "MAD", "LEBL", "BCN"), ("EDDF", "FRA", "EDDM", "MUC"),
-    ("LEBL", "BCN", "LEMD", "MAD"), ("EDDM", "MUC", "EDDF", "FRA"), ("EIDW", "DUB", "EINN", "SNN"),
-    ("LPPT", "LIS", "LPPR", "OPO"), ("LPPR", "OPO", "LPPT", "LIS"), ("EDDB", "BER", "LHBP", "BUD"),
-    ("LKPR", "PRG", "LHBP", "BUD"), ("EYKA", "KUN", "EYVI", "VNO"), ("ENGM", "OSL", "ENBR", "BGO"),
-    ("UGTB", "TBS", "UBBB", "GYD"), ("EPKK", "KRK", "EPKT", "KTW"), ("EPWA", "WAW", "EPKK", "KRK"),
-    ("EPKT", "KTW", "EPKK", "KRK"), ("EPRZ", "RZE", "EPKK", "KRK"), ("LROP", "OTP", "LBWN", "VAR"),
-    ("LIMC", "MXP", "LIRF", "FCO"),
-]
-for a, b, c, d in _A330_PAIRS:
-    # operator 2026-11-16: the pairing has no meaning - both airports authorised as destination and alternate
-    A330_TRANSCRIPTION.append(("A330 1.pdf", a, b, f"4-column table, left (same row as {c})"))
-    A330_TRANSCRIPTION.append(("A330 1.pdf", c, d, f"4-column table, right (same row as {a})"))
-A330_TRANSCRIPTION += [("A330 2.pdf", a, b, "") for a, b in [
-    ("OMDW", "DWC"), ("UAAA", "ALA"), ("OJAI", "AMM"), ("OBBI", "BAH"), ("UBBB", "GYD"), ("VOBL", "BLR"),
-    ("", "BKK"), ("ZBAA", "PEK"), ("ZUUU", "CTU"), ("OMDB", "DXB"), ("ZGGG", "CAN"), ("HYD", "VOHS"),
-    ("VABB", "BOM"), ("VIDP", "DEL"), ("PVG", "ZSPD"), ("SZX", "ZGSZ"), ("UTTT", "TAS"), ("ZHCC", "CGO"),
-    ("UCFM", "BSZ"), ("UTAT", "TAZ"), ("UATT", "AKX"), ("UAII", "CIT")]]
-A330_TRANSCRIPTION += [("a330 3.pdf", a, b, "") for a, b in [
-    ("HAAB", "ADD"), ("GMAD", "AGA"), ("GMMN", "CMN"), ("HTDA", "DAR"), ("HDAM", "JIB"), ("FLKK", "LUN"),
-    ("HTKJ", "JRO"), ("GMMX", "RAK"), ("HKMO", "MBA"), ("HKJK", "NBO"), ("HTZA", "ZNZ")]]
-A330_TRANSCRIPTION += [("a330 4.pdf", a, b, "") for a, b in [("BIKF", "KEF"), ("BGSF", "SFJ"), ("LPLA", "TER")]]
-A330_TRANSCRIPTION += [("a330 5.pdf", a, b, "") for a, b in [
-    ("KJFK", "JFK"), ("KMIA", "MIA"), ("KEWR", "EWR"), ("KBDL", "BDL"), ("KBWI", "BWI"), ("KFLL", "FLL"),
-    ("KBOS", "BOS"), ("KTUS", "TUS"), ("KPHL", "PHL"), ("KMZJ", "MZJ"), ("KIAD", "IAD"), ("CYQX", "YQX"),
-    ("CYYR", "YYR"), ("CYHZ", "YHZ"), ("CYYT", "YYT"), ("CYUL", "YUL"), ("CYYZ", "YYZ"), ("KORD", "ORD")]]
-
-
-# Operator corrections (confirmed by the operator, 2026-11-16).
-# key: (file, source ICAO, source IATA) -> (ICAO, IATA, reason). The source values are kept in the entry note.
-A330_CORRECTIONS: dict[tuple[str, str, str], tuple[str, str, str]] = {
-    ("A330 2.pdf", "", "BKK"): ("VTBS", "BKK", "ICAO added - BKK is Bangkok (Suvarnabhumi) International"),
-    ("A330 1.pdf", "LFPG", "CGD"): ("LFPG", "CDG", "IATA corrected - Paris Charles de Gaulle is CDG"),
-    ("A330 2.pdf", "HYD", "VOHS"): ("VOHS", "HYD", "columns swapped in source - Hyderabad"),
-    ("A330 2.pdf", "PVG", "ZSPD"): ("ZSPD", "PVG", "columns swapped in source - Shanghai Pudong"),
-    ("A330 2.pdf", "SZX", "ZGSZ"): ("ZGSZ", "SZX", "columns swapped in source - Shenzhen"),
-}
-
-# A320 list (text PDF) - operator corrections 2026-11-16, keyed by (source ICAO, source IATA)
-A320_CORRECTIONS: dict[tuple[str, str], tuple[str, str, str]] = {
-    ("PEK", "ZBA"): ("ZBAA", "PEK", "columns swapped and ICAO truncated in source - Beijing Capital"),
-    ("PVG", "ZSP"): ("ZSPD", "PVG", "columns swapped and ICAO truncated in source - Shanghai Pudong"),
-    ("SZX", "ZGS"): ("ZGSZ", "SZX", "columns swapped and ICAO truncated in source - Shenzhen"),
-    ("UCFM", "FRU"): ("UCFM", "BSZ", "IATA for UCFM is BSZ (operator)"),
-}
+def corrections_table(rows: list) -> dict[tuple[str, str], tuple[str, str, str]]:
+    """Rule rows [source ICAO, source IATA, ICAO, IATA, reason] -> {(source ICAO, source IATA): (ICAO, IATA, reason)}.
+    Malformed rows are ignored."""
+    out = {}
+    for r in rows or []:
+        if isinstance(r, (list, tuple)) and len(r) == 5 and all(isinstance(x, str) for x in r):
+            out[(r[0].strip().upper(), r[1].strip().upper())] = (r[2].strip().upper(), r[3].strip().upper(), r[4])
+    return out
 
 
 def apply_corrections(entries: list[ApprovalEntry], table: dict, key_fn) -> list[ApprovalEntry]:
@@ -237,17 +192,10 @@ def apply_corrections(entries: list[ApprovalEntry], table: dict, key_fn) -> list
     for e in entries:
         corr = table.get(key_fn(e))
         if corr:
-            note = f"OPERATOR CORRECTION 2026-11-16: {corr[2]} (source document: '{e.raw_icao}' / '{e.raw_iata}')"
+            note = f"OPERATOR CORRECTION: {corr[2]} (source document: '{e.raw_icao}' / '{e.raw_iata}')"
             e.note = f"{e.note}; {note}" if e.note else note
             e.raw_icao, e.raw_iata = corr[0], corr[1]
     return entries
-
-
-def a330_entries() -> list[ApprovalEntry]:
-    es = [ApprovalEntry(row=i + 1, raw_icao=a, raw_iata=b, source_ref=f, note=n)
-          for i, (f, a, b, n) in enumerate(A330_TRANSCRIPTION)]
-    apply_corrections(es, A330_CORRECTIONS, lambda e: (e.source_ref, e.raw_icao, e.raw_iata))
-    return validate(es, flag_duplicates=False)
 
 
 def summary(entries: list[ApprovalEntry]) -> dict:

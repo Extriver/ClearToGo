@@ -736,9 +736,18 @@ See git history and `docs/ARCHITECTURE.md`.
   family as text. The EDTO Map takes the family of the flight-plan / Flight Assessment type from the aircraft record
   (`edto_suggest_dialog.family_for`). `approval_list.family_from_name` removed (`fleet.family_in_name`).
   `tests/test_no_operator_data.py` stops any screen string equal to a pack family.
-- Still in non-UI code (not drop-downs, operator decision open): `approval_list.A320_CORRECTIONS` (corrections of the
-  operator's own list), `edto_map.route.aircraft_family` (ICAO designator prefix -> family fallback) and the
-  OPR-RFF flow rule's default parameter.
+- Rest of the fleet moved out of the installer (operator 2026-12-11):
+  - `OPR-RFF-001` (A330 RFF below 8 red in Dispatch Flow) moved from `rules/library.py` to `oma_rev41.py`: it reaches
+    work computers in the OM-A pack; the rule sync never removes it from a database that has it. Without it the flow
+    adds no RFF check (unchanged engine behaviour).
+  - The A320 list corrections are rule `OPR-APL-001` in `oma_rev41.py` (`corrections` per family, rows [source ICAO,
+    source IATA, ICAO, IATA, reason]); `Repository.import_approval_list` passes them to `parse_pdf`. New rule: it
+    reaches work computers only with a new OM-A pack - needed only to re-import the A320 list PDF.
+  - The transcribed A330 lists (`A330_TRANSCRIPTION`, `A330_CORRECTIONS`, `a330_entries`) moved to `oma_rev41.py`.
+  - `edto_map.route.aircraft_family` replaced by `fleet.family_of_type(designator, families)`: series match (A332 ->
+    A33*, plus a generic table such as A20N -> A32*, B38M -> B73*) against this computer's fleet only.
+  - Placeholders and tooltips with the home base / operator routes / Ops Specs limits replaced by fictional or
+    neutral text. `test_no_operator_data` now stops any shipped string equal to a fleet family.
 
 ### License agreement, diagnostics, add-airport strip (operator 2026-12-10/11)
 - Setup wizard shows a License Agreement page (`packaging/EULA.txt`, `LicenseFile=` in `setup.iss`); updates skip it.

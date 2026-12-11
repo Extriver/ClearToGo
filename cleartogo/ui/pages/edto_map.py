@@ -1,7 +1,7 @@
 """EDTO Map: 60-minute (IA) and 120-minute (EA) circles around airports.
 
-Input:  IA: LLBG LGAV EDDB      (intermediate airports - 60 min circles)
-        EA: LLBG LGAV EDDB      (extended airports - 120 min circles, drawn on top)
+Input:  IA: XDMA XDMB XDMC      (intermediate airports - 60 min circles)
+        EA: XDMA XDMB XDMC      (extended airports - 120 min circles, drawn on top)
 
 Route (operator 2026-11-18): paste the ATC flight plan (FPL). Points are placed from coordinates in the route,
 the bundled airport / navaid lists and waypoints learned from EFB package flight plans; unknown points are listed and
@@ -339,12 +339,12 @@ class EdtoMapPage(QWidget):
                                               "(120 / 180 min circles, drawn on top). Wheel = zoom, drag = pan, "
                                               "double-click = fit."))
         self.input = QPlainTextEdit()
-        self.input.setPlaceholderText("IA: LLBG LGAV EDDB\nEA: LLBG LGAV EDDB")
+        self.input.setPlaceholderText("IA: XDMA XDMB XDMC\nEA: XDMA XDMB XDMC")
         self.input.setMaximumHeight(96)
         self.fpl = QPlainTextEdit()
-        self.fpl.setPlaceholderText("Paste the ATC flight plan - (FPL-ABC971-IS -A332/H ... -LLBG2230 -N0459F340 "
-                                    "DAFNA ... -KJFK1139 KBOS -... RALT/BIKF CYYT) - or only the route "
-                                    "(SUVAS DCT TEZAK N128 ...). Drawn automatically.")
+        self.fpl.setPlaceholderText("Paste the ATC flight plan - (FPL-XY123-IS -XY10/H ... -XDMA2230 -N0470F350 "
+                                    "ABCDE ... -XDMB1139 XDMC -... RALT/XDMD) - or only the route "
+                                    "(ABCDE DCT FGHIJ UL123 ...). Drawn automatically.")
         self.fpl.setMaximumHeight(96)
         # redraw shortly after pasting / typing (operator 2026-11-20: "I pasted it and it doesn't draw the route")
         self._redraw = QTimer(self)
@@ -441,7 +441,7 @@ class EdtoMapPage(QWidget):
             msg = [f"Route only ({ends}): {placed} of {len(pts)} points placed."]
             if not (fpl.departure and fpl.destination):
                 msg.append("Departure / destination unknown - write them at the start / end of the route "
-                           "(LLBG ... KJFK), enter them in Dispatch Flow, or paste the whole flight plan.")
+                           "(XDMA ... XDMB), enter them in Dispatch Flow, or paste the whole flight plan.")
         else:
             msg = [f"Route {fpl.callsign} {fpl.departure}-{fpl.destination} ({fpl.aircraft}): {placed} of {len(pts)} "
                    "points placed."]

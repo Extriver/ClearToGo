@@ -706,8 +706,8 @@ class DispatchFlowPage(QWidget):
         g0 = QGroupBox("AFP - paste the ATC flight plan to fill the flight (optional)")
         v0 = QVBoxLayout(g0)
         self.afp = QPlainTextEdit()
-        self.afp.setPlaceholderText("(FPL-ABC971-IS -A332/H-... -LLBG2230 -N0459F340 DAFNA ... -KJFK1139 KBOS "
-                                    "-... REG/XXABC RALT/BIKF CYYT) - drawn on the EDTO Map as soon as it is pasted.")
+        self.afp.setPlaceholderText("(FPL-XY123-IS -XY10/H-... -XDMA2230 -N0470F350 ABCDE ... -XDMB1139 XDMC "
+                                    "-... REG/XXABC RALT/XDMD) - fictional example - drawn on the EDTO Map as soon as it is pasted.")
         self.afp.setMinimumHeight(170)  # its own step (redesign 2026-12-04): room for a whole AFP
         # a pasted AFP goes to the EDTO Map and is drawn there at once (operator 2026-11-20)
         self._afp_timer = QTimer(self)

@@ -105,17 +105,20 @@ def test_every_oma_rule_the_engine_reads_is_required():
     assert used <= set(REQUIRED_OMA_RULES), sorted(used - set(REQUIRED_OMA_RULES))
 
 
-def test_no_type_drop_down_is_built_into_the_program():
-    """The aircraft type drop-downs (Airport Database filter and list import, EDTO Map, EDTO page) list the
-    operator's families from the OM-A pack - no screen may carry them as fixed strings (operator 2026-12-11)."""
+def test_no_fleet_family_is_built_into_the_program():
+    """The type drop-downs, the flight-plan type lookup, the list corrections and the RFF flow rule take the
+    operator's families from the OM-A pack - no shipped module may carry them as fixed strings (operator
+    2026-12-11)."""
     fams = {a.oma_family for a in oma_aircraft() if a.oma_family}
     assert fams
     hits = []
-    for path in (ROOT / "ui").rglob("*.py"):
+    for path in ROOT.rglob("*.py"):
+        if path.name == "oma_rev41.py":  # left out of the installer
+            continue
         for line, text in _shipped_strings(path):
             if text.strip().upper() in fams:
                 hits.append(f"{path.relative_to(ROOT)}:{line}: {text!r}")
-    assert not hits, "Fleet family fixed in a screen:\n" + "\n".join(hits)
+    assert not hits, "Fleet family fixed in the program:\n" + "\n".join(hits)
 
 
 def test_fleet_families_come_from_the_pack_types_and_lists(tmp_path, monkeypatch):

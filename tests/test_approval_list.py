@@ -28,7 +28,8 @@ def test_validation_flags_without_correcting():
 
 
 def test_a330_transcription():
-    from cleartogo.data.approval_list import a330_entries, cross_check
+    from cleartogo.data.approval_list import cross_check
+    from cleartogo.rules.oma_rev41 import a330_entries
     es = a330_entries()
     icaos = {e.icao for e in es if e.icao}
     assert {"KJFK", "BIKF", "ZBAA", "VOHS", "ZSPD", "ZGSZ", "HTZA", "LIMC", "EPRZ"} <= icaos
@@ -47,9 +48,11 @@ def test_a330_transcription():
 
 
 def test_a320_corrections():
-    from cleartogo.data.approval_list import A320_CORRECTIONS, apply_corrections
+    from cleartogo.data.approval_list import apply_corrections, corrections_table
+    from cleartogo.rules.oma_rev41 import oma_rules
+    rows = next(r for r in oma_rules() if r.rule_id == "OPR-APL-001").parameters["corrections"]["A320"]
     es = [E(1, "PEK", "ZBA"), E(2, "LLBG", "TLV")]
-    apply_corrections(es, A320_CORRECTIONS, lambda e: (e.raw_icao, e.raw_iata))
+    apply_corrections(es, corrections_table(rows), lambda e: (e.raw_icao, e.raw_iata))
     validate(es)
     assert es[0].icao == "ZBAA" and es[0].iata == "PEK" and not es[0].issues and "'PEK' / 'ZBA'" in es[0].note
     assert es[1].icao == "LLBG" and not es[1].note
@@ -94,3 +97,23 @@ def test_import_and_lookup(tmp_path):
     repo.import_approval_list("A320", pdf, "TEST A320 LIST v2")
     assert len([x for x in repo.approval_lists() if x.active]) == 1
     assert len(repo.approval_entries("A320")) == 3
+
+
+def test_import_applies_the_operator_corrections_from_the_rule_base(tmp_path, monkeypatch):
+    """The corrections come from rule OPR-APL-001 (OM-A pack), never from the program; other families untouched."""
+    from cleartogo.core.enums import RuleSourceType
+    from cleartogo.rules.rule import Rule, RuleSet
+    pdf = tmp_path / "list.pdf"
+    _make_list_pdf(pdf)
+    repo = Repository(Database(tmp_path / "c.db"))
+    rule = Rule("OPR-APL-001", "test", "", RuleSourceType.DISPATCHER, "Airports",
+                parameters={"corrections": {"XY10": [["UUEE", "SVO", "UUEE", "XXA", "fictional correction"]]}})
+    monkeypatch.setattr(repo, "load_ruleset", lambda: RuleSet([rule]))
+    repo.import_approval_list("xy10", pdf, "FICTIONAL")
+    fixed = next(e for e in repo.approval_entries("xy10") if e.icao == "UUEE")
+    assert fixed.iata == "XXA" and "fictional correction" in fixed.note
+    repo.import_approval_list("XY20", pdf, "FICTIONAL 2")
+    assert next(e for e in repo.approval_entries("XY20") if e.icao == "UUEE").iata == "SVO"
+    monkeypatch.setattr(repo, "load_ruleset", lambda: RuleSet([]))  # a customer without the rule: nothing corrected
+    repo.import_approval_list("XY10", pdf, "FICTIONAL 3")
+    assert next(e for e in repo.approval_entries("XY10") if e.icao == "UUEE").iata == "SVO"

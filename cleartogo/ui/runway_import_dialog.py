@@ -77,7 +77,7 @@ class RunwayImportDialog(QDialog):
         flt = QHBoxLayout()
         flt.addWidget(QLabel("Show airports:"))
         self.filter = QLineEdit()
-        self.filter.setPlaceholderText("ICAO codes, e.g. EINN LLBG (empty = all)")
+        self.filter.setPlaceholderText("ICAO codes, e.g. EINN EGLL (empty = all)")
         self.filter.textChanged.connect(lambda _t: self.refill())
         flt.addWidget(self.filter, 1)
         lay.addLayout(flt)

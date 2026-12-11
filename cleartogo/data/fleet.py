@@ -22,3 +22,26 @@ def family_in_name(name: str, families: list[str]) -> Optional[str]:
     n = (name or "").upper().replace("-", "").replace(" ", "")
     hits = [f for f in families if f.replace("-", "").replace(" ", "") in n]
     return hits[0] if len(hits) == 1 else None
+
+
+# ICAO type designators whose first three letters differ from their series (general aviation knowledge, every
+# manufacturer's common types - not a fleet). Everything else matches its series by its first three letters
+# (A332 -> A33*, B789 -> B78*, E190 -> E19*).
+_SERIES = {"A318": "A32", "A319": "A32", "A19N": "A32", "A20N": "A32", "A21N": "A32", "A321": "A32",
+           "B38M": "B73", "B39M": "B73", "B37M": "B73", "B3XM": "B73", "BCS1": "BCS", "BCS3": "BCS",
+           "A35K": "A35", "A359": "A35", "B77W": "B77", "B77L": "B77", "B772": "B77", "B773": "B77"}
+
+
+def family_of_type(icao_type: str, families: list[str]) -> str:
+    """The family of this computer's fleet an ICAO type designator (from a flight plan) belongs to, or "".
+
+    Exact family first; then the designator's series against each family's series. Only families that exist on
+    this computer can be returned, and only when exactly one matches."""
+    t = (icao_type or "").strip().upper()
+    if not t:
+        return ""
+    if t in families:
+        return t
+    series = _SERIES.get(t, t[:3])
+    hits = [f for f in families if _SERIES.get(f, f[:3]) == series]
+    return hits[0] if len(hits) == 1 else ""

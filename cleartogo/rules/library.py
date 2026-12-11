@@ -145,16 +145,6 @@ def _phase1_rules() -> list[Rule]:
                          "dest_alt_max": 15,
                          "show_max": 5},  # relevant airports shown per role (all on request)
              verification_status=V.DRAFT, severity=Sev.ADVISORY),
-        Rule("OPR-RFF-001", "RFF in Dispatch Flow - A330 below category 8 is red",
-             "Operator decision 2026-11-29: in Dispatch Flow, an airport whose available RFFS category (published, or "
-             "lowered by NOTAM) is below the value below for the aircraft family is NOT SUITABLE (red), for every role. "
-             "Stricter than OM-A 10.1.4.2 / 10.1.4.2.1 (which allow one / two categories below with coordination); "
-             "the Flight Assessment page still shows the OM-A assessment. Unknown RFF adds nothing in the flow. "
-             "A320: not set (no flow RFF check).",
-             Src.DISPATCHER, "RFF", source_document="Operator decision (dispatcher, 2026-11-29)",
-             logic_ref="checks._rff_flow_flag / flow.flow_row",
-             parameters={"flow_red_below": {"A330": 8}},
-             verification_status=V.DRAFT, severity=Sev.RESTRICTIVE),
         Rule("OPR-NAT-001", "North Atlantic tracks - downloaded from the FAA (information only)",
              "Operator decision 2026-11-30: the current NAT track messages are downloaded from the FAA NOTAM "
              "Management Service (public page https://nms.aim.faa.gov/nat, data below) to tell whether OTS tracks "

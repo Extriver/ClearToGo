@@ -373,15 +373,6 @@ def _placed(pts: list[RoutePoint], i: int, step: int) -> Optional[tuple[float, f
     return None
 
 
-def aircraft_family(icao_type: str) -> str:
-    t = (icao_type or "").upper()
-    if t.startswith("A33"):
-        return "A330"
-    if t.startswith(("A32", "A31", "A20", "A21", "A19")):
-        return "A320"
-    return ""
-
-
 def fmt_eet(hhmm: str) -> str:
     """'0629' -> '+6:29' (elapsed from take-off)."""
     return f"+{int(hhmm[:2])}:{hhmm[2:]}" if len(hhmm) == 4 and hhmm.isdigit() else ""

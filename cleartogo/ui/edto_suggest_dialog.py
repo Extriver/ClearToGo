@@ -80,10 +80,13 @@ ENROUTE_ROLES = ("EDTO", "60 MIN")  # step 3 rows; one of them per window (their
 
 
 def family_for(repo, aircraft_type: str) -> str:
-    """OM-A aircraft family (A320 / A330 ...) of the flight's aircraft type."""
-    from ..edto_map.route import aircraft_family
+    """OM-A aircraft family of the flight's aircraft type: the aircraft record's family, else the fleet family the
+    ICAO designator (e.g. from the flight plan) belongs to. Only this computer's fleet (OM-A pack) is used."""
+    from ..data.fleet import family_of_type, fleet_families
     aircraft = repo.get_aircraft(aircraft_type) if aircraft_type else None
-    return aircraft.oma_family if aircraft and getattr(aircraft, "oma_family", "") else aircraft_family(aircraft_type)
+    if aircraft and getattr(aircraft, "oma_family", ""):
+        return aircraft.oma_family
+    return family_of_type(aircraft_type, fleet_families(repo))
 
 
 def edto_part(flow, family: str) -> tuple[Optional[list[tuple[float, float]]], str]:

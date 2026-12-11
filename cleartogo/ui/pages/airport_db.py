@@ -81,7 +81,7 @@ AIRCRAFT_FIELDS = [
     FieldSpec("min_runway_width_m", "Min runway width (m)", "int"),
     FieldSpec("required_rff_category", "Required RFF category (fallback if not in OM-A)", "int"),
     FieldSpec("approach_category", "ICAO approach category (A-D)", "choice", choices=["", "A", "B", "C", "D"]),
-    FieldSpec("oma_family", "OM-A table key (A320 / A330 / blank)",
+    FieldSpec("oma_family", "OM-A table key (aircraft family, or blank)",
               tooltip="Links the type to OM-A tables (RFFS, crosswind, fleet list)."),
     FieldSpec("data_source", "Data source (AFM / OM-B reference)", required=True),
     FieldSpec("is_demo", "Fictional demo record", "bool"),
