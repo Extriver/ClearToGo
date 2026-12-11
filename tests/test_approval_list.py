@@ -117,3 +117,88 @@ def test_import_applies_the_operator_corrections_from_the_rule_base(tmp_path, mo
     monkeypatch.setattr(repo, "load_ruleset", lambda: RuleSet([]))  # a customer without the rule: nothing corrected
     repo.import_approval_list("XY10", pdf, "FICTIONAL 3")
     assert next(e for e in repo.approval_entries("XY10") if e.icao == "UUEE").iata == "SVO"
+
+
+def _xlsx(path, sheets: dict) -> None:
+    """A minimal real .xlsx (shared strings + inline strings), written without any Excel library."""
+    import zipfile
+    from xml.sax.saxutils import escape
+    shared: list[str] = []
+    files = {}
+    wb_sheets, rels = [], []
+    for n, (name, rows) in enumerate(sheets.items(), start=1):
+        xml_rows = []
+        for r, row in enumerate(rows, start=1):
+            cells = []
+            for c, val in enumerate(row):
+                ref = f"{chr(65 + c)}{r}"
+                if val == "":
+                    continue
+                if c % 2:  # alternate shared and inline strings
+                    cells.append(f'<c r="{ref}" t="inlineStr"><is><t>{escape(val)}</t></is></c>')
+                else:
+                    shared.append(val)
+                    cells.append(f'<c r="{ref}" t="s"><v>{len(shared) - 1}</v></c>')
+            xml_rows.append(f'<row r="{r}">{"".join(cells)}</row>')
+        files[f"xl/worksheets/sheet{n}.xml"] = ('<worksheet xmlns="http://schemas.openxmlformats.org/spreadsheetml/'
+                                                f'2006/main"><sheetData>{"".join(xml_rows)}</sheetData></worksheet>')
+        wb_sheets.append(f'<sheet name="{name}" sheetId="{n}" r:id="rId{n}"/>')
+        rels.append(f'<Relationship Id="rId{n}" Type="worksheet" Target="worksheets/sheet{n}.xml"/>')
+    files["xl/workbook.xml"] = ('<workbook xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main" '
+                                'xmlns:r="http://schemas.openxmlformats.org/officeDocument/2006/relationships">'
+                                f'<sheets>{"".join(wb_sheets)}</sheets></workbook>')
+    files["xl/_rels/workbook.xml.rels"] = ('<Relationships xmlns="http://schemas.openxmlformats.org/package/2006/'
+                                           f'relationships">{"".join(rels)}</Relationships>')
+    files["xl/sharedStrings.xml"] = ('<sst xmlns="http://schemas.openxmlformats.org/spreadsheetml/2006/main">'
+                                     + "".join(f"<si><t>{escape(s)}</t></si>" for s in shared) + "</sst>")
+    with zipfile.ZipFile(path, "w") as z:
+        for name, data in files.items():
+            z.writestr(name, data)
+
+
+def test_excel_list_with_headings_and_other_columns(tmp_path):
+    from cleartogo.data.approval_list import parse_table
+    f = tmp_path / "XY10 airports.xlsx"
+    _xlsx(f, {"List": [["Fictional Air - authorised airports", ""], ["", ""],
+                       ["No.", "Airport name", "IATA", "ICAO", "Remarks"],
+                       ["1", "Fictional One", "XAA", "XDMA", ""], ["2", "Fictional Two", "XAB", "xdmb", "seasonal"],
+                       ["3", "Broken", "XAC", "XDM", ""], ["", "", "", "", ""]]})
+    es = parse_table(f)
+    assert [(e.icao, e.iata) for e in es] == [("XDMA", "XAA"), ("XDMB", "XAB"), ("", "")]
+    assert es[2].needs_review and "row 6" in es[2].source_ref  # never guessed - kept for review
+
+
+def test_excel_list_with_two_column_pairs_and_csv_without_headings(tmp_path):
+    from cleartogo.data.approval_list import parse_table
+    f = tmp_path / "pairs.xlsx"
+    _xlsx(f, {"A": [["ICAO", "IATA", "ICAO", "IATA"], ["XDMA", "XAA", "XDMB", "XAB"], ["XDMB", "XAB", "XDMA", "XAA"]]})
+    es = parse_table(f)
+    assert len(es) == 4 and all(e.icao and not e.issues for e in es)  # repetition is expected in pair tables
+    c = tmp_path / "list.csv"
+    c.write_text("XDMA;XAA;Fictional One\nXDMB;XAB;Fictional Two\n", encoding="utf-8")
+    assert [(e.icao, e.iata) for e in parse_table(c)] == [("XDMA", "XAA"), ("XDMB", "XAB")]
+
+
+def test_table_files_that_cannot_be_read_are_refused_clearly(tmp_path):
+    from cleartogo.data.approval_list import parse_table
+    old = tmp_path / "list.xls"
+    old.write_bytes(b"\xd0\xcf\x11\xe0")
+    with pytest.raises(ValueError, match="save the list as .xlsx"):
+        parse_table(old)
+    junk = tmp_path / "names.csv"
+    junk.write_text("Name,Town\nFictional,Somewhere\n", encoding="utf-8")
+    with pytest.raises(ValueError, match="No ICAO column"):
+        parse_table(junk)
+    fake = tmp_path / "fake.xlsx"
+    fake.write_text("not a zip", encoding="utf-8")
+    with pytest.raises(ValueError, match="not a readable Excel"):
+        parse_table(fake)
+
+
+def test_repository_imports_an_excel_list(tmp_path):
+    f = tmp_path / "list.xlsx"
+    _xlsx(f, {"S": [["ICAO", "IATA"], ["EGLL", "LHR"], ["XDMA", "XAA"]]})
+    repo = Repository(Database(tmp_path / "e.db"))
+    res = repo.import_approval_list("XY10", f, "FICTIONAL")
+    assert res["rows"] == 2 and repo.approval_families_loaded() == ["XY10"]
+    assert repo.get_airport("EGLL").type_approvals["XY10"]["markings"] == []

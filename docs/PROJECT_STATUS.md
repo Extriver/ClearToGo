@@ -728,6 +728,13 @@ See git history and `docs/ARCHITECTURE.md`.
     Until then there is no circle and no suggestion radius.
 - **OM-A rules unchanged.** `oma_rev41.py` is unchanged, so no new OM-A pack is needed.
 
+### Authorised airports lists from Excel / CSV (operator 2026-12-11)
+- `approval_list.parse_table`: .xlsx (read with zipfile, no extra library) and .csv (`,` `;` tab; UTF-8 or Windows text).
+  Finds the column headed ICAO (and the nearest IATA column; several pairs side by side are allowed) in the first
+  15 rows, else a column of mostly 4-letter codes. Same validation and OPR-APL-001 corrections as a PDF list; rows
+  that do not read cleanly stay in the list for review (never guessed). .xls is refused with "save as .xlsx".
+- Airport DB > Authorised airports: one import button for PDF, Excel and CSV. Tests: `tests/test_approval_list.py`.
+
 ### Fleet drop-downs from the OM-A pack (operator 2026-12-11)
 - The aircraft type drop-downs (Airport Database type filter and 'Import authorised airports list', EDTO Map
   'Aircraft', EDTO Assessment approval rows) listed the operator's two families as fixed strings. They now come from

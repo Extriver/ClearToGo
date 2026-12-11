@@ -181,7 +181,7 @@ class AirportDatabasePage(QWidget):
         # ---------------------------------------------------------- authorised airports lists (OM-A 2.3.7.2)
         au = QWidget()
         ul = QVBoxLayout(au)
-        imp = QPushButton("Import authorised airports list (PDF)…")
+        imp = QPushButton("Import authorised airports list (PDF, Excel, CSV)…")
         imp.setObjectName("Primary")
         imp.clicked.connect(self._import_list)
         self.fam_filter = QComboBox()
@@ -260,7 +260,9 @@ class AirportDatabasePage(QWidget):
 
     def _import_list(self) -> None:
         from ...data.fleet import family_in_name, fleet_families
-        path, _ = QFileDialog.getOpenFileName(self, "Authorised airports list", "", "PDF (*.pdf)")
+        path, _ = QFileDialog.getOpenFileName(
+            self, "Authorised airports list", "",
+            "Authorised airports list (*.pdf *.xlsx *.csv);;PDF (*.pdf);;Excel (*.xlsx);;CSV (*.csv);;All files (*)")
         if not path:
             return
         fams = fleet_families(self.services.repo)
@@ -275,8 +277,9 @@ class AirportDatabasePage(QWidget):
         d = FormDialog("Import authorised airports list", [
             fam_field, FieldSpec("title", "List title", required=True)],
             {"family": fam_guess, "title": Path(path).stem}, self,
-            note="The import REPLACES the active list for that aircraft type. The PDF must be a two-column "
-                 "ICAO / IATA table.")
+            note="The import REPLACES the active list for that aircraft type. A PDF must be a two-column ICAO / IATA "
+                 "table; an Excel (.xlsx) or CSV file needs a column headed ICAO (and IATA) - any other columns are "
+                 "ignored. Old Excel files (.xls): save as .xlsx first.")
         if not d.exec():
             return
         v = d.result_values

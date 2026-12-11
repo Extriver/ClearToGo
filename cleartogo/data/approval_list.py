@@ -1,6 +1,7 @@
-"""Import of ISRAIR 'Authorized Airports' lists per aircraft type (OM-A 2.3.7.2).
+"""Import of the operator's 'Authorized Airports' lists per aircraft type (OM-A 2.3.7.2).
 
-The source PDFs are two-column tables (ICAO, IATA). Some rows are printed in
+The source is a PDF two-column table (ICAO, IATA), or an Excel (.xlsx) / CSV file (2026-12-11). In PDFs some rows are
+printed in
 red text and some have grey shading; the documents do not define these markings,
 so they are recorded verbatim and flagged for the operator - never interpreted.
 
@@ -207,3 +208,155 @@ def summary(entries: list[ApprovalEntry]) -> dict:
         "red": [e for e in entries if e.red],
         "grey": [e for e in entries if e.shading],
     }
+
+
+# --------------------------------------------------------------------------- Excel / CSV lists (2026-12-11)
+# Airlines keep their lists in different layouts: the ICAO / IATA columns are found by their headings, else by their
+# content (the column of 4-letter codes, the column of 3-letter codes). Several ICAO / IATA pairs side by side are
+# read as one list. Every row is validated like a PDF row; nothing is guessed.
+
+TABLE_SUFFIXES = (".xlsx", ".csv", ".txt")
+_MAX_XML = 30 * 1024 * 1024  # bytes of one worksheet / string table - an authorised airports list is far smaller
+
+
+def read_table_rows(path: Path) -> list[tuple[str, list[list[str]]]]:
+    """(sheet name, rows of cell text) of an .xlsx workbook or a CSV file."""
+    suffix = Path(path).suffix.lower()
+    if suffix == ".xls":
+        raise ValueError("Old Excel files (.xls) cannot be read: save the list as .xlsx or .csv and import that.")
+    if suffix == ".xlsx":
+        return _read_xlsx(Path(path))
+    if suffix in (".csv", ".txt"):
+        return [(Path(path).stem, _read_csv(Path(path)))]
+    raise ValueError("The list must be a PDF, an Excel file (.xlsx) or a CSV file.")
+
+
+def _read_csv(path: Path) -> list[list[str]]:
+    import csv
+    raw = path.read_bytes()
+    for enc in ("utf-8-sig", "cp1252"):
+        try:
+            text = raw.decode(enc)
+            break
+        except UnicodeDecodeError:
+            continue
+    try:
+        dialect = csv.Sniffer().sniff(text[:4096], delimiters=",;\t")
+        delim = dialect.delimiter
+    except csv.Error:
+        delim = ","
+    return [[c.strip() for c in row] for row in csv.reader(text.splitlines(), delimiter=delim)]
+
+
+def _read_xlsx(path: Path) -> list[tuple[str, list[list[str]]]]:
+    import zipfile
+    import xml.etree.ElementTree as ET
+    ns = {"m": "http://schemas.openxmlformats.org/spreadsheetml/2006/main",
+          "r": "http://schemas.openxmlformats.org/officeDocument/2006/relationships"}
+    rel_ns = "{http://schemas.openxmlformats.org/package/2006/relationships}"
+    try:
+        z = zipfile.ZipFile(path)
+    except zipfile.BadZipFile:
+        raise ValueError("The file is not a readable Excel (.xlsx) workbook.") from None
+    with z:
+        def xml(name: str):
+            info = z.getinfo(name)
+            if info.file_size > _MAX_XML:
+                raise ValueError("The workbook is too large for an authorised airports list.")
+            return ET.fromstring(z.read(name))
+
+        names = set(z.namelist())
+        shared: list[str] = []
+        if "xl/sharedStrings.xml" in names:
+            for si in xml("xl/sharedStrings.xml").findall("m:si", ns):
+                shared.append("".join(t.text or "" for t in si.iter(f"{{{ns['m']}}}t")))
+        targets = {}
+        if "xl/_rels/workbook.xml.rels" in names:
+            for rel in xml("xl/_rels/workbook.xml.rels").iter(f"{rel_ns}Relationship"):
+                t = rel.get("Target", "").lstrip("/")
+                targets[rel.get("Id")] = t if t.startswith("xl/") else "xl/" + t
+        sheets = []
+        for sh in xml("xl/workbook.xml").iter(f"{{{ns['m']}}}sheet"):
+            target = targets.get(sh.get(f"{{{ns['r']}}}id"), "")
+            if target in names:
+                sheets.append((sh.get("name") or target, target))
+        out = []
+        for name, target in sheets:
+            rows: list[list[str]] = []
+            for row in xml(target).iter(f"{{{ns['m']}}}row"):
+                cells: dict[int, str] = {}
+                for c in row.findall("m:c", ns):
+                    ref, typ = c.get("r", ""), c.get("t", "")
+                    col = 0
+                    for ch in re.match(r"[A-Z]*", ref).group(0):
+                        col = col * 26 + ord(ch) - 64
+                    col = col - 1 if col else len(cells)
+                    if typ == "inlineStr":
+                        val = "".join(t.text or "" for t in c.iter(f"{{{ns['m']}}}t"))
+                    else:
+                        v = c.find("m:v", ns)
+                        val = v.text if v is not None and v.text else ""
+                        if typ == "s" and val.isdigit() and int(val) < len(shared):
+                            val = shared[int(val)]
+                    cells[col] = val.strip()
+                rows.append([cells.get(i, "") for i in range(max(cells) + 1)] if cells else [])
+            out.append((name, rows))
+        return out
+
+
+def _code_columns(rows: list[list[str]]) -> tuple[int, list[tuple[int, int]]]:
+    """(index of the header row or -1, [(ICAO column, IATA column or -1)])."""
+    for i, row in enumerate(rows[:15]):
+        heads = [c.strip().upper() for c in row]
+        icao_cols = [j for j, h in enumerate(heads) if "ICAO" in h]
+        iata_cols = [j for j, h in enumerate(heads) if "IATA" in h]
+        if icao_cols:
+            pairs, used = [], set()
+            for j in icao_cols:
+                right = [k for k in iata_cols if k > j and k not in used]
+                near = min(right, default=-1) if right else min((k for k in iata_cols if k not in used),
+                                                                  key=lambda k: abs(k - j), default=-1)
+                if near >= 0:
+                    used.add(near)
+                pairs.append((j, near))
+            return i, pairs
+    width = max((len(r) for r in rows), default=0)
+
+    def share(j: int, rx) -> float:  # the first row is left out: it may be a title or a heading
+        vals = [r[j].strip().upper() for r in rows[1:] if j < len(r) and r[j].strip()]
+        return sum(1 for v in vals if rx.match(v)) / len(vals) if vals else 0.0
+
+    icao = max(range(width), key=lambda j: share(j, ICAO_RE), default=-1)
+    if icao < 0 or share(icao, ICAO_RE) < 0.6:
+        return -1, []
+    iata = max((j for j in range(width) if j != icao), key=lambda j: share(j, IATA_RE), default=-1)
+    return -1, [(icao, iata if iata >= 0 and share(iata, IATA_RE) >= 0.6 else -1)]
+
+
+def parse_table(path: Path, corrections: Optional[list] = None) -> list[ApprovalEntry]:
+    """Entries of an Excel / CSV authorised airports list (validated, corrections applied like a PDF list)."""
+    entries: list[ApprovalEntry] = []
+    multi_pair = False
+    found_any = False
+    for sheet, rows in read_table_rows(path):
+        head, pairs = _code_columns(rows)
+        if not pairs:
+            continue
+        found_any = True
+        multi_pair = multi_pair or len(pairs) > 1
+        for r, row in enumerate(rows[head + 1:], start=head + 2):
+            for n, (ci, cj) in enumerate(pairs):
+                a = row[ci].strip() if ci < len(row) else ""
+                b = row[cj].strip() if 0 <= cj < len(row) else ""
+                if not a and not b:
+                    continue
+                note = f"{len(pairs)} ICAO/IATA column pairs, pair {n + 1}" if len(pairs) > 1 else ""
+                entries.append(ApprovalEntry(row=len(entries) + 1, raw_icao=a, raw_iata=b,
+                                             source_ref=f"{Path(path).name} / {sheet} row {r}", note=note))
+    if not found_any:
+        raise ValueError("No ICAO column was found. The list needs a column headed 'ICAO' (and 'IATA'), or a column "
+                         "of 4-letter ICAO codes.")
+    if corrections:
+        apply_corrections(entries, corrections_table(corrections),
+                          lambda e: (e.raw_icao.strip().upper(), e.raw_iata.strip().upper()))
+    return validate(entries, flag_duplicates=not multi_pair)
