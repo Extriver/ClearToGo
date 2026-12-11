@@ -136,8 +136,10 @@ def _check_alternates(flight: Flight, rules: RuleSet, dest: Optional[AirportAsse
                              "; ".join(noalt.get("reasons", [])) + ".")
         elif dest_info and dest_info.isolated:
             r.status = Status.CONDITIONAL
-            r.reasons.append("Isolated destination: no alternate required provided fuel for trip + 2 h at normal "
-                             "cruise consumption is carried (OM-A 10.1.5.4, IAR 522, 10.1.8.4) - verify fuel.")
+            hours = rules.param(R_ISOL, "isolated_reserve_h")
+            r.reasons.append("Isolated destination: no alternate required provided fuel for trip + "
+                             + (f"{hours} h" if hours is not None else "the OM-A reserve (value not in the OM-A rules)")
+                             + " at normal cruise consumption is carried (OM-A 10.1.5.4, 10.1.8.3) - verify fuel.")
         else:
             st = noalt.get("status") if noalt else Status.UNKNOWN
             r.status = Status.INVALID if st == Status.INVALID else Status.UNKNOWN
@@ -533,8 +535,12 @@ def _check_fuel(flight: Flight, aircraft: Optional[AircraftType], rules: RuleSet
         rules.get(R_ISOL)
         r.rule_refs.append(R_ISOL)
         reserve = block - taxi - trip if block and trip else None
-        hours = rules.param(R_ISOL, "isolated_reserve_h", 2)
-        if cff and reserve is not None:
+        hours = rules.param(R_ISOL, "isolated_reserve_h")
+        if hours is None:  # not in the OM-A rules: never a built-in value (SYS-001)
+            st.append(Status.UNKNOWN)
+            r.reasons.append("Isolated destination: the reserve time (hours at normal cruise consumption) is not in "
+                             "the OM-A rules (10.1.8.3) - fuel cannot be checked.")
+        elif cff and reserve is not None:
             need = cff * hours
             if reserve + 0.5 < need:
                 st.append(Status.INVALID)

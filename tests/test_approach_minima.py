@@ -254,7 +254,7 @@ def test_alternate_table_selection_is_explained():
     w = _alt(apps, "27008KT 9999 SCT040", "CA")
     assert any("Canada table selected: airport country 'CA'" in d for d in w.details)
     w = _alt(apps, "27008KT 9999 SCT040", "IS")
-    assert any("CAAI table selected" in d for d in w.details + w.reasons)
+    assert any("Standard table selected" in d for d in w.details + w.reasons)
 
 
 def test_fraction_means_statute_miles():

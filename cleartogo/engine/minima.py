@@ -163,13 +163,13 @@ def _planning_options(ctx: AirportContext) -> MinimaResult:
     if ctx.airport is not None and not ctx.airport.country.strip():
         # the OM-A gives separate USA / Canada alternate tables, keyed on the airport country (SYS-001)
         res = MinimaResult("ALTERNATE", "OM-A 10.1.5.4 alternate weather minima", rule_refs=[R_ALT, R_USA, R_CAN])
-        res.problems.append(f"{ctx.icao}: country not recorded - the alternate minima table (CAAI / USA / Canada, "
+        res.problems.append(f"{ctx.icao}: country not recorded - the alternate minima table (standard / USA / Canada, "
                             "OM-A 10.1.5.4) cannot be selected. Enter the country in the airport record"
                             + (f" ({ctx.airport.country_source})." if ctx.airport.country_source else "."))
         return res
     res = _alternate_table(ctx)
     if ctx.airport is not None:
-        table = {"USA": "USA", "CANADA": "Canada"}.get(ctx.airport.region, "CAAI")
+        table = {"USA": "USA", "CANADA": "Canada"}.get(ctx.airport.region, "Standard")
         src = f", {ctx.airport.country_source}" if ctx.airport.country_source else ", airport record"
         res.problems.insert(0, f"{table} table selected: airport country '{ctx.airport.country}'{src}.")
     return res
@@ -363,7 +363,7 @@ def _landing_options(ctx: AirportContext) -> MinimaResult:
 
 
 def _caai_alternate(ctx: AirportContext) -> MinimaResult:
-    res = MinimaResult("ALTERNATE", "OM-A 10.1.5.4 CAAI alternate planning minima table", rule_refs=[R_ALT])
+    res = MinimaResult("ALTERNATE", "OM-A 10.1.5.4 alternate planning minima table", rule_refs=[R_ALT])
     cat23 = _cat23_allowed(ctx, res)
     cands = _candidates(ctx, res)
     npa_add_h = ctx.rules.param(R_ALT, "npa_ceiling_add_ft", 200)

@@ -142,8 +142,8 @@ def operator_not_relevant(n: Notam, cfg: Optional[dict]) -> str:
     if not cfg:
         return ""
     text = " ".join((n.text or n.raw).upper().split())
-    others = [t for t in cfg.get("other_fuel_tokens", []) if re.search(rf"\b{re.escape(t)}\b", text)]
-    jets = [t for t in cfg.get("jet_fuel_tokens", []) if re.search(rf"\b{re.escape(t)}\b", text)]
+    others = [t for t in (cfg.get("other_fuel_tokens") or []) if re.search(rf"\b{re.escape(t)}\b", text)]
+    jets = [t for t in (cfg.get("jet_fuel_tokens") or []) if re.search(rf"\b{re.escape(t)}\b", text)]
     if others and not jets:
         return f"fuel NOTAM about {', '.join(others)} only - fleet uses {cfg.get('fleet_fuel', 'JET A-1')}"
     if cfg.get("taxiway_apron_not_relevant") and (n.category == NotamCategory.TAXIWAY or _MOVEMENT.match(text)):

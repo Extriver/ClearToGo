@@ -748,6 +748,16 @@ See git history and `docs/ARCHITECTURE.md`.
 - `sync_default_rules` switches off (never deletes) an unedited DRAFT reminder that is no longer in the pack.
 - Reminders are NOT in `REQUIRED_OMA_RULES`: a pack without reminders works as before. Tests: `tests/test_reminders.py`.
 
+### New-airline demonstration (2026-12-11): data sheet -> Setup Builder -> rules file -> fresh ClearToGo
+- A fictional airline filled the data sheet (saved by Excel), the Setup Builder imported it and exported the rules
+  file; a fresh ClearToGo (no built-in OM-A) imported it plus an Excel authorised list and dispatched flights.
+- Fixed from it: a value left empty in a rules file crashed the calculation (CAT I per-50-ft increment, lowest DH,
+  equipment penalty, NOTAM fuel words, isolated reserve). Now UNKNOWN / review, never a guess.
+  `tests/test_empty_rule_values.py` empties every OM-A value one at a time and runs flights (359 cases).
+- The isolated-destination reserve (2 h) was written in the program: it is read from OMA-10.1.8.3-01.
+- ISRAIR / Israeli wording in shipped strings (CAAI table, AOC by CAAI under IAR, IAR 522) replaced by neutral
+  text ('standard alternate table'); `test_no_operator_data` now also refuses CAAI, IAR, LLBG, Israel.
+
 ### Fleet drop-downs from the OM-A pack (operator 2026-12-11)
 - The aircraft type drop-downs (Airport Database type filter and 'Import authorised airports list', EDTO Map
   'Aircraft', EDTO Assessment approval rows) listed the operator's two families as fixed strings. They now come from

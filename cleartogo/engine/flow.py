@@ -150,7 +150,7 @@ def flow_row(a: AirportAssessment, ack: Optional[set] = None) -> FlowRow:
                      else "EDTO + USA table" if "EDTO" in t and "USA" in t else "USA table" if "USA" in t
                      else "Canada table" if "Canada" in t else "EDTO" if "EDTO" in t
                      else "published minima" if "Published" in t
-                     else "landing minima" if a.role == AirportRole.DESTINATION else "CAAI table")
+                     else "landing minima" if a.role == AirportRole.DESTINATION else "alternate table")
             row.final_minima = (f"{pm['ceiling_ft']} ft / {'RVR' if pm['vis_kind'] == 'RVR' else 'VIS'} "
                                 f"{pm['vis_m']} m" if pm["ceiling_ft"] else
                                 f"{'RVR' if pm['vis_kind'] == 'RVR' else 'VIS'} {pm['vis_m']} m") + f" ({table})"

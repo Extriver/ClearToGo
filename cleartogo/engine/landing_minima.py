@@ -187,11 +187,20 @@ def _cat1(res, ap, cat, cls, kind, h, v, outages, rules):
         _flag(res, f"OM-A CAT I minimum values not defined for {CLASS_NAMES.get(cls, cls)} (10.1.5.2.4) - review.",
               Status.UNKNOWN)
         return h, v
-    h = _floor(res, "DH", h, p("dh_min_ft", 200), "lowest CAT I DH", R_CAT1, h, v, "ft")
+    dh_min = p("dh_min_ft", 200)
+    if dh_min is None:  # value left empty in the rules file: never guessed
+        _flag(res, "OM-A lowest CAT I DH is not in the OM-A rules (10.1.5.2.4) - review.", Status.UNKNOWN)
+        return h, v
+    h = _floor(res, "DH", h, dh_min, "lowest CAT I DH", R_CAT1, h, v, "ft")
     per = p("per_50ft") or {}
-    steps50 = max(0, (h - p("dh_min_ft", 200)) // 50)  # complete 50 ft increments (note 4)
+    steps50 = max(0, (h - dh_min) // 50)  # complete 50 ft increments (note 4)
     base = (p("rvr_m") if kind == "RVR" else p("vis_m")) or {}
-    inc = per.get("rvr_m" if kind == "RVR" else "vis_m", 0)
+    inc = per.get("rvr_m" if kind == "RVR" else "vis_m")
+    if inc is None:  # an OM-A without a per-50-ft increment (rules file value left empty)
+        if steps50 and p("note4_apply", True):
+            _flag(res, f"OM-A increase per 50 ft of DH above the lowest DH is applied but its value is not in the "
+                       f"OM-A rules (10.1.5.2.4) - DH {h} ft, review.", Status.UNKNOWN)
+        steps50, inc = 0, 0
     if steps50 and not p("note4_apply", True):
         # operator 2026-11-18 (register Q32 open): note 4 not applied until the partial-step question is decided -
         # the result is below the OM-A text, so it is flagged for review on every approach it affects
@@ -213,6 +222,10 @@ def _cat1(res, ap, cat, cls, kind, h, v, outages, rules):
             continue
         row = pen.get(key) or {}
         add_ft, add_m = row.get("ft", 0), row.get("m", 0)
+        if add_ft is None or add_m is None:  # value left empty in the rules file: never guessed
+            _flag(res, f"{eq} {'not available' if eq == 'RVR' else 'inoperative'}: the OM-A penalty ({note}) is not "
+                       "in the OM-A rules (10.1.5.2.4) - minima cannot be determined, review.", Status.UNKNOWN)
+            continue
         applied.append((key, add_m))
         h += add_ft
         v += add_m

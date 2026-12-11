@@ -408,13 +408,13 @@ def table_label(table: str, role_name: str) -> str:
                       ("Published", "published minima")):
         if key in t:
             return name
-    return "landing minimum" if role_name == "DESTINATION" else "CAAI alternate table"
+    return "landing minimum" if role_name == "DESTINATION" else "standard alternate table"
 
 
 _TABLE_RULES = {"EDTO + Canada table": ["OMA-10.5.1.7-01", "OMA-10.1.5.4-05"],
                 "EDTO + USA table": ["OMA-10.5.1.7-01", "OMA-10.1.5.4-04"],
                 "USA alternate table": ["OMA-10.1.5.4-04"], "Canada alternate table": ["OMA-10.1.5.4-05"],
-                "EDTO minima": ["OMA-10.5.1.7-01"], "CAAI alternate table": ["OMA-10.1.5.4-03"],
+                "EDTO minima": ["OMA-10.5.1.7-01"], "standard alternate table": ["OMA-10.1.5.4-03"],
                 "landing minimum": ["OMA-10.1.5.4-02"]}
 # words that locate the table inside a rule's page range (the viewer opens on that page)
 _FIND = {"OMA-10.1.5.2.4-01": "MINIMUM VALUES", "OMA-10.5.1.7-01": "EDTO dispatch weather minima",

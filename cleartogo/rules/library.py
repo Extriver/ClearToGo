@@ -363,7 +363,7 @@ def _phase1_rules() -> list[Rule]:
              "aerodrome, airspace). Must not be based on geography alone.",
              Src.REGULATORY, "Regulatory", logic_ref="RegulatoryCheck",
              verification_status=V.PLACEHOLDER, severity=Sev.CRITICAL,
-             required_information="Known from OM-A: AOC issued by CAAI under IAR (operation) chapter 13. Still "
-                                  "required: foreign operator authorisations (FAA Part 129 OpSpecs, TCCA FOC, "
-                                  "EASA TCO) and State-specific requirements to be applied."),
+             required_information="Required: the operator's AOC and State of the operator, foreign operator "
+                                  "authorisations (FAA Part 129 OpSpecs, TCCA FOC, EASA TCO) and State-specific "
+                                  "requirements to be applied."),
     ]
