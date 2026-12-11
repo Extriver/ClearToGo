@@ -9,17 +9,17 @@ from __future__ import annotations
 from ..core.enums import CheckCategory, Status
 from ..core.models import AirportAssessment
 
-# what each OM-A table does, in plain words (values as implemented in the rules)
+# what each OM-A table does, in plain words. No numbers here: the airline's values are in the calculation lines
+# that follow (built by the engine from the rules), so the words never disagree with the rules file.
 TABLES = [
-    ("EDTO", "EDTO alternate (OM-A 10.5.1.7.2): extra margin on top of the landing minimum - precision approach "
-             "DH + 200 ft and visibility + 800 m; non-precision or circling MDH + 400 ft and visibility + 1500 m."),
-    ("Canada", "Canadian airport - Canada alternate table (OM-A 10.1.5.4, Canada only): two or more precision "
-               "approaches to separate runways: 400 ft / 1 SM, or 200 ft / 1/2 SM above the minimum; one precision "
-               "approach: 600 ft / 2 SM, or 300 ft / 1 SM above; non-precision only: 800 ft / 2 SM, or 300 ft / 1 SM "
-               "above - whichever is greater, compared as ground visibility."),
-    ("USA", "US airport - USA alternate table (OM-A 10.1.5.4, USA only): one navaid facility: + 400 ft and + 1 SM; "
-            "two facilities to different runways: + 200 ft and + 1/2 SM to the higher minima; usable CAT II / III "
-            "rows; compared as visibility."),
+    ("EDTO", "EDTO alternate (OM-A 10.5.1.7.2): an extra margin is added on top of the landing minimum (precision "
+             "approach, or non-precision / circling) - the values are in the calculation below."),
+    ("Canada", "Canadian airport - Canada alternate table (OM-A 10.1.5.4, Canada only): the margin depends on the "
+               "precision approaches available (two or more to separate runways, one, or non-precision only), "
+               "whichever is greater, compared as ground visibility - the values are in the calculation below."),
+    ("USA", "US airport - USA alternate table (OM-A 10.1.5.4, USA only): the margin depends on one navaid facility "
+            "or two facilities to different runways (added to the higher minima); usable CAT II / III rows; compared "
+            "as visibility - the values are in the calculation below."),
     ("alternate weather minima", "Alternate - OM-A alternate weather minima table (10.1.5.4) for this approach "
                                  "type."),
     ("destination", "Destination - the landing minimum applies, nothing is added (USA / Canada: the ceiling must "
@@ -88,16 +88,16 @@ def explain_minimum(a: AirportAssessment) -> list[tuple[str, list[str]]]:
                       "ENROUTE_ALTERNATE": "en-route alternate"}.get(a.role.name, a.role.value.lower())
         lines = _table_notes(pm.get("table", ""), a.role.name)
         if "inexperienced captain minima" in desc:
-            lines.append("Inexperienced captain (OM-A 10.1.5.2.10): DH + 100 ft (at least 300 ft) and visibility "
-                         "+ 750 m (at least 1500 m), compared as visibility (no VIS/RVR conversion).")
+            lines.append("Inexperienced captain (OM-A 10.1.5.2.10): DH and visibility increased by the OM-A values "
+                         "(with their minimums), compared as visibility (no VIS/RVR conversion).")
         elif "inexperienced captain minimum" in desc:
             lines.append("Inexperienced captain (OM-A 10.1.5.2.10, company procedure 2026-11-24): the captain's minimum "
-                         "is set first - not below 300 ft / 1500 m - and the planning increment is added to it; "
+                         "is set first - not below the OM-A floor - and the planning increment is added to it; "
                          "compared as visibility (no VIS/RVR conversion).")
         elif "inexperienced captain floor" in desc:
             lines.append("Inexperienced captain (OM-A 10.1.5.2.10): the alternate planning minimum may not be below "
-                         "300 ft / 1500 m" + (" - it is already above, no change." if "already met" in desc
-                                              else " - raised to it."))
+                         "the OM-A floor" + (" - it is already above, no change." if "already met" in desc
+                                             else " - raised to it."))
         lines += [("Then: " if i else "Calculation: ") + p for i, p in enumerate(parts)]
         out.append((f"4. Planning minimum for the {role_title}", lines))
         kind = "RVR" if pm.get("vis_kind") == "RVR" else "visibility"

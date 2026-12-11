@@ -64,7 +64,10 @@ def _airport(fa, icao, role=None):
 
 
 def _check(fa, icao, title, role=None):
-    return next(c for c in _airport(fa, icao, role).checks if c.title == title)
+    """The check, or - when an OM-A value it needs is empty - the 'OM-A value missing' check that replaces it."""
+    checks = _airport(fa, icao, role).checks
+    return next((c for c in checks if c.title == title), None) or next(
+        c for c in checks if c.title.startswith("OM-A value missing"))
 
 
 def _never_valid(fa, icao, title, role=None):
@@ -73,7 +76,8 @@ def _never_valid(fa, icao, title, role=None):
     a = _airport(fa, icao, role)
     found = [c for c in a.checks if c.title == title]
     assert all(c.status != Status.VALID for c in found)
-    assert found or any(c.title.startswith("Internal error") and c.status == Status.UNKNOWN for c in a.checks)
+    assert found or any(c.title.startswith(("Internal error", "OM-A value missing")) and c.status == Status.UNKNOWN
+                        for c in a.checks)
     assert a.status != Status.VALID
 
 

@@ -23,6 +23,7 @@ from typing import Optional
 from ..core.enums import AirportRole
 from ..core.models import Approach
 from ..core.units import M_PER_SM, parse_number, to_metres
+from ..rules.rule import need
 from .context import AirportContext
 
 R_DEST = "OMA-10.1.5.4-02"
@@ -108,30 +109,47 @@ def _cat23_allowed(ctx: AirportContext, res: MinimaResult) -> bool:
 
 
 def _cat23_wind_ok(ctx: AirportContext, ap: Approach, res: MinimaResult) -> bool:
-    """CAT II/III operating limitation: crosswind <= 20 kt (15 kt US), tailwind <= 10 kt (OM-A 10.1.5.2.6/7)."""
+    """CAT II/III operating limitation: OM-A crosswind / tailwind limits (10.1.5.2.6/7), and the FCOM autoland
+    crosswind / tailwind / headwind limits of the aircraft family. A limit left empty in the rules is not applied
+    and the approach is not used (never a built-in value, SYS-001)."""
     w = ctx.runway_wind.get(ap.runway)
     if w is None:
         return True
     res.rule_refs.append(R_TW)
     us = ctx.airport is not None and ctx.airport.region == "USA"
-    xw_lim = ctx.rules.param(R_TW, "cat23_max_crosswind_us_kt" if us else "cat23_max_crosswind_kt", 20)
-    tw_lim = ctx.rules.param(R_TW, "cat23_max_tailwind_kt", 10)
+    lims = {"XW": [ctx.rules.param(R_TW, "cat23_max_crosswind_us_kt" if us else "cat23_max_crosswind_kt", 20)],
+            "TW": [ctx.rules.param(R_TW, "cat23_max_tailwind_kt", 10)], "HW": []}
     fid = f"FCOM-{ctx.aircraft.oma_family}-LIM-01" if ctx.aircraft and ctx.aircraft.oma_family else ""
     auto = ctx.rules.param(fid, "autoland") if fid else None
     if isinstance(auto, dict):
         res.rule_refs.append(fid)
-        xw_lim = min(xw_lim, auto.get("crosswind_kt", xw_lim))
-        tw_lim = min(tw_lim, auto.get("tailwind_kt", tw_lim))
+        for k, key in (("XW", "crosswind_kt"), ("TW", "tailwind_kt"), ("HW", "headwind_kt")):
+            if key in auto:
+                lims[k].append(auto[key])
         reg = ctx.flight.registration.strip().upper()
         ar = (auto.get("crosswind_auto_rollout_kt") or {}).get(reg)
-        if ar is not None and ar < xw_lim:
-            xw_lim = ar
-            res.problems.append(f"{reg}: CAT II/III crosswind limited to {ar} kt with automatic rollout "
-                                "(FCOM LIM-AFS-20).")
+        if ar is not None:
+            lims["XW"].append(ar)
+            if all(x is not None and ar < x for x in lims["XW"][:-1]):
+                res.problems.append(f"{reg}: CAT II/III crosswind limited to {ar} kt with automatic rollout "
+                                    "(FCOM LIM-AFS-20).")
+    empty = [k for k, v in lims.items() if any(x is None for x in v)]
+    if empty:
+        names = {"XW": "crosswind", "TW": "tailwind", "HW": "headwind"}
+        res.problems.append(f"{ap.label}: {ap.category} not used - the CAT II/III "
+                            f"{' / '.join(names[k] for k in empty)} limit is not in the OM-A / FCOM rules.")
+        return False
+    xw_lim, tw_lim = min(lims["XW"]), min(lims["TW"])
+    hw_lim = min(lims["HW"]) if lims["HW"] else None
     xw, tw = w
+    hw = (ctx.flags.get("runway_headwind") or {}).get(ap.runway, 0.0)
     if xw > xw_lim or tw > tw_lim:
         res.problems.append(f"{ap.label}: {ap.category} not usable - forecast XW {xw:.0f} kt / TW {tw:.0f} kt exceeds "
                             f"CAT II/III limits {xw_lim}/{tw_lim} kt (OM-A 10.1.5.2.6/7).")
+        return False
+    if hw_lim is not None and hw > hw_lim:
+        res.problems.append(f"{ap.label}: {ap.category} not usable - forecast headwind {hw:.0f} kt exceeds the "
+                            f"autoland headwind limit {hw_lim} kt ({fid}).")
         return False
     return True
 
@@ -431,14 +449,16 @@ def edto_dispatch_minima(category: str, h: int, v: int, rules) -> Optional[tuple
     prec = rules.param(R_EDTO, "precision") or {}
     npa = rules.param(R_EDTO, "npa_circling") or {}
     if category in ("CAT I", "CAT II", "CAT III"):
-        ca, va = prec.get("ceiling_add_ft", 200), prec.get("vis_add_m", 800)
+        ca, va = need(R_EDTO, prec, "ceiling_add_ft", 200, "precision"), need(R_EDTO, prec, "vis_add_m", 800, "precision")
         return h + ca, v + va, f"DH {h}+{ca} ft, visibility {v}+{va} m"
     if category == "NPA":
-        ca, va = npa.get("ceiling_add_ft", 400), npa.get("vis_add_m", 1500)
+        ca, va = (need(R_EDTO, npa, "ceiling_add_ft", 400, "npa_circling"),
+                  need(R_EDTO, npa, "vis_add_m", 1500, "npa_circling"))
         return h + ca, v + va, f"MDH {h}+{ca} ft, visibility {v}+{va} m"
     if category == "CIRCLING":
         c, v2, txt = circling_policy(h, v, rules)
-        ca, va = npa.get("ceiling_add_ft", 400), npa.get("vis_add_m", 1500)
+        ca, va = (need(R_EDTO, npa, "ceiling_add_ft", 400, "npa_circling"),
+                  need(R_EDTO, npa, "vis_add_m", 1500, "npa_circling"))
         return c + ca, v2 + va, f"{txt}; then {c}+{ca} ft, visibility {v2}+{va} m"
     return None
 
@@ -503,7 +523,7 @@ def _usa_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
             res.rule_refs.append(R_CIRC)
         return m[0], m[1], f"EDTO {m[2]} = {m[0]} ft / {m[1]} m; then USA "
 
-    ca1, va1 = one.get("ceiling_add_ft", 400), one.get("vis_add_m", 1600)
+    ca1, va1 = need(R_USA, one, "ceiling_add_ft", 400, "one_facility"), need(R_USA, one, "vis_add_m", 1600, "one_facility")
     for ap in base:
         st = start(ap)
         if st is None:
@@ -512,7 +532,8 @@ def _usa_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
         res.options.append(_inexperienced_alt(ctx, MinimaOption(
             h + ca1, v + va1, f"{ap.label}: {first}one facility {h}+{ca1} ft / {v}+{va1} m = {h + ca1} ft / "
             f"{v + va1} m", [ap.label], vis_kind="VIS"), res))
-    ca2, va2 = two.get("ceiling_add_ft", 200), two.get("vis_add_m", 800)
+    ca2, va2 = (need(R_USA, two, "ceiling_add_ft", 200, "two_facilities"),
+                need(R_USA, two, "vis_add_m", 800, "two_facilities"))
     straight = [ap for ap in base if ap.category in ("CAT I", "NPA")]
     for a, b in combinations(straight, 2):
         if _runway_number(a.runway) == _runway_number(b.runway):
@@ -527,7 +548,8 @@ def _usa_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
             f"+{va2} m = {h + ca2} ft / {v + va2} m", [a.label, b.label], vis_kind="VIS"), res))
     if cat23:
         for cat, row, dflt in (("CAT II", c2, (300, 1200, 1200)), ("CAT III", c3, (200, 800, 550))):
-            c, v, rv = row.get("ceiling_ft", dflt[0]), row.get("vis_m", dflt[1]), row.get("rvr_m", dflt[2])
+            c, v, rv = (need(R_USA, row, "ceiling_ft", dflt[0], cat), need(R_USA, row, "vis_m", dflt[1], cat),
+                        need(R_USA, row, "rvr_m", dflt[2], cat))
             if not edto:
                 # the CAT II / III wind limits apply here too, not only with EDTO (audit 2026-11-20)
                 usable = [ap for ap in cands if ap.category == cat and _cat23_wind_ok(ctx, ap, res)]
@@ -602,6 +624,8 @@ def _canada_alternate(ctx: AirportContext) -> MinimaResult:
         return h2, v2, sm, first + cap
 
     def build(row: dict, h: int, v: int, sm: Optional[float], label: str, aps: list[Approach], first: str) -> None:
+        for k in ("base_ceiling_ft", "base_vis_m", "add_ft", "add_m"):
+            need(R_CAN, row, k, where=label)
         c = max(row["base_ceiling_ft"], h + row["add_ft"])
         if sm is not None:
             # chart printed in statute miles and the table adds statute miles: add in SM, convert once - two rounded

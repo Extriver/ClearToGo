@@ -54,6 +54,35 @@ def _scenarios():
     bad["ALT1"] = (data["ALT1"][0], taf("ALT1", "18012KT 3000 SHRA BKN008 BECMG 2000 BR"), "NIL")
     out.append((airports, bad, {"commander_category": "INEXPERIENCED", "takeoff_alternate": "ALT1",
                                 "takeoff_alternate_time_min": 40}))
+    # complex-airline test 2026-12-11: fuel, tankering, narrow / short runways, CAT II / III, EDTO, no alternate,
+    # isolated destination, USA / Canada alternates
+    narrow = [Runway("09", 90, 1900, 40, 1900, 1900, 1900, 1900, "", "HIRL"),
+              Runway("27", 270, 1900, 40, 1900, 1900, 1900, 1900, "", "HIRL CL")]
+    lvo = apps + [Approach("27", "ILS", "ILS 27 CAT II", 100, 300, [], True, "CAT II", approach_lighting="FULL",
+                           vis_kind="RVR"),
+                  Approach("27", "ILS", "ILS 27 CAT III", 50, 200, [], True, "CAT III", approach_lighting="FULL",
+                           vis_kind="RVR")]
+    airports2, data2 = base(DEPA=ap("DEPA", rwys=narrow), DEST=ap("DEST", rff=7, apps=lvo),
+                            ALT1=ap("ALT1", rff=5, apps=apps, country="USA"), ALT2=ap("ALT2", apps=apps, country="Canada"),
+                            EDT1=ap("EDT1", rff=6, apps=apps))
+    low = dict(data2)
+    low["DEPA"] = (metar("DEPA", "33018G30KT 0300 FG VV001 05/05 Q1010"), taf("DEPA", "33018G30KT 0300 FG VV001"),
+                   "NIL")
+    low["DEST"] = (metar("DEST", "27022KT 0350 FG VV001 05/05 Q1015"), taf("DEST", "27022KT 0350 FG VV001"), "NIL")
+    fuel = {"block": 14600, "taxi": 200, "trip": 10000, "contingency": 400, "alternate": 2400, "final_reserve": 1500,
+            "additional": 300, "extra": 400, "holding_ff": 2400, "cruise_ff": 2600}
+    rich = {"fuel": fuel, "fuel_tankering": True, "crew_cat23_qualified": True, "captain_narrow_runway_trained": True,
+            "alternates": ("ALT1", "ALT2")}
+    out.append((airports2, low, rich))
+    out.append((airports2, data2, {**rich, "registration_override": "4X-ABI", "edto": True,
+                                   "edto_diversion_time_min": 100, "edto_alternates": ["EDT1"],
+                                   "edto_eep": NOW + timedelta(hours=2), "edto_exp": NOW + timedelta(hours=3),
+                                   "edto_alternate_windows": {"EDT1": [60, 150]}, "edto_alternate_minutes": {"EDT1": 90},
+                                   "edto_alternate_minima": {"EDT1": {"approach": "NPA", "runway": "09", "min_ft": 400,
+                                                                      "vis_m": 1500}}}))
+    out.append((airports2, data2, {"fuel": fuel, "alternates": ()}))
+    iso, iso_data = base(DEST=ap("DEST", isolated=True))
+    out.append((iso, iso_data, {"fuel": fuel, "alternates": ()}))
     return out
 
 
@@ -66,9 +95,14 @@ def patched_run(monkeypatch):
 
     def go(rules):
         state["rules"] = rules
+        errors = []
         for airports, data, fk in _scenarios():
             for actype in ("A320", "A330"):
-                tor.run(airports, data, actype, **fk)
+                fa = tor.run(airports, data, actype, **fk)
+                for c in list(fa.flight_checks) + [c for a in fa.airports for c in a.checks]:
+                    # an empty value must give a clear 'not in the OM-A rules' result, not the internal-error guard
+                    errors += [f"{c.title}: {x[:160]}" for x in c.reasons + c.details if "internal error" in x.lower()]
+        assert not errors, sorted(set(errors))[:3]
     return go
 
 

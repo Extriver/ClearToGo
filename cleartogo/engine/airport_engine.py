@@ -128,6 +128,25 @@ def oma_gate_checks(rules: RuleSet) -> list[CheckResult]:
     return [oma_rules_incomplete_check(missing)] if missing else []
 
 
+_STEP = {"check_weather": "weather", "check_wind": "wind", "check_rff": "rescue & firefighting",
+         "check_takeoff_minima": "take-off minima", "assessment_window": "time window", "landing minima":
+         "landing minima", "_check_edto": "EDTO", "_check_fuel": "fuel", "_check_alternates": "alternates"}
+
+
+def internal_error_check(where: str, exc: BaseException):
+    """A step that failed (e.g. a rule value of the wrong kind in a rules file): UNKNOWN, never a crash or a pass.
+    An EMPTY OM-A value (MissingRuleValue) is reported as such, with the rule and the value to enter."""
+    from ..core.enums import CheckCategory
+    from ..rules.rule import MissingRuleValue
+    if isinstance(exc, MissingRuleValue):
+        return CheckResult(CheckCategory.DATA, Status.UNKNOWN, title=f"OM-A value missing ({_STEP.get(where, where)})",
+                           reasons=[str(exc)], rule_refs=[exc.rule_id],
+                           missing_info=[f"OM-A value '{exc.key}' of rule {exc.rule_id}."])
+    return CheckResult(CheckCategory.DATA, Status.UNKNOWN, title=f"Internal error in {where}",
+                       reasons=[f"Check failed with an internal error: {exc!r}. Result cannot be relied upon - "
+                                "check the values of the OM-A rules (Operational Rules page)."])
+
+
 def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Optional[AirportInfo],
                    aircraft: Optional[AircraftType], data: Optional[AirportDataInput],
                    rules: RuleSet, now: datetime) -> AirportAssessment:
@@ -147,8 +166,14 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
             entry = {}
         airport, more = edto_airport(flight, icao, airport, data, entry)
         supplied += more
-    start, end, window_notes, assumed = assessment_window(flight, role, rules, icao,
-                                                          isolated=bool(airport and airport.isolated))
+    failures: list[CheckResult] = []  # a rule value of the wrong kind (hand-edited rules file) -> UNKNOWN, never a crash
+    try:
+        start, end, window_notes, assumed = assessment_window(flight, role, rules, icao,
+                                                              isolated=bool(airport and airport.isolated))
+    except Exception as exc:
+        start = end = None
+        window_notes, assumed = [], False
+        failures.append(internal_error_check("assessment_window", exc))
 
     metar = parse_metar(data.metar_raw, reference=_obs_reference(data, now)) if data and data.metar_raw.strip() else None
     taf = parse_taf(data.taf_raw, reference=_obs_reference(data, now)) if data and data.taf_raw.strip() else None
@@ -163,23 +188,26 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
         window_assumed=assumed,
     )
     if start and end:
-        ctx.notam_effects = analyze_notams(
-            notams, icao, start, end,
-            informational_categories=rules.param("DEMO-NOTAM-001", "informational_categories", []),
-            operator_relevance=_opr_notam(rules))
+        try:
+            ctx.notam_effects = analyze_notams(
+                notams, icao, start, end,
+                informational_categories=rules.param("DEMO-NOTAM-001", "informational_categories", []),
+                operator_relevance=_opr_notam(rules))
+        except Exception as exc:
+            failures.append(internal_error_check("NOTAM analysis", exc))
     if forced:
         ctx.flags["forced_approach"] = forced
-    _apply_landing_minima(ctx, cat)
+    try:
+        _apply_landing_minima(ctx, cat)
+    except Exception as exc:
+        failures.append(internal_error_check("landing minima", exc))
 
-    checks: list[CheckResult] = []
+    checks: list[CheckResult] = list(failures)
     for fn in (EDTO_ALTERNATE_CHECKS if role == AirportRole.EDTO_ALTERNATE else AIRPORT_CHECKS):
         try:
             checks.append(fn(ctx))
         except Exception as exc:  # never let a failing check silently pass
-            from ..core.enums import CheckCategory
-            checks.append(CheckResult(CheckCategory.DATA, Status.UNKNOWN, title=f"Internal error in {fn.__name__}",
-                                      reasons=[f"Check failed with an internal error: {exc!r}. "
-                                               "Result cannot be relied upon."]))
+            checks.append(internal_error_check(fn.__name__, exc))
 
     checks[:0] = oma_gate_checks(rules)
     if supplied:
@@ -260,7 +288,8 @@ def _apply_landing_minima(ctx: AirportContext, cat: str) -> None:
     adjusted, record = [], []
     for ap in a.approaches:
         outages = ctx.notam_effects.outages_for(ap.runway) if ctx.notam_effects else {}
-        lm = compute_landing_minima(ap, cat, outages, ctx.rules)
+        lm = compute_landing_minima(ap, cat, outages, ctx.rules,
+                                    ctx.aircraft.oma_family if ctx.aircraft else "")
         adjusted.append(lm.approach)
         ctx.landing_minima[lm.approach.label] = lm
         record.append({"approach": lm.approach.label, "status": lm.status.value, "reasons": list(lm.reasons),

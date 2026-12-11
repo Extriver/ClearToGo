@@ -586,7 +586,15 @@ class FlightAssessmentPage(QWidget):
 
     def _edto_planning(self, m: dict) -> tuple[Optional[tuple[int, int, str]], str]:
         """EDTO dispatch minima for a planned approach (after the OM-A lowest minima, before NOTAM equipment
-        penalties) + the forecast visibility needed if the minimum is an RVR."""
+        penalties) + the forecast visibility needed if the minimum is an RVR. An OM-A value left empty in the rules:
+        no minima, the reason shown."""
+        from ...rules.rule import MissingRuleValue
+        try:
+            return self._edto_planning_calc(m)
+        except MissingRuleValue as exc:
+            return None, str(exc)
+
+    def _edto_planning_calc(self, m: dict) -> tuple[Optional[tuple[int, int, str]], str]:
         from ...core.models import Approach
         from ...engine.landing_minima import compute_landing_minima
         from ...engine.minima import conversion_factor, edto_dispatch_minima
@@ -642,7 +650,7 @@ class FlightAssessmentPage(QWidget):
             text = f"{r[0]}/{'R' if m['vis_kind'] == 'RVR' else ''}{r[1]}" if r else "-"
             tip = (f"EDTO dispatch minima: ceiling >= {r[0]} ft, {'RVR' if m['vis_kind'] == 'RVR' else 'visibility'} "
                    f">= {r[1]} m ({r[2]}, OM-A 10.5.1.7.2). Published: {m['vis_text']}." + (f" {conv}." if conv else "")
-                   if r else "")
+                   if r else conv)  # no minima: the reason (e.g. an OM-A value empty in the rules)
             if m["approach"] in ("CAT II", "CAT III"):
                 text += " (LVO!)"
                 tip += " Requires LVO approval for the aircraft (Ops Specs) and crew qualification."
@@ -703,6 +711,8 @@ class FlightAssessmentPage(QWidget):
                 kind_txt = "RVR" if m["vis_kind"] == "RVR" else "visibility"
                 lines.append(f"EDTO planning minima (OM-A 10.5.1.7.2): <b>ceiling &ge; {r[0]} ft, {kind_txt} &ge; "
                              f"{r[1]} m</b> ({escape(r[2])})" + (f"<br>{escape(conv)}" if conv else ""))
+            elif conv:
+                lines.append(f"EDTO planning minima: {escape(conv)}")
         self.edto_info.setHtml(resolve("<br>".join(lines)))
 
     def _edto_cell_changed(self, item: QTableWidgetItem) -> None:

@@ -109,6 +109,31 @@ def parameter_problems(params: Any, reference: Optional[dict] = None, path: str 
     return out
 
 
+class MissingRuleValue(Exception):
+    """An OM-A / FCOM value a check needs is empty in the rules (a rules file may leave any value empty when the
+    airline's OM-A does not give it). The check stops and answers UNKNOWN with this message - never a built-in value
+    (SYS-001), never an 'internal error' (complex-airline test 2026-12-11)."""
+
+    def __init__(self, rule_id: str, key: str):
+        self.rule_id, self.key = rule_id, key
+        super().__init__(f"The OM-A value '{key}' of rule {rule_id} is empty in the OM-A rules - this check cannot be "
+                         "completed. Enter the value (Operational Rules page) or import a corrected rules file.")
+
+
+def need(rule_id: str, table: Any, key: str, default: Any = None, where: str = "") -> Any:
+    """A value inside a rule's table (e.g. one row of an alternate table): MissingRuleValue when it is EMPTY,
+    ``default`` when the table does not have the key at all (older rules files)."""
+    if not isinstance(table, dict) or key not in table:
+        return default
+    if table[key] is None:
+        raise MissingRuleValue(rule_id, f"{where}/{key}" if where else key)
+    return table[key]
+
+
+# rules whose values come from the airline's manuals: an empty value is never replaced by a program default
+_MANUAL_RULE_PREFIXES = ("OMA-", "FCOM-")
+
+
 class RuleSet:
     """Collection of rules; records which rules were consulted during an assessment.
 
@@ -148,10 +173,16 @@ class RuleSet:
         return any(rid.startswith("OMA-") and r.is_active for rid, r in self._rules.items())
 
     def param(self, rule_id: str, key: str, default: Any = None) -> Any:
+        """The value of ``key``; ``default`` when the rule or the key does not exist. An OM-A / FCOM value that exists
+        but is EMPTY, read by code that expects a number, raises MissingRuleValue (the check answers UNKNOWN)."""
         rule = self.get(rule_id)
         if rule is None:
             return default
-        return rule.parameters.get(key, default)
+        value = rule.parameters.get(key, default)
+        if (value is None and key in rule.parameters and isinstance(default, (int, float))
+                and not isinstance(default, bool) and rule_id.startswith(_MANUAL_RULE_PREFIXES)):
+            raise MissingRuleValue(rule_id, key)
+        return value
 
     def all(self) -> list[Rule]:
         return list(self._rules.values())

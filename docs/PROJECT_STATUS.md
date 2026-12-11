@@ -758,6 +758,36 @@ See git history and `docs/ARCHITECTURE.md`.
 - ISRAIR / Israeli wording in shipped strings (CAAI table, AOC by CAAI under IAR, IAR 522) replaced by neutral
   text ('standard alternate table'); `test_no_operator_data` now also refuses CAAI, IAR, LLBG, Israel.
 
+### Complex-airline field test + security test (2026-12-11)
+- A second fictional airline (all Start answers Yes, every row filled, zeros / decimals / lower-case codes) went
+  through data sheet -> Excel -> Setup Builder -> rules file -> fresh ClearToGo. Round trip: all 253 typed values
+  arrive unchanged. Then every value was changed (and emptied) one at a time over 20 complex flights.
+- Values the engine did not apply, now applied (`tests/test_field_values.py`):
+  - CAT II / CAT IIIA minima approved in the Ops Specs (OMA-2.3.1-01 cat2 / cat3a): never below them
+    (`landing_minima._lvo_approval`, the higher of published and approved).
+  - FCOM autoland headwind limit (CAT II / III not used above it); an empty CAT II/III wind limit = not used.
+  - EDTO alternate RFF: not below the EDTO adequate-airport category (OMA-10.5.1-01 adequate_min_rff).
+  - EDTO threshold: OMA-10.5.1-01 threshold_min when the Ops Specs value is empty.
+  - EDTO without an approved maximum diversion time: UNKNOWN (was VALID 'within approved None min').
+- Texts that showed the original operator's numbers now show the airline's values: fuel (contingency %, holding
+  times), tankering OAT, RFF basis, inexperienced-captain crosswind, isolated-destination window, EDTO critical fuel,
+  CAT I note 4 / 'up to', narrow / short runway; the Explain popup no longer states table numbers. The OM-A
+  tankering policy text comes from the rule description (it was ISRAIR text in the program).
+- An EMPTY OM-A / FCOM value a check needs: `RuleSet.param` raises `MissingRuleValue` (numeric default asked) and
+  `rule.need()` for values inside tables; the check answers UNKNOWN 'OM-A value missing (...)' naming the rule and
+  value (`airport_engine.internal_error_check`), never 'internal error'. OPR- rules keep their defaults.
+  `tests/test_empty_rule_values.py` now fails on any internal error and includes fuel / EDTO / CAT II-III /
+  isolated / no-alternate flights.
+- Recorded only (shown, not calculated): demonstrated crosswind, FCOM nominal / minimum width, areas of operation,
+  additional-fuel holding time, crosswind-table width / length, EDTO alternate validity period (entered per flight),
+  isolated extra fuel (10.1.8.3 reserve is used). The Setup Builder marks them 'For reference'.
+- Setup Builder: isolated extra fuel accepts decimals (1.5 h); tankering OAT labels said 'above' (the OM-A and
+  ClearToGo apply them BELOW).
+- Security / penetration test (separate track): rules-pack, backup, Excel/CSV/PDF, runway-list, HTML, licensing,
+  network and code checks; fixes in 8d5b5e1 (pack / backup / list / runway limits) and the engine guard
+  (`internal_error_check`, `tests/test_security_rule_kinds.py`); `requirements.txt` cryptography >= 50
+  (46.0.3 had 13 advisories). Setup Builder 2c2c591 (no formula injection, registration check).
+
 ### Fleet drop-downs from the OM-A pack (operator 2026-12-11)
 - The aircraft type drop-downs (Airport Database type filter and 'Import authorised airports list', EDTO Map
   'Aircraft', EDTO Assessment approval rows) listed the operator's two families as fixed strings. They now come from

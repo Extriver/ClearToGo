@@ -725,7 +725,8 @@ def test_fuel_not_entered_and_tankering():
     airports, data = base()
     assert _fuel(run(airports, data)).status == Status.UNKNOWN
     f = _fuel(run(airports, data, fuel=OK_FUEL, fuel_tankering=True))
-    assert f.status == Status.CONDITIONAL and any("Management" in x for x in f.reasons)
+    assert f.status == Status.CONDITIONAL and any("tankering policy" in x for x in f.reasons)
+    assert any("Management" in x for x in f.details)  # the OM-A policy text comes from the rule, not the program
 
 
 def test_fuel_no_alternate_15min_hold():

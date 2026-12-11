@@ -66,9 +66,11 @@ def _kind_label(kind: str) -> str:
     return {"RVR": "RVR", "VIS": "visibility"}.get(kind, "visibility/RVR")
 
 
-def compute_landing_minima(ap: Approach, aircraft_cat: str, outages: dict[str, str], rules) -> LandingMinima:
+def compute_landing_minima(ap: Approach, aircraft_cat: str, outages: dict[str, str], rules,
+                           family: str = "") -> LandingMinima:
     """``outages``: equipment kind -> 'out' | 'possible' for the approach runway (ALS, HIRL, REIL, RCL, TDZL, OM,
-    MM, RVR). Returns the adjusted approach and the calculation record."""
+    MM, RVR). ``family``: the aircraft's OM-A family (CAT II/III: the approved minima of the Ops Specs apply).
+    Returns the adjusted approach and the calculation record."""
     res = LandingMinima(replace(ap))
     h, v = ap.minimum_height_ft, ap.minimum_visibility_m
     kind = ap.vis_kind
@@ -95,6 +97,7 @@ def compute_landing_minima(ap: Approach, aircraft_cat: str, outages: dict[str, s
     elif ap.category == "CAT I":
         h, v = _cat1(res, ap, aircraft_cat, cls, kind, h, v, outages, rules)
     elif ap.category in ("CAT II", "CAT III"):
+        h, v = _lvo_approval(res, ap, family, h, v, rules)
         res.steps.append(CalcStep("NOTE", f"{ap.category}: ground / airborne equipment requirements (OM-A "
                                           "10.1.5.2.6 / 10.1.5.2.7) are not evaluated automatically.", "", h, v))
     res.approach.minimum_height_ft, res.approach.minimum_visibility_m = h, v
@@ -116,6 +119,27 @@ def _floor(res: LandingMinima, what: str, cur: int, floor: Optional[int], text: 
     res.steps.append(CalcStep("OM-A FLOOR", f"{what} {cur} {unit} not below OM-A lowest {floor} {unit} ({text}).", ref,
                               h, v))
     return cur
+
+
+R_OPSPEC = "OMA-2.3.1-01"
+
+
+def _lvo_approval(res, ap, family, h, v, rules):
+    """CAT II / CAT III: never below the minima the Operations Specifications approve for the aircraft family
+    (OM-A 2.3.1: CAT II and CAT IIIA RVR / DH) - the higher of published and approved, per element."""
+    spec = rules.param(R_OPSPEC, family) if family else None
+    if not isinstance(spec, dict):
+        return h, v
+    key, name = ("cat2", "CAT II") if ap.category == "CAT II" else ("cat3a", "CAT IIIA")
+    appr = spec.get(key)
+    dh, rvr = (appr.get("dh_ft"), appr.get("rvr_m")) if isinstance(appr, dict) else (None, None)
+    if dh is None or rvr is None:
+        _flag(res, f"{family}: the approved {name} minima (DH / RVR) are not in the OM-A rules (Operations "
+                   "Specifications 2.3.1) - check the approval before using this approach.")
+        return h, v
+    h = _floor(res, "DH", h, int(dh), f"{family} {name} approval (Ops Specs)", R_OPSPEC, h, v, "ft")
+    v = _floor(res, "RVR", v, int(rvr), f"{family} {name} approval (Ops Specs)", R_OPSPEC, h, v, "m")
+    return h, v
 
 
 def _flag(res: LandingMinima, text: str, status: Status = Status.CONDITIONAL) -> None:
@@ -204,15 +228,18 @@ def _cat1(res, ap, cat, cls, kind, h, v, outages, rules):
     if steps50 and not p("note4_apply", True):
         # operator 2026-11-18 (register Q32 open): note 4 not applied until the partial-step question is decided -
         # the result is below the OM-A text, so it is flagged for review on every approach it affects
-        _flag(res, f"OM-A note 4 (+{inc} m per 50 ft of DH above 200 ft) not applied - operator decision pending "
+        _flag(res, f"OM-A note 4 (+{inc} m per 50 ft of DH above {dh_min} ft) not applied - operator decision pending "
                    f"(register Q32). DH {h} ft: note 4 would add at least +{steps50 * inc} m.")
         steps50 = 0
     floor_v = base.get(cls)
-    txt = f"{CLASS_NAMES[cls]}" + (f", DH {h} ft = {steps50} x 50 ft above 200 ft -> +{steps50 * inc} m (note 4)"
+    txt = f"{CLASS_NAMES[cls]}" + (f", DH {h} ft = {steps50} x 50 ft above {dh_min} ft -> +{steps50 * inc} m (note 4)"
                                    if steps50 else "")
     v = _floor(res, _kind_label(kind), v, floor_v + steps50 * inc if floor_v is not None else None, txt, R_CAT1, h, v,
                "m")
     pen = p("penalties") or {}
+    up = p("up_to")  # the OM-A wording for 'up to' penalties: the full amount is applied (conservative)
+    up_to = ("'up to' applied in full" + (f" - OM-A: {up}" if up and str(up).lower() not in
+                                          ("full_amount", "full amount") else ""))
     applied, dh_added = [], False
     for eq, key, note in (("OM", "OM_MM", "note 5"), ("MM", "OM_MM", "note 5"), ("ALS", "ALS", "note 6"),
                           ("HIRL", "LIGHTS", "note 7"), ("RCL", "LIGHTS", "note 7"), ("TDZL", "LIGHTS", "note 7"),
@@ -233,12 +260,14 @@ def _cat1(res, ap, cat, cls, kind, h, v, outages, rules):
         what = f"+{add_ft} ft HAT and +{add_m} m" if add_ft else f"+{add_m} m"
         res.steps.append(CalcStep("EQUIPMENT", f"{eq} {'not available' if eq == 'RVR' else 'inoperative'}"
                                                f"{' (possibly in force)' if state == 'possible' else ''}: {what} "
-                                               f"({note}; 'up to' applied in full - operator decision)", R_CAT1, h, v, eq=eq))
+                                               f"({note}; {up_to})", R_CAT1, h, v, eq=eq))
         if state == "possible":
             _flag(res, f"{eq} outage possibly in force - penalty applied, confirm the NOTAM.")
     if dh_added:
-        _flag(res, "DH increased by an equipment penalty: whether note 4 (+135 m RVR / +200 m visibility per 50 ft) "
-                   "also applies is not defined in the OM-A - not added, review (operator decision).")
+        incs = " / ".join(f"+{per[k]} m {n}" for k, n in (("rvr_m", "RVR"), ("vis_m", "visibility"))
+                          if per.get(k) is not None)
+        _flag(res, f"DH increased by an equipment penalty: whether note 4 ({incs or 'increase'} per 50 ft) "
+                   "also applies is not defined in the OM-A - not added, review.")
     if len(applied) > 1:
         _flag(res, "Several equipment penalties on one approach: combination not defined in the OM-A - added "
                    "together (conservative), review.")

@@ -19,6 +19,7 @@ from ..core.models import CheckResult
 from ..parsers.common import VISIBILITY_10KM_OR_MORE, Wind
 from ..parsers.notam import Activity
 from ..parsers.taf import ForecastConditions, ForecastPeriod
+from ..rules.rule import need
 from .context import AirportContext
 from .minima import MinimaOption, best_lowest_minimum, planning_options
 
@@ -80,6 +81,21 @@ def worst_components(wind: Wind, runway_heading: float, include_gusts: bool) -> 
         xw = max(xw, cross)
         tw = max(tw, -head)
     return xw, max(tw, 0.0), ""
+
+
+def worst_headwind(wind: Wind, runway_heading: float, include_gusts: bool) -> float:
+    """Largest headwind component of a wind group (CAT II/III autoland headwind limit), same assumptions as
+    worst_components: variable direction = the full speed."""
+    speed = wind.speed_kt or 0
+    if include_gusts and wind.gust_kt:
+        speed = max(speed, wind.gust_kt)
+    if wind.variable or wind.direction_deg is None:
+        return float(speed)
+    dirs = [wind.direction_deg]
+    if wind.variation_from is not None and wind.variation_to is not None:
+        a, b = wind.variation_from, wind.variation_to
+        dirs = [(a + k) % 360 for k in range(0, (b - a) % 360 + 1, 5)] + [b]
+    return max(0.0, max(wind_components(d, speed, runway_heading)[0] for d in dirs))
 
 
 def _metar_applicable(ctx: AirportContext) -> bool:
@@ -440,9 +456,10 @@ def _crosswind_limit(ctx: AirportContext, rwycc: str) -> tuple[Optional[float], 
     return limit, src
 
 
-def _envelope_xw(env: dict, tw: float) -> float:
+def _envelope_xw(env: dict, tw: float, rid: str = "FCOM") -> float:
     """Allowed take-off crosswind for a tailwind component (linear between the envelope corner points)."""
-    x0, x1, tmax = env["crosswind_no_tailwind_kt"], env["crosswind_at_max_tailwind_kt"], env["max_tailwind_kt"]
+    x0, x1, tmax = (need(rid, env, k, where="takeoff_engine_envelope") for k in
+                    ("crosswind_no_tailwind_kt", "crosswind_at_max_tailwind_kt", "max_tailwind_kt"))
     if tw <= 0:
         return float(x0)
     if tw > tmax:
@@ -467,7 +484,10 @@ def _tailwind_limit(ctx: AirportContext, r: CheckResult) -> tuple[Optional[float
             reg = ctx.flight.registration.strip().upper()
             if reg in table:
                 msn = (ctx.rules.param(rid, "msn") or {}).get(reg, "?")
-                return float(table[reg]), f"FCOM LIM-AG-OPS {phase}, {reg} MSN {msn}"
+                return float(need(rid, table, reg, where=f"{phase}_tailwind_kt")), \
+                    f"FCOM LIM-AG-OPS {phase}, {reg} MSN {msn}"
+            for k in table:  # fleet minimum: every registration's value is needed
+                need(rid, table, k, where=f"{phase}_tailwind_kt")
             low = min(table.values())
             r.details.append(f"Registration {'not entered' if not reg else reg + ' not in FCOM allocation table'}: "
                              f"most restrictive {ac.oma_family} fleet {phase} tailwind {low} kt applied.")
@@ -572,7 +592,7 @@ def check_wind(ctx: AirportContext) -> CheckResult:
     short_red = ctx.rules.param(R_TW, "short_runway_reduction_kt", 5) or 5
     # narrow runways (10.3.18.3.4.5)
     nr = ctx.rules.get(R_NARROW)
-    pn = lambda k, d: (nr.parameters.get(k, d) if nr else d)  # noqa: E731
+    pn = lambda k, d: (need(R_NARROW, nr.parameters, k, d) if nr else d)  # noqa: E731
     min_w = (pn("min_width_m", {}) or {}).get(ac.oma_family) if ac.oma_family else None
     max_ws = ctx.rules.param(R_WPOL, "max_windspeed_kt", 65)
     env = None
@@ -611,7 +631,8 @@ def check_wind(ctx: AirportContext) -> CheckResult:
                 continue
             if rw.width_m < pn("narrow_min_m", 30):
                 statuses.append(Status.INVALID)
-                r.details.append(f"RWY {rw.designator}: width {rw.width_m} m below 30 m - not usable.")
+                r.details.append(f"RWY {rw.designator}: width {rw.width_m} m below {pn('narrow_min_m', 30)} m - "
+                                 "not usable.")
                 continue
             if rw.width_m < pn("narrow_below_m", 45):
                 if ctx.flight.captain_narrow_runway_trained:
@@ -640,6 +661,8 @@ def check_wind(ctx: AirportContext) -> CheckResult:
             worst[key][0] = max(worst[key][0], xw)
             worst[key][1] = max(worst[key][1], tw)
         ctx.runway_wind[rw.designator] = (worst["APPLICABLE"][0], worst["APPLICABLE"][1])
+        ctx.flags.setdefault("runway_headwind", {})[rw.designator] = max(
+            (worst_headwind(w, hdg, include_gusts) for w, _, pol in winds if pol == "APPLICABLE"), default=0.0)
         xw_ok = worst["APPLICABLE"][0] <= rw_limit
         tw_ok = None if rw_tw is None else worst["APPLICABLE"][1] <= rw_tw
         t_xw_ok = worst["TEMP"][0] <= rw_limit
@@ -647,7 +670,7 @@ def check_wind(ctx: AirportContext) -> CheckResult:
         if env and ctx.role == AirportRole.DEPARTURE:
             for key in ("APPLICABLE", "TEMP"):
                 xw_e, tw_e = worst[key]
-                allowed = _envelope_xw(env, tw_e)
+                allowed = _envelope_xw(env, tw_e, fcom_rule_id(ac))
                 if xw_e > allowed:
                     rw_notes.append(f"{'temporary ' if key == 'TEMP' else ''}XW {xw_e:.0f} kt with TW {tw_e:.0f} kt "
                                     f"exceeds the FCOM engine take-off envelope ({allowed:.0f} kt)")
@@ -677,7 +700,7 @@ def check_wind(ctx: AirportContext) -> CheckResult:
             ok_runways.append(rw.designator)
         if rw.length_m is not None and rw.length_m < short_m and ac.oma_family:
             rs = combine_status([rs, Status.CONDITIONAL])
-            txt += (" (short runway: crosswind table valid for >= 2000 m - verify; CM1 PF and performance "
+            txt += (f" (short runway: crosswind table valid for >= {short_m} m - verify; CM1 PF and performance "
                     "attention required, OM-A 10.3.18.3.4.5)")
         statuses.append(rs)
         r.details.append(txt)
@@ -1272,11 +1295,12 @@ def _no_alternate_conditions(ctx: AirportContext) -> dict:
     h, v, circling_only = low
     req_c = max(h + p("ceiling_above_lowest_minimum_ft", 1500), p("ceiling_above_elevation_ft", 2000))
     req_v = max(p("vis_min_m", 5000), v + p("vis_above_lowest_m", 3000))
-    reasons.append(f"required ETA +/-1 h: ceiling >= {req_c} ft, visibility >= {req_v} m"
+    span = f"ETA -{p('window_before_min', 60)}/+{p('window_after_min', 60)} min"
+    reasons.append(f"required {span}: ceiling >= {req_c} ft, visibility >= {req_v} m"
                    + (" (circling only)" if circling_only else ""))
     if ctx.taf is None or ctx.flight.eta is None:
         st.append(Status.UNKNOWN)
-        reasons.append("no TAF for the ETA +/-1 h period")
+        reasons.append(f"no TAF for the {span} period")
         return {"status": combine_status(st), "reasons": reasons}
     usable, why = _taf_usable(ctx)  # same test as the weather check (audit 2026-11-20: was skipped here)
     if not usable:
@@ -1290,7 +1314,7 @@ def _no_alternate_conditions(ctx: AirportContext) -> dict:
     we = ctx.flight.eta + timedelta(minutes=p("window_after_min", 60))
     if not ctx.taf.covers(ws, we):
         st.append(Status.UNKNOWN)
-        reasons.append("TAF does not cover ETA +/-1 h")
+        reasons.append(f"TAF does not cover {span}")
     for per in ctx.taf.periods_overlapping(ws, we):
         if per.is_temporary and temporary_policy(ctx, per)[0] == "NOT_APPLICABLE":
             continue
@@ -1422,6 +1446,12 @@ def check_rff(ctx: AirportContext) -> CheckResult:
         return r
     p = lambda k, d: ctx.rules.param(R_RFF_MIN, k, d)  # noqa: E731
     floor = p("absolute_minimum_category", 4)
+    if ctx.role == AirportRole.EDTO_ALTERNATE:
+        # EDTO adequate aerodrome (OM-A 10.5.1): never below the airline's EDTO minimum RFF category either
+        edto_min = ctx.rules.param("OMA-10.5.1-01", "adequate_min_rff")
+        if isinstance(edto_min, (int, float)) and not isinstance(edto_min, bool) and edto_min > floor:
+            floor = int(edto_min)
+            r.rule_refs.append("OMA-10.5.1-01")
     published = a.rff_category if a else None
     if published is None:
         r.status = Status.UNKNOWN
@@ -1452,15 +1482,18 @@ def check_rff(ctx: AirportContext) -> CheckResult:
         r.reasons.append(f"RFFS category {cat} meets the aircraft category {req}.")
         return r
     if ctx.role.is_alternate:
-        allowed = max(req - p("alternate_categories_below", 2), floor)
-        basis = "alternate aerodrome: two categories below, not lower than Cat 4"
+        below = p("alternate_categories_below", 2)
+        allowed = max(req - below, floor)
+        basis = f"alternate aerodrome: {below} categories below, not lower than Cat {floor}"
     elif temporary:
-        allowed = max(req - p("temporary_downgrade_categories_below", 2), floor)
-        basis = "temporary downgrade (<= 72 h): two categories below, not lower than Cat 4"
+        below = p("temporary_downgrade_categories_below", 2)
+        allowed = max(req - below, floor)
+        basis = (f"temporary downgrade (<= {p('temporary_downgrade_max_hours', 72)} h): {below} categories below, "
+                 f"not lower than Cat {floor}")
     else:
-        allowed = max(req - p("dep_dest_categories_below", 1), floor)
-        basis = ("departure/destination: one category below where provided (note 2: < 700 movements of the highest "
-                 "category in the busiest 3 months), not lower than Cat 4")
+        below = p("dep_dest_categories_below", 1)
+        allowed = max(req - below, floor)
+        basis = f"departure/destination: {below} category below where the OM-A allows it, not lower than Cat {floor}"
     if cat >= allowed:
         r.status = combine_status([r.status, Status.CONDITIONAL])
         r.reasons.append(f"RFFS category {cat} below aircraft category {req} but within the OM-A minimum acceptable "
@@ -1522,8 +1555,11 @@ def check_commander(ctx: AirportContext) -> CheckResult:
         r.missing_info.append("Commander experience category.")
     elif inexp:
         statuses.append(Status.VALID)
-        r.reasons.append("INEXPERIENCED captain (OM-A 6.1.4): increased minima applied in the weather check, crosswind "
-                         "limited to 25 kt, CAT II/III not authorised (OM-A 10.1.5.2.10).")
+        xw = ctx.rules.param(R_INEXP, "max_crosswind_kt")
+        cat23 = ctx.rules.param(R_INEXP, "cat23_allowed", False)
+        r.reasons.append("INEXPERIENCED captain (OM-A 6.1.4): increased minima applied in the weather check"
+                         + (f", crosswind limited to {xw} kt" if xw is not None else "")
+                         + ("" if cat23 else ", CAT II/III not authorised") + " (OM-A 10.1.5.2.10).")
     else:
         statuses.append(Status.VALID)
         r.reasons.append("Experienced captain - no OM-A 10.1.5.2.10 restrictions.")

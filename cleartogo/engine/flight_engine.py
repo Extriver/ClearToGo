@@ -25,7 +25,7 @@ from ..core.models import (
     utcnow,
 )
 from ..rules.rule import RuleSet
-from .airport_engine import assess_airport, oma_gate_checks
+from .airport_engine import assess_airport, internal_error_check, oma_gate_checks
 from .edto_approval import R_EDTO180, approved_180, diversion_distance, max_diversion_min
 
 AirportLookup = Callable[[str], Optional[AirportInfo]]
@@ -85,6 +85,13 @@ def _check_flight_data(flight: Flight, aircraft: Optional[AircraftType], rules: 
             r.status = combine_status([r.status, Status.CONDITIONAL])
             r.reasons.append(f"Registration {flight.registration} not in the OM-A 2.3.3 approved list for "
                              f"{aircraft.oma_family} ({', '.join(fleet)}) - verify.")
+    elif flight.registration and aircraft and aircraft.oma_family and aircraft.oma_family in (
+            getattr(rules.get("OMA-2.3.3-01"), "parameters", None) or {}):
+        # the approved list is empty or not a list (rules file edited by hand): the registration cannot be
+        # verified - never pass it silently (security test 2026-12-11)
+        r.status = combine_status([r.status, Status.CONDITIONAL])
+        r.reasons.append(f"The OM-A 2.3.3 approved list for {aircraft.oma_family} is empty or not a list of "
+                         f"registrations in the OM-A rules - verify {flight.registration}.")
     elif not flight.registration:
         r.details.append("Aircraft registration not entered.")
     if r.status == Status.VALID:
@@ -241,7 +248,7 @@ def _check_edto(flight: Flight, aircraft: Optional[AircraftType], rules: RuleSet
         st.append(Status.UNKNOWN)
         r.reasons.append(f"No Operations Specifications EDTO data for aircraft type '{flight.aircraft_type or '-'}'.")
     else:
-        regs = [x.upper() for x in spec.get("edto_registrations", [])]
+        regs = [x.upper() for x in (spec.get("edto_registrations") or [])]  # empty: no registration approved
         reg = flight.registration.upper()
         if not reg:
             st.append(Status.UNKNOWN)
@@ -253,7 +260,9 @@ def _check_edto(flight: Flight, aircraft: Optional[AircraftType], rules: RuleSet
         else:
             st.append(Status.VALID)
             r.details.append(f"{reg} EDTO approved (Ops Specs 2.3.1).")
-        thr = spec.get("edto_threshold_min", 60)
+        thr = spec.get("edto_threshold_min")
+        if thr is None:  # Ops Specs value empty: the OM-A EDTO threshold (10.5.1), never a built-in value
+            thr = rules.param("OMA-10.5.1-01", "threshold_min")
         mx = spec.get("edto_max_diversion_min")
         src = "Ops Specs 2.3.1"
         if reg in regs and approved_180(rules, reg):
@@ -274,7 +283,11 @@ def _check_edto(flight: Flight, aircraft: Optional[AircraftType], rules: RuleSet
             st.append(Status.UNKNOWN)
             r.reasons.append("Planned maximum diversion time on the route not entered.")
             r.missing_info.append("EDTO planned maximum diversion time (from the CFP / route study).")
-        elif mx is not None and planned > mx:
+        elif mx is None:  # never 'within' an approval that is not in the rules (SYS-001)
+            st.append(Status.UNKNOWN)
+            r.reasons.append(f"Planned diversion time {planned} min: the approved maximum diversion time for "
+                             f"{fam or 'this aircraft'} is not in the OM-A rules (Ops Specs 2.3.1) - cannot be checked.")
+        elif planned > mx:
             st.append(Status.INVALID)
             r.reasons.append(f"Planned diversion time {planned} min exceeds the approved maximum {mx} min "
                              f"({src}).")
@@ -282,7 +295,7 @@ def _check_edto(flight: Flight, aircraft: Optional[AircraftType], rules: RuleSet
             st.append(Status.VALID)
             r.details.append(f"Planned diversion time {planned} min within approved {mx} min (threshold {thr} min)."
                              + (" Planned time does not exceed the threshold - EDTO rules may not apply."
-                                if planned <= thr else ""))
+                                if thr is not None and planned <= thr else ""))
         spd = (rules.param(R_EDTO_OPS, "diversion_speed_kt") or {}).get(fam)
         # distance of the circle each EDTO alternate is planned with (120 min unless 180 was chosen)
         used = {chosen.get(a.upper(), 120) for a in flight.edto_alternates} or {120}
@@ -332,10 +345,14 @@ def _check_edto(flight: Flight, aircraft: Optional[AircraftType], rules: RuleSet
     r.reasons.insert(0, verdict)
     fuel = rules.get(R_EDTO_FUEL)
     st.append(Status.CONDITIONAL)
+    fp = (fuel.parameters if fuel else {}) or {}
+    q = lambda k, unit: f"{fp[k]}{unit}" if fp.get(k) is not None else "?"  # noqa: E731
     r.reasons.append("Dispatcher to confirm (not computed by this application): ETPs and Critical Point determined; "
-                     "critical fuel scenario per OM-A 10.5.1.7.5 (CP to alternate worst case, 15 min hold at 1500 ft, "
-                     "APU, 5% wind error, icing allowance, 5% deterioration); EDTO maintenance release / service check "
-                     "and MEL EDTO provisos; communication and navigation facilities (10.5.1.7.4).")
+                     "critical fuel scenario per OM-A 10.5.1.7.5 (CP to alternate worst case, "
+                     f"{q('holding_min', ' min')} hold at {q('holding_ft', ' ft')}, APU, {q('wind_error_pct', '%')} "
+                     f"wind error, icing allowance, {q('deterioration_pct', '%')} deterioration); EDTO maintenance "
+                     "release / service check and MEL EDTO provisos; communication and navigation facilities "
+                     "(10.5.1.7.4).")
     if fuel and fam:
         oei = (fuel.parameters.get("icing_oei_pct") or {}).get(fam)
         two = (fuel.parameters.get("icing_two_eng_pct") or {}).get(fam)
@@ -405,8 +422,7 @@ def _edto_items_to_check(a: AirportAssessment, wx) -> list[str]:
         if cat == CheckCategory.NOTAM and c.status == Status.UNKNOWN and not a.notam_items:
             out.append("NOTAMs / SNOWTAMs not pasted (field conditions)")
         elif cat == CheckCategory.RFF and c.status == Status.UNKNOWN:
-            out.append("RFF category not recorded (en-route alternate: 2 below required, not below Cat 4 - "
-                       "OM-A 10.1.4.2)")
+            out.append("RFF category not recorded (en-route alternate minimum category: OM-A 10.1.4.2)")
         elif cat == CheckCategory.APPROACH and c.status == Status.UNKNOWN and wx and wx.status == Status.UNKNOWN:
             continue  # covered by the 'enter the planned approach' action
         else:
@@ -471,14 +487,18 @@ def _check_fuel(flight: Flight, aircraft: Optional[AircraftType], rules: RuleSet
     r = CheckResult(CheckCategory.FUEL, Status.VALID, rule_refs=[R_FUEL])
     rules.get(R_FUEL)
     f = {k: v for k, v in (flight.fuel or {}).items() if v}
-    p = lambda k, d: rules.param(R_FUEL, k, d)  # noqa: E731
+    p = lambda k: rules.param(R_FUEL, k)  # noqa: E731  (no built-in values: an empty one = UNKNOWN, SYS-001)
+    st: list[Status] = []
+
+    def _missing(what: str) -> None:
+        st.append(Status.UNKNOWN)
+        r.reasons.append(f"{what} is not in the OM-A rules (10.1.8.2) - this part of the fuel cannot be checked.")
     if not f:
         r.status = Status.UNKNOWN
         r.reasons.append("OFP fuel figures not entered - fuel policy (OM-A 10.1.8) not assessed.")
         r.missing_info.append("OFP fuel figures (block, taxi, trip, contingency, alternate, final reserve, "
                               "additional, extra).")
         return r
-    st: list[Status] = []
     missing = [k for k in ("block", "taxi", "trip", "final_reserve") if k not in f]
     if missing:
         st.append(Status.UNKNOWN)
@@ -487,35 +507,45 @@ def _check_fuel(flight: Flight, aircraft: Optional[AircraftType], rules: RuleSet
     cont, alt, fr = f.get("contingency", 0), f.get("alternate", 0), f.get("final_reserve", 0)
     add, extra, hff, cff = f.get("additional", 0), f.get("extra", 0), f.get("holding_ff"), f.get("cruise_ff")
     hold = (lambda m: hff * m / 60.0) if hff else None
+    pct, c_min, fr_min, na_min = (p("contingency_pct"), p("contingency_min_hold_min"), p("final_reserve_hold_min"),
+                                  p("no_alternate_hold_min"))
     if not hff:
-        r.details.append("Holding fuel flow not entered - holding-time minima (5 / 15 / 30 min) cannot be verified "
-                         "exactly.")
+        mins = " / ".join(f"{m} min" for m in (c_min, na_min, fr_min) if m is not None)
+        r.details.append(f"Holding fuel flow not entered - holding-time minima ({mins or 'none in the rules'}) cannot "
+                         "be verified exactly.")
 
-    # contingency: 5 % of trip, min 5 min holding
+    # contingency: a percentage of trip, at least a holding time (both from the OM-A rules)
     if trip:
-        need = trip * p("contingency_pct", 5) / 100.0
-        basis = f"{p('contingency_pct', 5)}% of trip = {need:.0f} kg"
-        if hold:
-            h5 = hold(p("contingency_min_hold_min", 5))
-            if h5 > need:
-                need, basis = h5, f"5 min holding = {h5:.0f} kg (more than 5% of trip)"
-        if cont + 0.5 < need:
-            st.append(Status.INVALID)
-            r.reasons.append(f"Contingency fuel {cont} kg below the OM-A minimum ({basis}).")
+        if pct is None:
+            _missing("The contingency percentage of trip fuel")
         else:
-            r.details.append(f"Contingency {cont} kg >= {basis}.")
-        if not hold:
+            need = trip * pct / 100.0
+            basis = f"{pct}% of trip = {need:.0f} kg"
+            if hold and c_min is not None:
+                h5 = hold(c_min)
+                if h5 > need:
+                    need, basis = h5, f"{c_min} min holding = {h5:.0f} kg (more than {pct}% of trip)"
+            if cont + 0.5 < need:
+                st.append(Status.INVALID)
+                r.reasons.append(f"Contingency fuel {cont} kg below the OM-A minimum ({basis}).")
+            else:
+                r.details.append(f"Contingency {cont} kg >= {basis}.")
+        if c_min is None:
+            _missing("The contingency minimum holding time")
+        elif not hold:
             st.append(Status.CONDITIONAL)
-            r.reasons.append("Confirm contingency is at least 5 min holding at 1500 ft (holding fuel flow not "
-                             "entered).")
-    # final reserve: 30 min holding
+            r.reasons.append(f"Confirm contingency is at least {c_min} min holding (holding fuel flow not entered).")
+    # final reserve: holding time
     if fr and hold:
-        h30 = hold(p("final_reserve_hold_min", 30))
-        if fr + 0.5 < h30:
-            st.append(Status.INVALID)
-            r.reasons.append(f"Final reserve {fr} kg below 30 min holding ({h30:.0f} kg).")
+        if fr_min is None:
+            _missing("The final reserve holding time")
         else:
-            r.details.append(f"Final reserve {fr} kg >= 30 min holding ({h30:.0f} kg).")
+            h30 = hold(fr_min)
+            if fr + 0.5 < h30:
+                st.append(Status.INVALID)
+                r.reasons.append(f"Final reserve {fr} kg below {fr_min} min holding ({h30:.0f} kg).")
+            else:
+                r.details.append(f"Final reserve {fr} kg >= {fr_min} min holding ({h30:.0f} kg).")
     # alternate / no alternate / isolated
     no_alt_hold = 0.0
     isolated = bool(dest_info and dest_info.isolated)
@@ -553,17 +583,20 @@ def _check_fuel(flight: Flight, aircraft: Optional[AircraftType], rules: RuleSet
             r.reasons.append(f"Isolated destination: enter the normal cruise fuel flow to verify the {hours} h "
                              "reserve (OM-A 10.1.8.3).")
     else:
-        if hold:
-            no_alt_hold = hold(p("no_alternate_hold_min", 15))
+        if na_min is None:
+            _missing("The holding time required without a destination alternate")
+        elif hold:
+            no_alt_hold = hold(na_min)
             if add + extra + 0.5 < no_alt_hold:
                 st.append(Status.INVALID)
-                r.reasons.append(f"No destination alternate: reserve must include 15 min holding at 1500 ft "
+                r.reasons.append(f"No destination alternate: reserve must include {na_min} min holding "
                                  f"({no_alt_hold:.0f} kg) - additional + extra fuel is only {add + extra} kg.")
             else:
-                r.details.append(f"No alternate: 15 min holding ({no_alt_hold:.0f} kg) covered by additional/extra.")
+                r.details.append(f"No alternate: {na_min} min holding ({no_alt_hold:.0f} kg) covered by "
+                                 "additional/extra.")
         else:
             st.append(Status.CONDITIONAL)
-            r.reasons.append("No destination alternate: confirm the reserve includes 15 min holding at 1500 ft above "
+            r.reasons.append(f"No destination alternate: confirm the reserve includes {na_min} min holding above "
                              "the destination (OM-A 10.1.8.2).")
     # additional fuel
     r.details.append("Additional fuel (critical engine-failure / depressurisation scenario) is taken from the OFP"
@@ -588,14 +621,21 @@ def _check_fuel(flight: Flight, aircraft: Optional[AircraftType], rules: RuleSet
         r.rule_refs.append(R_TANKER)
         fam = aircraft.oma_family if aircraft else ""
         tp = lambda k: rules.param(R_TANKER, k) or {}  # noqa: E731
+
+        def tv(k):
+            v = rules.param(R_TANKER, k)
+            return "?" if v is None else v
         st.append(Status.CONDITIONAL)
         r.reasons.append(
-            "Fuel tankering (OM-A 10.1.8.2): Management decision only; no delays; limited to "
-            f"{tp('landing_weight_margin_kg').get(fam, '?')} kg below the restricted landing weight; not from "
-            "contaminated runways or in severe adverse weather; ReFuel EU takes precedence; avoid if de-icing "
-            "expected at destination; with ice accretion: destination OAT < 10 degC not recommended, < 5 degC not "
-            f"permitted unless a minimum refuel of {tp('min_refuel_t').get(fam, '?')} t is expected. Approx. "
-            f"{tp('burn_pct_per_hour').get(fam, '?')}% per hour of the tankered fuel is burned.")
+            "Fuel tankering (OM-A 10.1.8.2): check the OM-A tankering policy; limited to "
+            f"{tp('landing_weight_margin_kg').get(fam, '?')} kg below the restricted landing weight; with ice "
+            f"accretion: destination OAT below {tv('oat_not_recommended_c')} degC not recommended, below "
+            f"{tv('oat_not_permitted_c')} degC not permitted unless a minimum refuel of "
+            f"{tp('min_refuel_t').get(fam, '?')} t is expected. Approx. {tp('burn_pct_per_hour').get(fam, '?')}% per "
+            "hour of the tankered fuel is burned.")
+        tank_rule = rules.get(R_TANKER)
+        if tank_rule and tank_rule.description:
+            r.details.append(f"OM-A 10.1.8.2 tankering policy (rules file): {tank_rule.description}")
     r.status = combine_status(st) if st else Status.VALID
     if r.status == Status.VALID:
         r.reasons.insert(0, "OFP fuel figures meet the OM-A 10.1.8 policy.")
@@ -635,17 +675,23 @@ def assess_flight(
     toalt = next((a for a in airports if a.role == AirportRole.TAKEOFF_ALTERNATE), None)
     alts = [a for a in airports if a.role == AirportRole.DESTINATION_ALTERNATE]
     edto_alts = [a for a in airports if a.role == AirportRole.EDTO_ALTERNATE]
-    _apply_note1(dest, alts, rules)
+    flight_checks: list[CheckResult] = []
+    try:
+        _apply_note1(dest, alts, rules)
+    except Exception as exc:  # a rule value of the wrong kind: UNKNOWN, never a crash or a pass
+        flight_checks.append(internal_error_check("_apply_note1", exc))
 
-    flight_checks = [
-        _check_flight_data(flight, aircraft, rules),
-        _check_takeoff_alternate(flight, rules, dep, toalt),
-        _check_alternates(flight, rules, dest, alts, infos.get(flight.destination.upper()) if flight.destination else None),
-        _check_edto(flight, aircraft, rules, edto_alts),
-        _check_fuel(flight, aircraft, rules, dest, infos.get(flight.destination.upper()) if flight.destination
-                    else None, alts),
-        _check_oma_coverage(rules),
-    ]
+    dest_info = infos.get(flight.destination.upper()) if flight.destination else None
+    for fn, args in ((_check_flight_data, (flight, aircraft, rules)),
+                     (_check_takeoff_alternate, (flight, rules, dep, toalt)),
+                     (_check_alternates, (flight, rules, dest, alts, dest_info)),
+                     (_check_edto, (flight, aircraft, rules, edto_alts)),
+                     (_check_fuel, (flight, aircraft, rules, dest, dest_info, alts)),
+                     (_check_oma_coverage, (rules,))):
+        try:
+            flight_checks.append(fn(*args))
+        except Exception as exc:
+            flight_checks.append(internal_error_check(fn.__name__, exc))
     flight_checks[:0] = oma_gate_checks(rules)
     primary = [a for a in (dep, dest) if a is not None]
     status = combine_status([c.status for c in flight_checks] + [a.status for a in primary])
