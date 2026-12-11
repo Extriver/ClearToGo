@@ -13,6 +13,7 @@ time the application starts, before the database is opened. The replaced data is
 from __future__ import annotations
 
 import json
+import re
 import shutil
 import sqlite3
 import tempfile
@@ -32,6 +33,10 @@ READY = "READY"
 # what a backup may contain (anything else in the file is refused)
 FILES = (DB_NAME, "oma_rules.json", "waypoints.json")
 FOLDERS = ("oma_library",)
+# limits (security test 2026-12-11): a real backup is well under these; a 'zip bomb' is refused before unpacking
+MAX_TOTAL_BYTES = 4 * 1024 ** 3
+MAX_JSON_BYTES = 50 * 1024 * 1024
+_WINDOWS_DEVICES = re.compile(r"^(con|prn|aux|nul|com\d|lpt\d)(\..*)?$", re.I)
 
 
 class BackupError(ValueError):
@@ -107,7 +112,14 @@ def _allowed(name: str) -> bool:
     p = PurePosixPath(name)
     if p.is_absolute() or ".." in p.parts or "\\" in name or ":" in name:
         return False
+    if any(_WINDOWS_DEVICES.match(part) or part != part.rstrip(". ") for part in p.parts):
+        return False  # CON, NUL, 'x.' ... are devices or other files on Windows
     return name in FILES or name == MANIFEST or (len(p.parts) >= 2 and p.parts[0] in FOLDERS)
+
+
+def _plain(value, limit: int) -> str:
+    """Manifest text shown in the confirmation dialog: plain, short (no markup a dialog would render)."""
+    return re.sub(r"[^\w .:+()/-]", "", str(value or ""))[:limit]
 
 
 def read_backup(source: Path) -> BackupInfo:
@@ -119,6 +131,10 @@ def read_backup(source: Path) -> BackupInfo:
                 raise BackupError("This file is not a ClearToGo data backup.")
             if bad:
                 raise BackupError(f"The backup contains unexpected files ({', '.join(bad[:3])}) - not restored.")
+            sizes = {i.filename: i.file_size for i in z.infolist()}
+            if sum(sizes.values()) > MAX_TOTAL_BYTES or any(sizes.get(n, 0) > MAX_JSON_BYTES
+                                                            for n in (MANIFEST, "oma_rules.json")):
+                raise BackupError("The backup is too large to be a ClearToGo data backup - not restored.")
             m = json.loads(z.read(MANIFEST).decode("utf-8"))
             if not isinstance(m, dict) or m.get("format") not in FORMATS:
                 raise BackupError("This file is not a ClearToGo data backup.")
@@ -126,17 +142,22 @@ def read_backup(source: Path) -> BackupInfo:
             if not isinstance(v, int) or isinstance(v, bool) or not 1 <= v <= FORMAT_VERSION:
                 raise BackupError("This backup was made by a newer version of the application - update the "
                                   "application and try again.")
-            if not z.read(DB_NAME)[:16].startswith(b"SQLite format 3"):
+            with z.open(DB_NAME) as db:
+                head = db.read(16)
+            if not head.startswith(b"SQLite format 3"):
                 raise BackupError("The database in the backup is damaged - not restored.")
             if "oma_rules.json" in names:
                 from ..rules.oma_pack import PackError, parse_pack
                 try:
                     parse_pack(json.loads(z.read("oma_rules.json").decode("utf-8")))
-                except (PackError, ValueError) as exc:
+                except (PackError, ValueError, RecursionError) as exc:
                     raise BackupError(f"The OM-A rules in the backup are not usable: {exc}") from None
-            return BackupInfo(str(m.get("created") or ""), str(m.get("app_version") or ""),
-                              [str(c) for c in m.get("contents") or []])
-    except (zipfile.BadZipFile, OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+            contents = m.get("contents") if isinstance(m.get("contents"), list) else []
+            return BackupInfo(_plain(m.get("created"), 19), _plain(m.get("app_version"), 20),
+                              [_plain(c, 60) for c in contents[:20]])
+    except BackupError:
+        raise
+    except (zipfile.BadZipFile, OSError, ValueError, RecursionError) as exc:
         raise BackupError(f"The backup cannot be read: {exc}") from None
 
 

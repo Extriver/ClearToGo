@@ -11,6 +11,7 @@ The pack is plain JSON (no code is ever loaded from it): every rule is checked b
 from __future__ import annotations
 
 import json
+import math
 from dataclasses import asdict, dataclass, field
 from datetime import date, datetime, timezone
 from pathlib import Path
@@ -103,11 +104,14 @@ def rule_from_dict(d: Any, where: str) -> Rule:
             verification_status=VerificationStatus(d.get("verification_status")),
             required_information=_text(d, "required_information", where), is_active=bool(d.get("is_active", True)),
             notes=_text(d, "notes", where), **lists)
+        if not isinstance(d.get("is_active", True), bool):
+            raise ValueError("'is_active' must be true or false")
     except (ValueError, TypeError, KeyError) as exc:
         raise PackError(f"{where}: {exc}") from None
-    if rule.verification_status == VerificationStatus.VERIFIED:
-        # the operator verifies rules in the application (rule history), never through a file
-        raise PackError(f"{where}: a pack cannot carry VERIFIED rules")
+    if rule.verification_status.is_operational:
+        # the operator verifies rules in the application (rule history), never through a file; SYSTEM is the
+        # application's own safety principles (security test 2026-12-11: SYSTEM made a pack rule operational)
+        raise PackError(f"{where}: a pack cannot carry {rule.verification_status.value} rules")
     return rule
 
 
@@ -130,11 +134,14 @@ def aircraft_from_dict(d: Any, where: str) -> AircraftType:
         if typ is str:
             if not isinstance(v, str):
                 raise PackError(f"{where}: '{k}' must be text")
-        elif isinstance(v, bool) or not isinstance(v, (int, float)) or v != v:
-            raise PackError(f"{where}: '{k}' must be a number")
+        elif isinstance(v, bool) or not isinstance(v, (int, float)) or not math.isfinite(v) or not 0 <= v <= 1e6:
+            # Infinity as a crosswind limit would pass every wind (security test 2026-12-11)
+            raise PackError(f"{where}: '{k}' must be a number from 0 to 1000000")
         vals[k] = typ(v) if typ is not str else v.strip()
     if not vals["code"]:
         raise PackError(f"{where}: aircraft code is empty")
+    if vals["code"].upper().startswith("DMO"):
+        raise PackError(f"{where}: 'DMO' codes are the fictional demonstration aircraft")
     return AircraftType(is_demo=False, **vals)
 
 
@@ -175,6 +182,9 @@ def parse_pack(data: Any) -> OmaPack:
     if not isinstance(sup, dict) or not all(isinstance(k, str) and isinstance(v, list)
                                              and all(isinstance(x, str) for x in v) for k, v in sup.items()):
         raise PackError("'supersedes' must map a rule ID to a list of rule IDs.")
+    if any(k.upper().startswith("SYS-") for k in sup):
+        # the application's safety principles (SYS-001 / SYS-002) can never be switched off by a file
+        raise PackError("'supersedes' cannot list the application's safety rules (SYS-).")
     raw_ac = data.get("aircraft") or []  # packs exported before 2026-12-07 have none
     if not isinstance(raw_ac, list):
         raise PackError("'aircraft' must be a list.")
@@ -185,10 +195,15 @@ def parse_pack(data: Any) -> OmaPack:
                    str(data.get("revision") or ""), aircraft)
 
 
+MAX_PACK_BYTES = 50 * 1024 * 1024  # a real pack is well under 1 MB
+
+
 def read_pack(path: Path) -> OmaPack:
     try:
+        if Path(path).stat().st_size > MAX_PACK_BYTES:
+            raise PackError("The file is too large to be an OM-A rules pack.")
         data = json.loads(Path(path).read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError) as exc:
+    except (OSError, ValueError, RecursionError) as exc:  # ValueError: bad UTF-8 / JSON / a 5000-digit number
         raise PackError(f"The file cannot be read as an OM-A rules pack: {exc}") from None
     return parse_pack(data)
 

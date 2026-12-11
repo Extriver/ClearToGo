@@ -217,6 +217,7 @@ def summary(entries: list[ApprovalEntry]) -> dict:
 
 TABLE_SUFFIXES = (".xlsx", ".csv", ".txt")
 _MAX_XML = 30 * 1024 * 1024  # bytes of one worksheet / string table - an authorised airports list is far smaller
+_MAX_COLS = 256  # columns read per row: a cell reference like 'ZZZZZZZZZ1' must not build a huge row (security test)
 
 
 def read_table_rows(path: Path) -> list[tuple[str, list[list[str]]]]:
@@ -233,6 +234,8 @@ def read_table_rows(path: Path) -> list[tuple[str, list[list[str]]]]:
 
 def _read_csv(path: Path) -> list[list[str]]:
     import csv
+    if path.stat().st_size > _MAX_XML:
+        raise ValueError("The file is too large for an authorised airports list.")
     raw = path.read_bytes()
     for enc in ("utf-8-sig", "cp1252"):
         try:
@@ -263,7 +266,10 @@ def _read_xlsx(path: Path) -> list[tuple[str, list[list[str]]]]:
             info = z.getinfo(name)
             if info.file_size > _MAX_XML:
                 raise ValueError("The workbook is too large for an authorised airports list.")
-            return ET.fromstring(z.read(name))
+            try:
+                return ET.fromstring(z.read(name))
+            except ET.ParseError as exc:  # also an 'entity expansion' (billion laughs) file
+                raise ValueError(f"The workbook cannot be read ({exc}).") from None
 
         names = set(z.namelist())
         shared: list[str] = []
@@ -291,6 +297,8 @@ def _read_xlsx(path: Path) -> list[tuple[str, list[list[str]]]]:
                     for ch in re.match(r"[A-Z]*", ref).group(0):
                         col = col * 26 + ord(ch) - 64
                     col = col - 1 if col else len(cells)
+                    if col >= _MAX_COLS:
+                        continue
                     if typ == "inlineStr":
                         val = "".join(t.text or "" for t in c.iter(f"{{{ns['m']}}}t"))
                     else:

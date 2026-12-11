@@ -2,4 +2,4 @@ PySide6>=6.6
 SQLAlchemy>=2.0
 pymupdf>=1.24
 pytest>=8
-cryptography>=46
+cryptography>=50  # security test 2026-12-11: 46.0.3 has 13 known advisories (pip-audit), incl. its bundled OpenSSL

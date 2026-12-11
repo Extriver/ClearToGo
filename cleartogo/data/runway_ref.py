@@ -50,9 +50,10 @@ class RunwayListInfo:
 
 def _f(v) -> Optional[float]:
     try:
-        return float(v)
+        x = float(v)
     except (TypeError, ValueError):
         return None
+    return x if math.isfinite(x) else None  # 'inf' / 'nan' in a hostile list (security test 2026-12-11)
 
 
 def _bearing(lat1: float, lon1: float, lat2: float, lon2: float) -> float:
