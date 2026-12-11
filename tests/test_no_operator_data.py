@@ -101,6 +101,8 @@ def test_every_oma_rule_the_engine_reads_is_required():
     used = set()
     for path in (ROOT / "engine").glob("*.py"):
         used |= set(re.findall(r'"(OMA-[0-9A-Za-z.\-]+)"', path.read_text(encoding="utf-8")))
+    # a name prefix ('OMA-REM-': the optional OM-A reminders, operator 2026-12-11) is not a rule the engine reads
+    used = {u for u in used if not u.endswith("-")}
     from cleartogo.engine.airport_engine import REQUIRED_OMA_RULES
     assert used <= set(REQUIRED_OMA_RULES), sorted(used - set(REQUIRED_OMA_RULES))
 

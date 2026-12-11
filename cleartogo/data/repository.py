@@ -537,13 +537,33 @@ class Repository:
                 s.add(RuleHistoryRow(rule_id=rule.rule_id, changed_at=_now(), change_type="MODIFIED",
                                      reason=reason, before=before, after=d))
                 changed += 1
+            changed += self._retire_reminders(s, rows, {r.rule_id for r in default_rules()})
         return changed
+
+    def _retire_reminders(self, s, rows: dict, current: set) -> int:
+        """An OM-A reminder (OMA-REM-) the airline removed from its OM-A rules pack stops being shown: switched off,
+        never deleted, with the reason in the rule history. Reminders the operator edited or verified are kept."""
+        from ..engine.reminders import PREFIX
+        n = 0
+        for rid, row in rows.items():
+            if not rid.startswith(PREFIX) or rid in current or not row.is_active:
+                continue
+            if row.verification_status != VerificationStatus.DRAFT.value or self._edited_by_operator(s, rid):
+                continue
+            before = rule_to_dict(rule_to_domain(row))
+            row.is_active = False
+            row.updated_at = _now()
+            s.add(RuleHistoryRow(rule_id=rid, changed_at=_now(), change_type="MODIFIED",
+                                 reason="No longer in the OM-A rules pack (reminder switched off)", before=before,
+                                 after=rule_to_dict(rule_to_domain(row))))
+            n += 1
+        return n
 
     @staticmethod
     def _edited_by_operator(s, rule_id: str) -> bool:
         reasons = s.scalars(select(RuleHistoryRow.reason).where(RuleHistoryRow.rule_id == rule_id)).all()
         automatic = ("Imported from built-in library", "Initial import from built-in Phase 1 library",
-                     "Built-in library definition updated")
+                     "Built-in library definition updated", "No longer in the OM-A rules pack (reminder switched off)")
         # "Superseded by OM-A ..." (older databases name the revision): written by the program, not the operator
         return any(r not in automatic and not (r or "").startswith("Superseded by OM-A") for r in reasons)
 

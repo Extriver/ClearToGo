@@ -1653,6 +1653,8 @@ def check_regulatory(ctx: AirportContext) -> CheckResult:
 
 CheckFn = Callable[[AirportContext], CheckResult]
 
+from .reminders import check_reminders  # noqa: E402 - OM-A reminders (operator 2026-12-11)
+
 AIRPORT_CHECKS: list[CheckFn] = [
     check_airport_data,
     check_availability,
@@ -1666,6 +1668,7 @@ AIRPORT_CHECKS: list[CheckFn] = [
     check_commander,
     check_oma,
     check_regulatory,
+    check_reminders,
 ]
 
 # EDTO en-route alternate (OM-A 10.5.1.7.1): weather minima in the window of suitability, crosswind, field
@@ -1680,6 +1683,7 @@ EDTO_ALTERNATE_CHECKS: list[CheckFn] = [
     check_rff,
     check_notams,
     check_oma,
+    check_reminders,
 ]
 
 __all__ = ["AIRPORT_CHECKS", "EDTO_ALTERNATE_CHECKS", "wind_components", "worst_components", "classify_temporary", "Activity"]

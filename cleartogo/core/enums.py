@@ -109,3 +109,4 @@ class CheckCategory(str, Enum):
     ALTERNATE_REQ = "Destination alternate requirement"
     TAKEOFF_ALT_REQ = "Take-off alternate requirement"
     FUEL = "Fuel (OM-A 10.1.8)"
+    REMINDER = "OM-A reminders"  # requirements the application cannot compute, for the dispatcher to check

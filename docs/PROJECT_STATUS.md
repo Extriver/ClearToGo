@@ -735,6 +735,19 @@ See git history and `docs/ARCHITECTURE.md`.
   that do not read cleanly stay in the list for review (never guessed). .xls is refused with "save as .xlsx".
 - Airport DB > Authorised airports: one import button for PDF, Excel and CSV. Tests: `tests/test_approval_list.py`.
 
+### OM-A reminders (operator 2026-12-11)
+- OM-A requirements ClearToGo cannot compute ("Airport XXXX: daylight operations only", "EDTO: inform maintenance
+  control") arrive in the OM-A rules pack as rules `OMA-REM-nnn` (category "Reminder"; the OMA- prefix keeps older
+  ClearToGo versions accepting the pack). They are typed in the separate ClearToGo Setup Builder (step 3, or the
+  'Reminders' sheet of the data sheet). Parameters: `text`, `airports`, `countries`, `roles` (AirportRole names),
+  `aircraft` (OM-A families), `edto_only`.
+- `engine/reminders.py` `check_reminders` (in AIRPORT_CHECKS and EDTO_ALTERNATE_CHECKS, category REMINDER):
+  CONDITIONAL with the reminder text when it applies, VALID otherwise. No airports/countries/roles = whole flight,
+  shown once on the departure. Unknown aircraft type or country: shown, with a note (never hidden by guess).
+- Dispatch Flow: each reminder is a 'to check' item; the dispatcher ticks Checked (same ack as other items).
+- `sync_default_rules` switches off (never deletes) an unedited DRAFT reminder that is no longer in the pack.
+- Reminders are NOT in `REQUIRED_OMA_RULES`: a pack without reminders works as before. Tests: `tests/test_reminders.py`.
+
 ### Fleet drop-downs from the OM-A pack (operator 2026-12-11)
 - The aircraft type drop-downs (Airport Database type filter and 'Import authorised airports list', EDTO Map
   'Aircraft', EDTO Assessment approval rows) listed the operator's two families as fixed strings. They now come from

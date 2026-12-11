@@ -8,7 +8,7 @@ Per airport (operator decision 2026-11-17):
       closures), airport closed. RFF is not part of the flow for now (operator 2026-11-17); the detailed Flight
       Assessment page still checks it.
 Other airport checks (airport data, hours not recorded, commander, regulatory, authorisation list, runway list) do
-not change the flow result.
+not change the flow result. OM-A reminders (operator 2026-12-11) are items to check on every matching airport.
 """
 
 from __future__ import annotations
@@ -118,6 +118,12 @@ def flow_row(a: AirportAssessment, ack: Optional[set] = None) -> FlowRow:
     for i in (x for x in a.notam_items if is_flagged(x)):  # one item per NOTAM - each can be ticked 'Checked'
         txt = " ".join((parse_notam(i.get("raw", "")).text or "").split())
         other(Status.CONDITIONAL, f"NOTAM {i.get('id', '?')} to review: {_short(txt, 110)}", why=False)
+
+    # OM-A reminders (operator 2026-12-11): requirements the application cannot compute - each one is an item to
+    # check, ticked 'Checked' by the dispatcher; never ignored
+    rem = a.check(CheckCategory.REMINDER)
+    for text in (rem.reasons if rem and rem.status == Status.CONDITIONAL else []):
+        other(Status.CONDITIONAL, text, why=False)
 
     if a.role == AirportRole.DEPARTURE:
         to = a.check(CheckCategory.TAKEOFF_MINIMA)
