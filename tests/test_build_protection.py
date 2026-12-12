@@ -17,7 +17,7 @@ def test_nuitka_build_never_compiles_the_oma():
 def test_installed_program_counts_as_installed():
     # Nuitka does not set sys.frozen: without this the license would not be required in the installed program
     assert "sys.frozen = True" in LAUNCHER
-    assert LAUNCHER.index("sys.frozen = True") < LAUNCHER.index("from cleartogo.ui.app import run")
+    assert LAUNCHER.index("sys.frozen = True") < LAUNCHER.index("from cleartogo.ui.app import")
 
 
 def test_self_test_runs_from_source(tmp_path, monkeypatch):
@@ -33,7 +33,7 @@ def test_self_test_runs_from_source(tmp_path, monkeypatch):
         assert mod.self_test(str(out)) == 1  # from source the OM-A module IS present -> must fail that step
         text = out.read_text(encoding="utf-8")
         assert "OK   pdf" in text and "OK   license: license required" in text and "OK   database" in text
-        assert "FAIL no OM-A" in text and "OK   qt" in text
+        assert "FAIL no OM-A" in text and "OK   qt" in text and "OK   setup builder" in text
     finally:
         if frozen_before is None:
             del sys.frozen

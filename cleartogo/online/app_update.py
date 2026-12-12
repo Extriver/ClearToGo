@@ -43,7 +43,13 @@ def startup_hook() -> None:
         return
     try:
         import velopack
-        velopack.App().run()
+
+        from ..shortcuts import create, remove
+        # Setup Builder Start menu shortcut (operator 2026-12-12): made on install and on every update (the new
+        # version's hook runs, so existing customers get it), removed before uninstall.
+        velopack.App().on_after_install_fast_callback(lambda _v: create()) \
+            .on_after_update_fast_callback(lambda _v: create()) \
+            .on_before_uninstall_fast_callback(lambda _v: remove()).run()
     except Exception:  # noqa: BLE001 - never stop the application for the updater
         pass
 

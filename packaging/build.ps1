@@ -39,6 +39,8 @@ try {
     $nargs = @('-m', 'nuitka', '--standalone', '--assume-yes-for-downloads', '--enable-plugin=pyside6',
         '--windows-console-mode=disable', "--windows-icon-from-ico=$res\app.ico",
         "--include-data-dir=$res=cleartogo/resources",
+        # ClearToGo Setup Builder (Start menu shortcut 'ClearToGo.exe --setup-builder', 2026-12-12) and its icon
+        '--include-package=setupbuilder', '--include-package=openpyxl', "--include-data-files=$root\setupbuilder\setup_builder.ico=setupbuilder/setup_builder.ico",
         '--nofollow-import-to=cleartogo.rules.oma_rev41', '--nofollow-import-to=pymupdf', '--nofollow-import-to=fitz',
         '--nofollow-import-to=pytest', '--nofollow-import-to=tkinter', '--nofollow-import-to=PyInstaller',
         '--python-flag=no_docstrings', '--python-flag=no_asserts', "--report=$report",

@@ -35,12 +35,13 @@ def _shipped_strings(path: Path):
 
 def test_the_installed_program_carries_no_operator_information():
     hits = []
-    for path in ROOT.rglob("*.py"):
+    # the ClearToGo Setup Builder ships in the same installer (2026-12-12)
+    for path in [*ROOT.rglob("*.py"), *(ROOT.parent / "setupbuilder").rglob("*.py")]:
         if path.name == "oma_rev41.py":  # left out of the installer (packaging/build.ps1)
             continue
         for line, text in _shipped_strings(path):
             if FORBIDDEN.search(text):
-                hits.append(f"{path.relative_to(ROOT)}:{line}: {text[:80]!r}")
+                hits.append(f"{path.relative_to(ROOT.parent)}:{line}: {text[:80]!r}")
     assert not hits, "Operator information in the installer:\n" + "\n".join(hits)
 
 

@@ -866,6 +866,16 @@ See git history and `docs/ARCHITECTURE.md`.
     before the database opens. The old data is kept in `before-restore-<time>`, and the OM-A PDF paths are re-linked.
 - **To do (operator, once):** create the public repo `Extriver/ClearToGo-releases` and add the secret `RELEASES_TOKEN`
   (see README "Installed application").
+- **ClearToGo Setup Builder in the installer (operator 2026-12-12).** Every customer gets it; it opens only with a
+  valid ClearToGo license key (same key + key list check as ClearToGo, no other network use).
+  - The code (`setupbuilder/`, own icon `setupbuilder/setup_builder.ico`, generator `packaging/setup_builder_icon.py`)
+    now lives in this repo. The separate private repo Extriver/ClearToGo-Setup-Builder is an older copy.
+  - Started as `ClearToGo.exe --setup-builder` (`ui/app.py run_setup_builder`, `packaging/launcher.py`).
+  - Start menu shortcut 'ClearToGo Setup Builder' (`cleartogo/shortcuts.py`): made by the Velopack install / update
+    hooks (`online/app_update.py`), removed before uninstall; on a normal start it is made once per version if missing.
+  - Build: Nuitka includes `setupbuilder` + `openpyxl` (new requirement); the self-test checks the icon and an Excel
+    round trip. `test_no_operator_data` scans `setupbuilder/` too. Airline projects stay in
+    `%USERPROFILE%\ClearToGo-Setup-Builder\projects` on the customer's computer.
 
 ## Information required from you (next)
 1. **Review the DRAFT OM-A rules** (Operational Rules page plus `docs/OMA_REQUIREMENTS_REGISTER.md`) and answer

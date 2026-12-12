@@ -70,6 +70,9 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   computers in the OM-A pack: EDTO 180 registrations (OPR-EDTO180-001), the fleet types (`oma_aircraft`, pack key
   `aircraft`), the home country (`OMA-2.3.7-01` `home_countries`). Examples use fictional values (XY123, ABC971).
   Every OM-A rule the engine reads is in `airport_engine.REQUIRED_OMA_RULES`: a missing one = UNKNOWN.
+- **ClearToGo Setup Builder ships in the installer (operator 2026-12-12)**: `setupbuilder/` (this repo is now its home),
+  `ClearToGo.exe --setup-builder`, own Start menu shortcut (`cleartogo/shortcuts.py`), licensed with the ClearToGo key.
+  No network in it beyond ClearToGo's license check; no operator data in it (checked by `test_no_operator_data`).
 
 ## Working with the OM-A (Phase 2)
 - The operator has **no OM Part B**: all data must come from the OM-A. Where the OM-A says "refer to OM part B"

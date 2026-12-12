@@ -56,7 +56,7 @@ def _windows_taskbar_id() -> None:
             pass
 
 
-def windows_taskbar_icon(win) -> bool:
+def windows_taskbar_icon(win, values: list[tuple[int, str]] | None = None) -> bool:
     """Windows 11 shows a placeholder on the taskbar for an own app ID unless the window carries its relaunch
     properties (app ID, icon, start command, name) - operator 2026-12-04: 'fix this icon'. Set on the main window
     through its property store (shell32 SHGetPropertyStoreForWindow). Never raises; True if the icon was set."""
@@ -96,7 +96,7 @@ def windows_taskbar_icon(win) -> bool:
         fmt = guid("9F4C2855-9F79-4B39-A8D0-E1D42DE1D5F3")  # PKEY_AppUserModel_*
         ok = True
         try:
-            for pid, text in _relaunch_values():
+            for pid, text in (values or _relaunch_values()):
                 buf = ctypes.create_unicode_buffer(text)
                 pv = PROPVARIANT(31, 0, 0, 0, ctypes.cast(buf, ctypes.c_void_p), None)
                 ok &= set_value(store, ctypes.byref(PROPERTYKEY(fmt, pid)), ctypes.byref(pv)) == 0
@@ -223,6 +223,13 @@ def run(argv: list[str] | None = None) -> int:
         return 1
     windows_taskbar_icon(win)  # before show: the taskbar button is created with the right identity and icon
     win.show()
+    try:  # Start menu shortcut of the Setup Builder, if the install / update hook could not make it
+        from .. import shortcuts
+        from ..config import data_dir
+        from .. import __version__ as _ver
+        shortcuts.ensure(data_dir(), _ver)
+    except Exception:  # noqa: BLE001 - never stops ClearToGo
+        pass
     from .. import licensing
     if licensing.required():
         from ..config import data_dir
@@ -238,4 +245,50 @@ def run(argv: list[str] | None = None) -> int:
                                 + "Your data and settings were copied from the old installation:" + chr(10)
                                 + copied_from + chr(10) * 2 + "You can uninstall 'Dispatch Assistant' (Windows Settings > "
                                 "Apps) once ClearToGo works - your data stays in ClearToGo.")
+    return app.exec()
+
+
+SETUP_BUILDER_ARG = "--setup-builder"
+
+
+def setup_builder_relaunch() -> list[tuple[int, str]]:
+    """Taskbar identity of the Setup Builder window: its own ID, name and icon; installed: started again with
+    'ClearToGo.exe --setup-builder' (the Start menu shortcut, cleartogo/shortcuts.py)."""
+    from setupbuilder.app import APP_ID, ICON_FILE, TITLE
+    values = [(5, APP_ID), (4, TITLE), (3, f"{ICON_FILE},0")]
+    if getattr(sys, "frozen", False):
+        values.insert(1, (2, f'"{sys.executable}" {SETUP_BUILDER_ARG}'))
+    return values
+
+
+def run_setup_builder(argv: list[str] | None = None) -> int:
+    """ClearToGo Setup Builder in the installed program (operator 2026-12-12): every customer gets it, and it opens
+    only with a valid ClearToGo license key - the same check (key + key list) as ClearToGo. No other network use."""
+    from setupbuilder.app import APP_ID, MainWindow as BuilderWindow, prepare
+    if sys.platform == "win32":
+        try:
+            import ctypes
+            ctypes.windll.shell32.SetCurrentProcessExplicitAppUserModelID(APP_ID)
+        except (AttributeError, OSError):  # pragma: no cover
+            pass
+    QGuiApplication.setHighDpiScaleFactorRoundingPolicy(Qt.HighDpiScaleFactorRoundingPolicy.PassThrough)
+    app = QApplication.instance() or QApplication(argv if argv is not None else sys.argv)
+    app.setOrganizationName("ClearToGo")
+    app.setStyle("Fusion")
+    from setupbuilder.app import icon
+    app.setWindowIcon(icon())
+    apply_theme(app, saved_mode(), save=False)  # the license window in ClearToGo's look
+    sys.excepthook = _excepthook
+    if license_gate() is None:  # no valid license key and the user closed the license window
+        return 0
+    app.setStyleSheet("")  # the Setup Builder has its own (light) design
+    prepare(app)
+    try:
+        win = BuilderWindow()
+    except Exception as exc:  # noqa: BLE001 - say why instead of not appearing
+        _log_error("".join(traceback.format_exception(exc)))
+        QMessageBox.critical(None, "ClearToGo Setup Builder cannot start", f"{type(exc).__name__}: {exc}")
+        return 1
+    windows_taskbar_icon(win, setup_builder_relaunch())
+    win.show()
     return app.exec()

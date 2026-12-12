@@ -96,8 +96,29 @@ def self_test(out: str) -> int:
             keylist.download = saved
         return "listed / expired by server time / clock set back / revoked all handled"
 
+    def setup_builder():
+        """The ClearToGo Setup Builder (Start menu, 2026-12-12) is in the build with its icon."""
+        import os
+        os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+        from PySide6.QtWidgets import QApplication
+        from setupbuilder import app as sb
+        QApplication.instance() or QApplication([])
+        if not sb.ICON_FILE.is_file():
+            raise AssertionError(f"Setup Builder icon missing: {sb.ICON_FILE}")
+        if sb.icon().isNull():
+            raise AssertionError("Setup Builder icon does not load")
+        import tempfile
+        from openpyxl import Workbook, load_workbook
+        with tempfile.TemporaryDirectory() as d:
+            wb = Workbook()
+            wb.active["A1"] = "XAAA"
+            wb.save(os.path.join(d, "t.xlsx"))
+            if load_workbook(os.path.join(d, "t.xlsx")).active["A1"].value != "XAAA":
+                raise AssertionError("Excel sheet not read back")
+        return "Setup Builder, its icon and Excel (openpyxl) are in the build"
+
     for name, fn in (("pdf", pdf), ("license", license_check), ("database", database), ("no OM-A", oma_absent),
-                     ("key list", key_list), ("qt", qt)):
+                     ("key list", key_list), ("qt", qt), ("setup builder", setup_builder)):
         step(name, fn)
     lines.append("SELF-TEST OK" if ok else "SELF-TEST FAILED")
     with open(out, "w", encoding="utf-8") as f:
@@ -112,5 +133,7 @@ if __name__ == "__main__":
     done = setup_step(sys.argv[1:])  # steps of the setup wizard (ClearToGo-Setup.exe): no window
     if done is not None:
         raise SystemExit(done)
-    from cleartogo.ui.app import run
+    from cleartogo.ui.app import SETUP_BUILDER_ARG, run, run_setup_builder
+    if SETUP_BUILDER_ARG in sys.argv[1:]:  # Start menu 'ClearToGo Setup Builder' (cleartogo/shortcuts.py)
+        raise SystemExit(run_setup_builder())
     raise SystemExit(run())
