@@ -31,23 +31,43 @@ def test_icon_loads_in_qt():
     assert not ic.isNull() and ic.availableSizes()
 
 
-def test_start_menu_shortcut_starts_clearToGo_with_the_setup_builder_argument(tmp_path, monkeypatch):
-    monkeypatch.setenv("APPDATA", str(tmp_path))
-    monkeypatch.setattr(sys, "platform", "win32")
-    seen = {}
-
+def _fake_powershell(seen):
     def runner(cmd, env, **kw):
         seen.update(cmd=cmd, env=env)
         Path(env["CTG_LNK"]).write_bytes(b"lnk")
+        Path(env["CTG_MAIN_LNK"]).write_bytes(b"lnk")
+    return runner
 
-    assert shortcuts.create(runner) is True
+
+def test_start_menu_folder_holds_clearToGo_and_the_setup_builder(tmp_path, monkeypatch):
+    """Operator 2026-12-13: a 'ClearToGo' folder in the Start menu with both shortcuts."""
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(sys, "platform", "win32")
+    programs = tmp_path / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    programs.mkdir(parents=True)
+    (programs / "ClearToGo.lnk").write_bytes(b"velopack")  # Velopack's loose shortcut
+    (programs / "ClearToGo Setup Builder.lnk").write_bytes(b"1.0.72")  # 1.0.72's loose shortcut
+    seen = {}
+    assert shortcuts.create(_fake_powershell(seen)) is True
     env = seen["env"]
-    assert env["CTG_LNK"].endswith("ClearToGo Setup Builder.lnk")
+    assert Path(env["CTG_LNK"]) == programs / "ClearToGo" / "ClearToGo Setup Builder.lnk"
+    assert Path(env["CTG_MAIN_LNK"]) == programs / "ClearToGo" / "ClearToGo.lnk"
     assert env["CTG_TARGET"] == sys.executable and env["CTG_ARGS"] == ctg_app.SETUP_BUILDER_ARG
     assert env["CTG_ICON"].endswith("setup_builder.ico")
     assert sys.executable not in " ".join(seen["cmd"])  # paths only as environment values, never in the command
+    assert sorted(p.name for p in programs.iterdir()) == ["ClearToGo"]  # loose shortcuts gone
     shortcuts.remove()
-    assert not Path(env["CTG_LNK"]).exists()
+    assert not programs.joinpath("ClearToGo").exists()
+
+
+def test_loose_clearToGo_shortcut_kept_when_the_folder_could_not_be_made(tmp_path, monkeypatch):
+    monkeypatch.setenv("APPDATA", str(tmp_path))
+    monkeypatch.setattr(sys, "platform", "win32")
+    programs = tmp_path / "Microsoft" / "Windows" / "Start Menu" / "Programs"
+    programs.mkdir(parents=True)
+    (programs / "ClearToGo.lnk").write_bytes(b"velopack")
+    assert shortcuts.create(lambda *a, **k: None) is False  # PowerShell did nothing (e.g. blocked)
+    assert (programs / "ClearToGo.lnk").exists()  # ClearToGo can still be started
 
 
 def test_a_failing_shortcut_never_stops_the_program(tmp_path, monkeypatch):
@@ -115,6 +135,8 @@ def test_installed_shortcut_targets_the_real_exe(tmp_path, monkeypatch):
     seen = {}
     shortcuts.create(lambda cmd, env, **kw: seen.update(env=env))
     assert seen["env"]["CTG_TARGET"] == str(cur / "ClearToGo.exe") and seen["env"]["CTG_DIR"] == str(cur)
+    assert seen["env"]["CTG_MAIN_TARGET"] == str(tmp_path / "ClearToGo" / "ClearToGo.exe")  # Velopack's launcher
+    assert seen["env"]["CTG_MAIN_ICON"] == str(cur / "ClearToGo.exe")
 
 
 def test_a_new_version_repairs_an_existing_shortcut(tmp_path, monkeypatch):

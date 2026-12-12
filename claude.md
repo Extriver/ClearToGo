@@ -71,7 +71,8 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   `aircraft`), the home country (`OMA-2.3.7-01` `home_countries`). Examples use fictional values (XY123, ABC971).
   Every OM-A rule the engine reads is in `airport_engine.REQUIRED_OMA_RULES`: a missing one = UNKNOWN.
 - **ClearToGo Setup Builder ships in the installer (operator 2026-12-12)**: `setupbuilder/` (this repo is now its home),
-  `ClearToGo.exe --setup-builder`, own Start menu shortcut (`cleartogo/shortcuts.py`), licensed with the ClearToGo key.
+  `ClearToGo.exe --setup-builder`, Start menu folder 'ClearToGo' with both shortcuts (`cleartogo/shortcuts.py`;
+  the program path is `config.program_exe()` - never `sys.executable`, which Nuitka sets to a missing python.exe), licensed with the ClearToGo key.
   No network in it beyond ClearToGo's license check; no operator data in it (checked by `test_no_operator_data`).
 
 ## Working with the OM-A (Phase 2)

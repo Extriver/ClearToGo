@@ -871,8 +871,13 @@ See git history and `docs/ARCHITECTURE.md`.
   - The code (`setupbuilder/`, own icon `setupbuilder/setup_builder.ico`, generator `packaging/setup_builder_icon.py`)
     now lives in this repo. The separate private repo Extriver/ClearToGo-Setup-Builder is an older copy.
   - Started as `ClearToGo.exe --setup-builder` (`ui/app.py run_setup_builder`, `packaging/launcher.py`).
-  - Start menu shortcut 'ClearToGo Setup Builder' (`cleartogo/shortcuts.py`): made by the Velopack install / update
-    hooks (`online/app_update.py`), removed before uninstall; on a normal start it is made once per version if missing.
+  - Start menu folder 'ClearToGo' with 'ClearToGo' and 'ClearToGo Setup Builder' (operator 2026-12-13,
+    `cleartogo/shortcuts.py`): made by the Velopack install / update hooks (`online/app_update.py`) and once per version
+    at a normal start; removed before uninstall. Velopack's loose 'ClearToGo' shortcut is removed only once the folder
+    exists (ClearToGo can always be started).
+  - Fixed 2026-12-13: 1.0.72's shortcut pointed to '<current>\\python.exe' (Nuitka's sys.executable, which does not
+    exist). `config.program_exe()` finds ClearToGo.exe; also used by the taskbar relaunch command and the restart after
+    a backup import (which did not restart before).
   - Build: Nuitka includes `setupbuilder` + `openpyxl` (new requirement); the self-test checks the icon and an Excel
     round trip. `test_no_operator_data` scans `setupbuilder/` too. Airline projects stay in
     `%USERPROFILE%\ClearToGo-Setup-Builder\projects` on the customer's computer.
