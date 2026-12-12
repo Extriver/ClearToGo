@@ -30,6 +30,22 @@ def data_dir() -> Path:
     return path
 
 
+EXE_NAME = "ClearToGo.exe"  # packaging/build.ps1 --output-filename
+
+
+def program_exe() -> Path:
+    """The installed program's own exe. Nuitka (standalone) reports sys.executable as '<dist>\\python.exe', a file
+    that does not exist (found 2026-12-13: the Setup Builder shortcut pointed to it); the exe sits in the same
+    folder. Short (8.3) folder names are expanded. From the source: the Python interpreter."""
+    exe = Path(sys.executable)
+    if getattr(sys, "frozen", False):
+        for cand in (exe.parent / EXE_NAME, Path(sys.argv[0]) if sys.argv and sys.argv[0] else None):
+            if cand is not None and cand.suffix.lower() == ".exe" and cand.exists():
+                return Path(os.path.realpath(cand))
+        return exe.parent / EXE_NAME
+    return exe
+
+
 def database_path() -> Path:
     return data_dir() / "dispatch.db"
 

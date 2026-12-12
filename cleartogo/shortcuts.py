@@ -29,7 +29,8 @@ def link_path() -> Optional[Path]:
 
 def _target() -> Path:
     """Velopack keeps the program in '<install>\\current' across updates: a stable path for the shortcut."""
-    return Path(sys.executable)
+    from .config import program_exe
+    return program_exe()
 
 
 def _icon() -> Path:
@@ -78,8 +79,7 @@ def ensure(data: Path, version: str) -> None:
             return
     except OSError:
         pass
-    if not lnk.exists():
-        create()
+    create()  # new version: (re)make it - also repairs a shortcut of an older version that pointed to a wrong file
     try:
         mark.write_text(version, encoding="utf-8")
     except OSError:

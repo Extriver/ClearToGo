@@ -31,7 +31,8 @@ def taskbar_app_id() -> str:
 def _relaunch_values() -> list[tuple[int, str]]:
     """PKEY_AppUserModel_* values (pid, text) for the main window: ID, start command, name, icon."""
     if getattr(sys, "frozen", False):
-        exe = Path(sys.executable)
+        from ..config import program_exe
+        exe = program_exe()
         stub = exe.parent.parent / exe.name  # Velopack's launcher next to 'current': survives updates
         start = stub if stub.exists() else exe
         return [(5, INSTALLED_APP_ID), (2, f'"{start}"'), (4, APP_NAME), (3, f"{exe},0")]  # icon built into the exe
@@ -257,7 +258,8 @@ def setup_builder_relaunch() -> list[tuple[int, str]]:
     from setupbuilder.app import APP_ID, ICON_FILE, TITLE
     values = [(5, APP_ID), (4, TITLE), (3, f"{ICON_FILE},0")]
     if getattr(sys, "frozen", False):
-        values.insert(1, (2, f'"{sys.executable}" {SETUP_BUILDER_ARG}'))
+        from ..config import program_exe
+        values.insert(1, (2, f'"{program_exe()}" {SETUP_BUILDER_ARG}'))
     return values
 
 

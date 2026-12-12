@@ -344,7 +344,8 @@ class SettingsPage(QWidget):
 
     def _restart(self) -> None:
         args = [] if getattr(sys, "frozen", False) else ["-m", "cleartogo"]
-        exe = sys.executable
+        from ...config import program_exe
+        exe = str(program_exe())
         if not getattr(sys, "frozen", False) and exe.lower().endswith("python.exe"):
             exe = exe[:-len("python.exe")] + "pythonw.exe"
         QProcess.startDetached(exe, args)

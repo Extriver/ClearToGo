@@ -119,7 +119,7 @@ def _license(data: Path) -> list[str]:
 def report(data: Optional[Path] = None, db: Optional[Path] = None, now: Optional[datetime] = None) -> str:
     """The diagnostics text. Never raises."""
     from . import APP_NAME, __version__
-    from .config import data_dir, database_path
+    from .config import data_dir, database_path, program_exe
     data = Path(data) if data else data_dir()
     db = Path(db) if db else database_path()
     lines = [f"{APP_NAME} diagnostics - {(now or datetime.now(timezone.utc)):%Y-%m-%d %H:%M} UTC",
@@ -127,7 +127,7 @@ def report(data: Optional[Path] = None, db: Optional[Path] = None, now: Optional
              "== Program",
              f"Version: {__version__}",
              f"Installed: {'yes' if getattr(sys, 'frozen', False) else 'no (run from the source)'}",
-             f"Program: {Path(sys.executable).parent if getattr(sys, 'frozen', False) else Path(__file__).parent}",
+             f"Program: {program_exe().parent if getattr(sys, 'frozen', False) else Path(__file__).parent}",
              f"Data folder: {data}",
              f"Windows: {platform.platform()} ({platform.machine()})",
              f"Python: {platform.python_version()}"]
