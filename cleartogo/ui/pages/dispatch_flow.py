@@ -479,7 +479,18 @@ class DispatchFlowPage(QWidget):
         self.calc_btn.setObjectName("Primary")
         self.calc_btn.setToolTip("Calculate the flight with the data entered (opens the flight entry if empty).")
         self.calc_btn.clicked.connect(lambda: self.run() if self._has_flight() else self.open_drawer())
-        for b_ in (self.edit_btn, self.paste_btn, self.nat_btn, self.calc_btn):
+        # operator 2026-12-14: re-check with the latest TAFs / NOTAMs, and the airports on one time axis
+        self.recheck_btn = QPushButton("Re-check...")
+        self.recheck_btn.setToolTip("Paste the latest TAFs / NOTAMs / SNOWTAMs and see what changes for this flight "
+                                    "before you apply them.")
+        self.recheck_btn.clicked.connect(lambda: self.open_recheck())
+        self.timeline_btn = QPushButton("Timeline")
+        self.timeline_btn.setToolTip("Every airport on one UTC time axis: when the flight needs it, the TAF periods "
+                                     "and the NOTAMs, coloured by their effect.")
+        self.timeline_btn.clicked.connect(lambda: self.open_timeline())
+        for b_ in (self.recheck_btn, self.timeline_btn):
+            b_.setEnabled(False)
+        for b_ in (self.edit_btn, self.paste_btn, self.nat_btn, self.recheck_btn, self.timeline_btn, self.calc_btn):
             hl.addWidget(b_, 0, Qt.AlignmentFlag.AlignTop)
         root.addWidget(head)
 
@@ -916,6 +927,40 @@ class DispatchFlowPage(QWidget):
         clr = QPushButton("Clear NOTAMs")
         clr.clicked.connect(self.notam_box.clear)
         v4.addLayout(self._hl(imp, clr))
+        # runway condition (operator 2026-12-14): SNOWTAMs pasted above are read; a code can also be entered
+        v4.addWidget(QLabel("Runway condition (RWYCC)"))
+        self.snowtam_lbl = QLabel("")
+        self.snowtam_lbl.setWordWrap(True)
+        v4.addWidget(self.snowtam_lbl)
+        self.rwycc_icao = QLineEdit()
+        self.rwycc_icao.setPlaceholderText("ICAO")
+        self.rwycc_icao.setMaxLength(4)
+        self.rwycc_icao.setFixedWidth(80)
+        self.rwycc_rwy = QLineEdit()
+        self.rwycc_rwy.setPlaceholderText("RWY e.g. 09L")
+        self.rwycc_rwy.setMaxLength(3)
+        self.rwycc_rwy.setFixedWidth(110)
+        self.rwycc_codes = QLineEdit()
+        self.rwycc_codes.setPlaceholderText("RWYCC e.g. 5/5/4")
+        self.rwycc_codes.setFixedWidth(130)
+        self.rwycc_codes.returnPressed.connect(self._add_rwycc)
+        add_rc = QPushButton("+ Add")
+        add_rc.clicked.connect(self._add_rwycc)
+        v4.addWidget(self._add_row("Reported:", self.rwycc_icao, self.rwycc_rwy, self.rwycc_codes, add_rc, None))
+        self.rwycc_table = QTableWidget(0, 4)
+        self.rwycc_table.setHorizontalHeaderLabels(["Airport", "Runway", "RWYCC (thirds)", ""])
+        self.rwycc_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.rwycc_table.verticalHeader().setVisible(False)
+        self.rwycc_table.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        self.rwycc_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.rwycc_table.setToolTip("Runway condition codes you received (e.g. from ATIS or the airport). Used "
+                                    "instead of a SNOWTAM for that runway, and only when lower than the code "
+                                    "assumed from the weather (crosswind limits).")
+        self.rwycc_table.hide()
+        v4.addWidget(self.rwycc_table)
+        self.notam_box.textChanged.connect(self._show_snowtams)
+        self.wx.textChanged.connect(self._show_snowtams)
+        self._show_snowtams()
         fl.addWidget(g4)
         # 5 approaches
         g5 = QGroupBox("5  Approach per airport")
@@ -1355,6 +1400,77 @@ class DispatchFlowPage(QWidget):
         rm.ensurePolished()  # theme font and padding applied before measuring
         t.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
         t.setColumnWidth(4, max(rm.sizeHint().width(), rm.fontMetrics().horizontalAdvance("Remove") + 36) + 16)
+
+    # ------------------------------------------------------------------ runway condition (operator 2026-12-14)
+    def _rwycc_rows(self) -> list[list[str]]:
+        t = self.rwycc_table
+        return [[t.item(r, 0).text(), t.item(r, 1).text(), t.item(r, 2).text()] for r in range(t.rowCount())]
+
+    def _put_rwycc(self, icao: str, rwy: str, codes: str) -> None:
+        t = self.rwycc_table
+        for r in range(t.rowCount()):  # one entry per runway: the new one replaces it
+            if t.item(r, 0).text() == icao and t.item(r, 1).text() == rwy:
+                t.removeRow(r)
+                break
+        r = t.rowCount()
+        t.insertRow(r)
+        for col, val in enumerate((icao, rwy, codes)):
+            t.setItem(r, col, QTableWidgetItem(val))
+        rm = QPushButton("Remove")
+        rm.setStyleSheet("QPushButton { padding: 1px 12px; margin: 2px 6px; }")
+        rm.clicked.connect(lambda _=False, b=rm: self._rem_rwycc(b))
+        t.setCellWidget(r, 3, rm)
+        rm.ensurePolished()
+        t.horizontalHeader().setSectionResizeMode(3, QHeaderView.ResizeMode.Fixed)
+        t.setColumnWidth(3, max(rm.sizeHint().width(), rm.fontMetrics().horizontalAdvance("Remove") + 36) + 16)
+        t.verticalHeader().setDefaultSectionSize(max(t.verticalHeader().defaultSectionSize(),
+                                                     t.fontMetrics().height() + 18))
+        t.setVisible(True)
+        t.setFixedHeight(t.horizontalHeader().sizeHint().height() + t.rowCount() *
+                         t.verticalHeader().defaultSectionSize() + 2 * t.frameWidth() + 2)
+
+    def _add_rwycc(self) -> None:
+        from ...parsers.snowtam import parse_codes
+        icao = self.rwycc_icao.text().strip().upper()
+        rwy = self.rwycc_rwy.text().strip().upper()
+        codes = parse_codes(self.rwycc_codes.text())
+        if len(icao) != 4 or not re.fullmatch(r"(0[1-9]|[12]\d|3[0-6])[LCR]?", rwy) or codes is None:
+            QMessageBox.warning(self, "Runway condition", "Enter the airport (ICAO), the runway (e.g. 09L) and the "
+                                "RWYCC: one code 0-6 for the whole runway, or three codes for the thirds (5/5/4).")
+            return
+        self._put_rwycc(icao, rwy, "/".join(str(c) for c in codes))
+        for w in (self.rwycc_rwy, self.rwycc_codes):
+            w.clear()
+
+    def _rem_rwycc(self, button) -> None:
+        t = self.rwycc_table
+        for r in range(t.rowCount()):
+            if t.cellWidget(r, 3) is button:
+                t.removeRow(r)
+                break
+        t.setVisible(t.rowCount() > 0)
+        t.setFixedHeight(t.horizontalHeader().sizeHint().height() + t.rowCount() *
+                         t.verticalHeader().defaultSectionSize() + 2 * t.frameWidth() + 2)
+
+    def _runway_conditions(self) -> dict[str, dict[str, str]]:
+        out: dict[str, dict[str, str]] = {}
+        for icao, rwy, codes in self._rwycc_rows():
+            out.setdefault(icao, {})[rwy] = codes
+        return out
+
+    def _show_snowtams(self) -> None:
+        from ...parsers.snowtam import parse_snowtams
+        found = parse_snowtams(self.wx.toPlainText() + "\n\n" + self.notam_box.toPlainText())
+        if not found:
+            self.snowtam_lbl.setText(f"<span style='color:{pal('muted')};'>SNOWTAMs pasted above are read "
+                                     "automatically. You can also enter a reported code below.</span>")
+            return
+        items = []
+        for t in found:
+            rw = ", ".join(f"RWY {r.runway} {r.codes_text}" for r in t.runways) or "runway condition not read"
+            items.append(f"<b>{escape(t.location or '?')}</b> SNOWTAM {escape(t.number)}: {escape(rw)}")
+        self.snowtam_lbl.setText(f"<span style='color:{pal('muted')};'>SNOWTAMs found:</span> " + " &middot; "
+                                 .join(items))
 
     def _add_alt(self) -> None:
         c = self.alt_in.text().strip().upper()
@@ -1835,19 +1951,33 @@ class DispatchFlowPage(QWidget):
                     edto=bool(edto_alts), edto_alternates=edto_alts, edto_alternate_windows=windows,
                     edto_alternate_minutes={k: v for k, v in self._edto_minutes().items() if k in edto_alts},
                     enroute_alternates=enr_alts, enroute_alternate_windows=enr_windows,
-                    planned_approaches=planned, forecast_only=True)
+                    planned_approaches=planned, forecast_only=True,
+                    runway_conditions=self._runway_conditions())
         if len(fl.departure) != 4 or len(fl.destination) != 4:
             problems.insert(0, "Enter departure and destination (ICAO).")
         return fl, problems
 
-    def build_inputs(self, fl: Flight) -> dict[str, AirportDataInput]:
+    def build_inputs(self, fl: Flight, wx_text: Optional[str] = None,
+                     notam_text: Optional[str] = None) -> dict[str, AirportDataInput]:
+        """Per-airport data from the TAF and NOTAM boxes (or the texts given, Re-check)."""
+        wx_text = self.wx.toPlainText() if wx_text is None else wx_text
+        notam_text = self.notam_box.toPlainText() if notam_text is None else notam_text
         from ...parsers.briefing import split_briefing
         codes = list(dict.fromkeys([fl.departure, fl.destination] + fl.alternates + fl.edto_alternates
                                    + fl.enroute_alternates))
         now = datetime.now(UTC)
-        wx = split_briefing(self.wx.toPlainText(), codes, now)  # TAF box (+ runway lines)
-        nt = split_briefing(self.notam_box.toPlainText(), codes, now)  # NOTAM box
-        nil = self.notam_box.toPlainText().strip().upper() in ("NIL", "NIL NOTAM", "NO NOTAM", "NONE")
+        from ...parsers.snowtam import parse_snowtam, strip_snowtams
+        # SNOWTAMs (either box) are runway condition reports, never NOTAMs (operator 2026-12-14)
+        wx_text, sw1 = strip_snowtams(wx_text)
+        nt_text, sw2 = strip_snowtams(notam_text)
+        snow: dict[str, list[str]] = {}
+        for b in dict.fromkeys(sw1 + sw2):
+            loc = parse_snowtam(b, now).location
+            if loc in codes:
+                snow.setdefault(loc, []).append(b)
+        wx = split_briefing(wx_text, codes, now)  # TAF box (+ runway lines)
+        nt = split_briefing(nt_text, codes, now)  # NOTAM box
+        nil = notam_text.strip().upper() in ("NIL", "NIL NOTAM", "NO NOTAM", "NONE")
         out = {}
         for c in codes:
             w, n = wx.per_airport.get(c, {}), nt.per_airport.get(c, {})
@@ -1859,9 +1989,10 @@ class DispatchFlowPage(QWidget):
                 seen.setdefault(" ".join(chunk.split()), chunk)
             notams = "\n\n".join(seen.values()) or ("NIL" if nil else "")
             taf = w.get("taf", "")
-            if taf or notams or w.get("runways"):
+            if taf or notams or w.get("runways") or snow.get(c):
                 out[c] = AirportDataInput(c, metar_raw="", taf_raw=taf,  # TAF only - METARs ignored
-                                          notam_raw=notams, runways_raw=w.get("runways", ""), entered_at=now)
+                                          notam_raw=notams, runways_raw=w.get("runways", ""), entered_at=now,
+                                          snowtam_raw="\n\n".join(snow.get(c, [])))
         return out
 
     def run(self) -> None:
@@ -1887,6 +2018,7 @@ class DispatchFlowPage(QWidget):
         inputs = self.build_inputs(fl)
         fa = assess_flight(fl, repo.get_airport, aircraft, inputs, repo.load_ruleset())
         self.last = fa
+        self._last_inputs = inputs  # the data of this result (What would make it valid / Re-check)
         self.rows = flow_summary(fa, self._ack_sets())
         self._show_rows()
         self.close_drawer()
@@ -1928,6 +2060,7 @@ class DispatchFlowPage(QWidget):
             "briefing": self.wx.toPlainText(), "notams": self.notam_box.toPlainText(),
             "afp": self.afp.toPlainText(),
             "acks": {k: dict(v) for k, v in self.acks.items() if v},
+            "rwycc": self._rwycc_rows(),
             "approaches": {self.ap_table.item(r, 0).text() + self.ap_table.item(r, 1).text():
                            self.ap_table.cellWidget(r, 2).currentData() for r in range(self.ap_table.rowCount())},
         }
@@ -1980,6 +2113,8 @@ class DispatchFlowPage(QWidget):
             self.edto_table.insertRow(r)
             self._put_edto_row(r, icao, kind, frm, to)
         self.edto_table.blockSignals(False)
+        for icao, rwy, codes in st.get("rwycc") or []:
+            self._put_rwycc(icao, rwy, codes)
         self.wx.setPlainText(st.get("briefing", ""))
         self.notam_box.setPlainText(st.get("notams", ""))
         self.afp.setPlainText(st.get("afp", ""))  # the pasted ATC flight plan stays with the flight
@@ -2291,6 +2426,9 @@ class DispatchFlowPage(QWidget):
         self.dispatcher.setText(DEFAULT_DISPATCHER)  # every new flight: the dispatcher enters the name (2026-12-13)
         self.alt_list.clear()
         self.edto_table.setRowCount(0)
+        self.rwycc_table.setRowCount(0)
+        self.rwycc_table.hide()
+        self.rwycc_icao.clear()
         self.ap_table.setRowCount(0)
         self._fit_lists()
         fresh_std, fresh_sta = _dt_edit(10), _dt_edit(14)
@@ -2382,6 +2520,9 @@ class DispatchFlowPage(QWidget):
         self.split.setSizes([h + 66, max(260, total - h - 66)])
 
     def _empty_state(self) -> None:
+        for b_ in (getattr(self, "recheck_btn", None), getattr(self, "timeline_btn", None)):
+            if b_ is not None:
+                b_.setEnabled(False)
         self._clear_strip()
         lab = QLabel("No flight calculated yet. Press <b>Edit flight</b>, enter the flight, paste the briefing "
                      "and press Calculate - or reopen a saved flight on the left.")
@@ -2433,6 +2574,8 @@ class DispatchFlowPage(QWidget):
             self.cards.append(card)
         self.strip_lay.addStretch(1)
         self.timeline.set_rows(self.rows, fl.etd if fl else None, fl.eta if fl else None)
+        for b_ in (self.recheck_btn, self.timeline_btn):
+            b_.setEnabled(self.last is not None)
         self._fit_table()
         if self.rows:
             # open on the most serious problem: not suitable, then insufficient data, else the first airport
@@ -2497,9 +2640,15 @@ class DispatchFlowPage(QWidget):
             return
         m = QMenu(self.flight_list)
         m.addAction("Open").triggered.connect(lambda: self._open_listed(it))
+        m.addAction("Re-check...").triggered.connect(lambda: self.recheck_listed(it))
         m.addSeparator()
         m.addAction("Delete flight...").triggered.connect(lambda: self.delete_listed(it))
         m.exec(self.flight_list.viewport().mapToGlobal(pos))
+
+    def recheck_listed(self, it):
+        """Flights list: open the flight (recalculated with its saved data) and the Re-check window."""
+        self._open_listed(it)
+        return self.open_recheck() if self.last is not None else None
 
     def delete_listed(self, it, confirm: bool = True) -> bool:
         """Delete a saved flight (after a confirmation). The open flight stays on screen but becomes unsaved."""
@@ -2699,6 +2848,8 @@ class DispatchFlowPage(QWidget):
         head = escape(flow_headline(row) or "")
         text = "open Checks \u25b8" if head.endswith("to check") else f"{n} item(s) - open Checks \u25b8"
         link = f"<a href='checks' style='color:{pal('accent')};'>{text}</a>"
+        if row.status != Status.VALID and row.assessment is not None:
+            link += f" &nbsp; <a href='whatif' style='color:{pal('accent')};'>What would make it valid? \u25b8</a>"
         self.d_action.setText(f"<b>{head}</b> &nbsp; {link}" if head else link)
         self.d_action.show()
 
@@ -2730,6 +2881,8 @@ class DispatchFlowPage(QWidget):
         from ..notam_decoder import NotamDecoderDialog
         a = row.assessment
         raws = [r.get("raw", "") for r in (a.notam_items if a else []) if r.get("raw")]
+        if a is not None and a.flags.get("snowtam_raw"):
+            raws.append(a.flags["snowtam_raw"])  # SNOWTAMs in the same window (operator 2026-12-14)
         if not raws:
             return
         repo = self.services.repo
@@ -2752,6 +2905,9 @@ class DispatchFlowPage(QWidget):
         if row is None or ":" not in txt:
             return
         kind, _, k = txt.partition(":")
+        if kind == "whatif":
+            self.open_whatif()
+            return
         if kind == "gonotam":
             from urllib.parse import unquote
             self.show_notam(unquote(k))
@@ -2779,8 +2935,115 @@ class DispatchFlowPage(QWidget):
         self._save_flow()
 
     def _toggle_action(self, _link: str = "") -> None:
-        """Link in the coloured box: show the Checks tab."""
+        """Link in the coloured box: show the Checks tab (or 'What would make it valid')."""
+        if _link == "whatif":
+            self.open_whatif()
+            return
         self.info_tabs.setCurrentWidget(self.checks_view)
+
+    # ------------------------------------------------------------------ what if / timeline / re-check (2026-12-14)
+    def _runner(self, inputs: dict, now: Optional[datetime] = None):
+        """The engine with this flight's aircraft and rules: flight -> FlightAssessment (same inputs, same time)."""
+        from ...engine import assess_flight
+        repo = self.services.repo
+        aircraft = repo.get_aircraft(self.last.flight.aircraft_type)
+        rules = repo.load_ruleset()
+        when = now or self.last.generated_at
+        return lambda f: assess_flight(f, repo.get_airport, aircraft, inputs, rules, now=when)
+
+    def open_whatif(self):
+        """'What would make it valid' for the selected airport (engine/whatif.py)."""
+        from ...engine.whatif import what_if
+        from ..whatif_dialog import WhatIfDialog
+        if self.last is None or not (0 <= self.sel < len(self.rows)):
+            return None
+        row = self.rows[self.sel]
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            w = what_if(self.last, row.icao, row.role, self._runner(getattr(self, "_last_inputs", {})),
+                        self._ack_sets())
+        finally:
+            QApplication.restoreOverrideCursor()
+        if w is None:
+            return None
+        name = row.assessment.airport_name if row.assessment else ""
+        dlg = WhatIfDialog(w, self, name=name, window=f"window {row.window}", suggest=self.find_replacement)
+        self._whatif_dialog = dlg
+        dlg.show()
+        return dlg
+
+    def open_timeline(self):
+        from ...engine.timeline import build
+        from ..timeline_dialog import TimelineDialog
+        if self.last is None:
+            return None
+        tl = build(self.last, self._ack_sets())
+        if tl is None:
+            QMessageBox.information(self, "Timeline", "No airport has a time window (ETD / ETA missing).")
+            return None
+        fl = self.last.flight
+        dlg = TimelineDialog(tl, f"Timeline \u2013 {fl.flight_number}  {fl.departure} \u2192 {fl.destination}", self)
+        self._timeline_dialog = dlg
+        dlg.show()
+        return dlg
+
+    def _recheck_texts(self, text: str) -> tuple[str, str]:
+        """The pasted text split into what goes to the TAF box and to the NOTAM box (this flight's airports)."""
+        from ...parsers.briefing import split_briefing
+        from ...parsers.snowtam import strip_snowtams
+        fl = self.last.flight
+        codes = list(dict.fromkeys([fl.departure, fl.destination] + fl.alternates + fl.edto_alternates
+                                   + fl.enroute_alternates))
+        rest, snow = strip_snowtams(text)
+        b = split_briefing(rest, codes, datetime.now(UTC))
+        tafs = [v["taf"] for c, v in b.per_airport.items() if v.get("taf")]
+        notams = [v["notam"] for c, v in b.per_airport.items() if v.get("notam")] + snow
+        return "\n\n".join(tafs), "\n\n".join(notams)
+
+    def recheck_compare(self, text: str) -> str:
+        from ...engine.flow import flow_summary
+        from ...engine.recheck import compare
+        from ..recheck_dialog import recheck_html
+        now = datetime.now(UTC)
+        before_in = self.build_inputs(self.last.flight)
+        after_in = self.build_inputs(self.last.flight, *self._recheck_boxes(text))
+        before = flow_summary(self._runner(before_in, now)(self.last.flight), self._ack_sets())
+        after = flow_summary(self._runner(after_in, now)(self.last.flight), self._ack_sets())
+        rc = compare(before, after, before_in, after_in, now)
+        self._recheck = rc  # for tests
+        vb, va = verdict(before), verdict(after)
+        return recheck_html(rc, (vb[0], vb[1]), (va[0], va[1]))
+
+    def _recheck_boxes(self, text: str) -> tuple[str, str]:
+        """TAF box and NOTAM box with the new text added - the same for the comparison and for Apply. A NOTAM box
+        that said NIL no longer does once NOTAMs are added (airports without new NOTAMs then show 'NOTAMs not
+        provided' - the comparison shows it before anything is applied)."""
+        from ...engine.recheck import merged_text
+        add_wx, add_nt = self._recheck_texts(text)
+        nt = self.notam_box.toPlainText()
+        if add_nt and nt.strip().upper() in ("NIL", "NIL NOTAM", "NO NOTAM", "NONE"):
+            nt = ""
+        return merged_text(self.wx.toPlainText(), add_wx), merged_text(nt, add_nt)
+
+    def recheck_apply(self, text: str) -> None:
+        wx, nt = self._recheck_boxes(text)
+        self.wx.setPlainText(wx)
+        self.notam_box.setPlainText(nt)
+        self.run()
+
+    def open_recheck(self):
+        from ..recheck_dialog import RecheckDialog
+        if self.last is None:
+            return None
+        fl = self.last.flight
+        title = (f"<span style='font-size:12pt; font-weight:600;'>Re-check before departure</span>&nbsp;&nbsp;"
+                 f"<span style='color:{pal('muted')};'>{escape(fl.flight_number)} \u00b7 {escape(fl.departure)} "
+                 f"\u2192 {escape(fl.destination)} \u00b7 calculated {self.last.generated_at:%d %b %H:%MZ}"
+                 + (f" by {escape(fl.dispatcher_name)}" if fl.dispatcher_name else "") + "</span>")
+        dlg = RecheckDialog(title, self.recheck_compare, self.recheck_apply, self)
+        self._recheck_dialog = dlg
+        dlg.show()
+        return dlg
 
     def _fill_info_tabs(self, row) -> None:
         from ...engine.notam_view import relevant_notams
@@ -2799,6 +3062,10 @@ class DispatchFlowPage(QWidget):
         self.info_tabs.setTabText(2, f"Checks ({len(why) + len(cond)})")
         self._checks_row = row
         html = []
+        if row.status != Status.VALID and row.assessment is not None:
+            html.append(f"<p><a href='whatif:1' style='color:{pal('accent')}; text-decoration:none;'>"
+                        "<b>&#9656; What would make it valid?</b></a> <span style='color:" + pal("muted") +
+                        ";'>- later departure, another approach, another airport (same engine)</span></p>")
         if why:
             html.append(f"<h3 style='color:{pal('invalid') if row.status == Status.INVALID else pal('unknown')};'>"
                         "Why (cannot be ticked - fix the data)</h3><ul>" + "".join(f"<li>{x}</li>" for x in why)

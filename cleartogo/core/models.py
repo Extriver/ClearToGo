@@ -346,6 +346,8 @@ class Flight:
     planned_approaches: dict[str, dict] = field(default_factory=dict)
     # Dispatch Flow (operator 2026-11-17): planning on the TAF only - METARs are not used or required
     forecast_only: bool = False
+    # runway condition codes entered by the dispatcher (operator 2026-12-14): {ICAO: {runway: "5/5/4"}}
+    runway_conditions: dict[str, dict[str, str]] = field(default_factory=dict)
 
     @property
     def commander_inexperienced(self) -> Optional[bool]:
@@ -372,6 +374,7 @@ class AirportDataInput:
     taf_raw: str = ""
     notam_raw: str = ""
     runways_raw: str = ""  # runway line of the pasted company briefing, e.g. "08/26  11052 15/33  9584" (ft)
+    snowtam_raw: str = ""  # SNOWTAMs of the airport (runway condition codes, operator 2026-12-14)
     source: str = "Manual entry (dispatcher)"
     entered_at: datetime = field(default_factory=utcnow)
     is_demo: bool = False

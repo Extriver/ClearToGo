@@ -205,14 +205,39 @@ def _notam_rows(entries: list, edge: str, show_why: bool, highlight: str = "", d
     return "<table width='100%' cellspacing='0' cellpadding='4' border='0'>" + "".join(rows) + "</table>"
 
 
+def rwycc_section(a: AirportAssessment, decode: bool = False) -> str:
+    """Reported runway condition codes (SNOWTAM / dispatcher, operator 2026-12-14)."""
+    from ..parsers.snowtam import RWYCC_TERM
+    rep = a.flags.get("rwycc") or {}
+    if not rep:
+        return ""
+    seen, rows = set(), []
+    for d, v in sorted(rep.items()):
+        if v["runway"] in seen:
+            continue
+        seen.add(v["runway"])
+        low = v["rwycc"]
+        col = "var(--invalid)" if low <= 2 else "var(--cond)" if low <= 4 else "var(--text)"
+        num = v["source"].split()[1] if v["source"].startswith("SNOWTAM ") else ""
+        link = (f" &nbsp;<a href='decode:SNOWTAM%20{escape(num)}' style='color:var(--accent); text-decoration:none;'>"
+                "Decode &#9656;</a>" if decode and num else "")
+        rows.append(f"<tr><td><b>RWY {escape(v['runway'])}</b></td><td style='color:{col};'><b>{escape(v['codes'])}"
+                    f"</b> (lowest {low} - {RWYCC_TERM.get(low, '?')})</td><td style='color:var(--muted);'>"
+                    f"{escape(v['source'])}{link}</td></tr>")
+    return ("<h3>Runway condition <span style='font-size:small; color:var(--muted);'>RWYCC reported - used only "
+            "when lower than the code assumed from the weather</span></h3>"
+            "<table cellspacing='0' cellpadding='3'>" + "".join(rows) + "</table>")
+
+
 def notam_section(a: AirportAssessment, highlight: str = "", decode: bool = False) -> str:
     """NOTAMs under the TAF: first those needing a manual review (full text, why), then the other NOTAMs relevant
     for dispatch in the airport's window (closures, runways, approaches, equipment, RFF, fuel)."""
     from ..engine.notam_view import relevant_notams
     v = relevant_notams(a)
+    rc = rwycc_section(a, decode)
     if v is None:
-        return "<h3>NOTAMs</h3><p style='color:var(--muted);'>No NOTAMs provided for this airport.</p>"
-    parts = []
+        return rc + "<h3>NOTAMs</h3><p style='color:var(--muted);'>No NOTAMs provided for this airport.</p>"
+    parts = [rc]
     if v["review"]:
         parts.append(f"<h3 style='color:var(--review);'>NOTAMs to review ({len(v['review'])}) "
                      "<span style='font-size:small; color:var(--muted);'>in force during the window, no automatic "

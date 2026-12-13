@@ -893,6 +893,29 @@ See git history and `docs/ARCHITECTURE.md`.
   briefing-style titles ('ILS RWY 12 unserviceable', 'RWY 09/27 closed'); status chips (IN FORCE / NOT ACTIVE NOW /
   STARTS IN ... / ENDED / CANCELLATION); detail pane = header, title, summary, Validity, Details (one-row Q-line),
   original NOTAM card.
+- **Dispatch aids (operator 2026-12-14, mock-ups approved).** Every answer is the SAME engine run again; nothing
+  changes the flight until the dispatcher applies it.
+  - *Re-check before departure* (`engine/recheck.py`, `ui/recheck_dialog.py`; 'Re-check...' in the Dispatch Flow
+    header and on a saved flight's right-click menu): the latest TAFs / NOTAMs / SNOWTAMs are ADDED to the flight's
+    boxes (the engine uses the latest TAF and applies NOTAMR / NOTAMC), both results are calculated now and compared
+    per airport (worse / better / unchanged, the new NOTAM or TAF first as the cause). 'Apply' writes the same text
+    to the boxes and recalculates. A NOTAM box that said NIL loses it once NOTAMs are added (shown in the comparison).
+  - *What would make it valid* (`engine/whatif.py`, `ui/whatif_dialog.py`; link in the result box and the Checks tab):
+    required vs worst forecast and the shortfall; the smallest departure delay (30-min steps, 12 h, every window
+    moved) that improves the airport, with the other airports that change; the other planning options already
+    evaluated by the weather check (`flags['option_results']`); approaches not usable; 'Suggest airports...' for
+    alternates / EDTO / 60-min airports.
+  - *Timeline* (`engine/timeline.py`, `ui/timeline_dialog.py`): every airport on one UTC axis - the window, the TAF
+    periods coloured by the weather check's own comparison with the minima used (`flags['taf_timeline']`) and the
+    NOTAMs with an effect (D) schedules drawn per day). Display only.
+  - *SNOWTAM / RWYCC* (`parsers/snowtam.py`): ICAO GRF SNOWTAMs (line and lettered formats) in either box are read
+    per airport (`AirportDataInput.snowtam_raw`), never as NOTAMs; shown in the decoder (RWYCC per third with the ICAO
+    RCAM braking-action words) and in the NOTAMs tab. The dispatcher can also enter a reported RWYCC per runway
+    (step 5, saved with the flight, `Flight.runway_conditions`; used instead of the SNOWTAM for that runway). The wind
+    check uses a reported code only when it is LOWER than the code assumed from the weather (5 with precipitation,
+    else 6): crosswind limit from the OM-A table for that code (both runway ends); a code the table marks not
+    authorised = runway not usable; a runway judged on a reported code is at most CONDITIONAL (verify at the time of
+    use). No new OM-A value; no new required rule.
 - **Dispatcher name required (operator 2026-12-13).** Dispatch Flow, Flight step, under Captain: red until typed;
   Calculate refuses without it (like the captain, Q37); every new flight starts empty; saved with the flight
   (`flow_state["dispatcher"]`, `Flight.dispatcher_name`), shown in the flight header and the report. Flights saved

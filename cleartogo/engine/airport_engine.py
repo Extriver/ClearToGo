@@ -2,6 +2,8 @@
 
 from __future__ import annotations
 
+import re
+
 from dataclasses import replace
 from datetime import datetime
 from typing import Optional
@@ -195,6 +197,14 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
                 operator_relevance=_opr_notam(rules))
         except Exception as exc:
             failures.append(internal_error_check("NOTAM analysis", exc))
+    try:
+        ctx.reported_rwycc = reported_rwycc(flight, icao, data, now)
+        if ctx.reported_rwycc:
+            ctx.flags["rwycc"] = dict(ctx.reported_rwycc)
+        if data and data.snowtam_raw.strip():
+            ctx.flags["snowtam_raw"] = data.snowtam_raw.strip()
+    except Exception as exc:
+        failures.append(internal_error_check("runway condition reports", exc))
     if forced:
         ctx.flags["forced_approach"] = forced
     try:
@@ -272,6 +282,34 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
                "country": ctx.airport.country if ctx.airport else "",
                "region": ctx.airport.region if ctx.airport else ""},
     )
+
+
+def reported_rwycc(flight: Flight, icao: str, data: Optional[AirportDataInput], now: datetime) -> dict:
+    """Runway condition codes reported for the airport: SNOWTAM (latest assessment per runway) and the dispatcher's
+    entry (Dispatch Flow, used instead of the SNOWTAM for that runway). Applied to both ends of the runway."""
+    from ..parsers.snowtam import parse_codes, parse_snowtams, reciprocal
+    out: dict[str, dict] = {}
+
+    def put(rwy: str, codes, src: str, when) -> None:
+        for d in {rwy, reciprocal(rwy)} if re.match(r"^\d{2}", rwy) else {rwy}:
+            prev = out.get(d)
+            if prev is None or (when or now) >= (prev.get("_when") or now):
+                out[d] = {"rwycc": min(codes), "codes": "/".join(str(c) for c in codes), "source": src,
+                          "_when": when, "runway": rwy}
+    if data and data.snowtam_raw.strip():
+        for t in parse_snowtams(data.snowtam_raw, now):
+            for r in t.runways:
+                put(r.runway, r.codes, f"SNOWTAM {t.number} {t.location} assessed "
+                    + (f"{r.assessed_at:%d %H:%MZ}" if r.assessed_at else "(time not read)"), r.assessed_at)
+    for rwy, txt in ((flight.runway_conditions or {}).get(icao) or {}).items():
+        codes = parse_codes(txt)
+        if codes and re.match(r"^\d{2}[LCR]?$", rwy):
+            for d in (rwy, reciprocal(rwy)):
+                out[d] = {"rwycc": min(codes), "codes": "/".join(str(c) for c in codes),
+                          "source": "entered by the dispatcher", "_when": None, "runway": rwy}
+    for v in out.values():
+        v.pop("_when", None)
+    return out
 
 
 def _opr_notam(rules: RuleSet) -> Optional[dict]:

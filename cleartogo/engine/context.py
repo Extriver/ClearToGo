@@ -43,6 +43,9 @@ class AirportContext:
     available_approaches: list[Approach] = field(default_factory=list)
     runway_rows: list[dict] = field(default_factory=list)
     approach_rows: list[dict] = field(default_factory=list)
+    # reported runway condition codes (SNOWTAM / dispatcher): runway -> {"rwycc": lowest, "codes": "5/5/4",
+    # "source": text} - both ends of the runway (operator 2026-12-14)
+    reported_rwycc: dict = field(default_factory=dict)
 
     @property
     def has_window(self) -> bool:

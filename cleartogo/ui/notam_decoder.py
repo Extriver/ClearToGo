@@ -141,6 +141,49 @@ def _list_html(d: Decoded) -> str:
             f"{dot}{escape(title)}</div>")
 
 
+def snowtam_html(t) -> str:
+    """A SNOWTAM decoded (operator 2026-12-14): the runway condition codes per third in words, as received below."""
+    from ..parsers.snowtam import RWYCC_TERM, decode_lines
+    low = min((r.lowest for r in t.runways), default=None)
+    tone = ("invalid", "invalid_bg") if low is not None and low <= 2 else (
+        ("cond", "cond_bg") if low is not None and low <= 4 else ("muted", "unknown_bg"))
+    head = ("<table width='100%' cellspacing='0' cellpadding='0'><tr>"
+            f"<td><span style='font-size:13pt; font-weight:bold;'>SNOWTAM {escape(t.number or '')}</span>&nbsp;&nbsp;"
+            f"{_chip('RUNWAY CONDITION', 'muted', 'unknown_bg')}<br><span style='color:var(--muted);'>"
+            f"{escape(t.location or '-')}</span></td><td align='right' valign='top'>"
+            + (_chip(f'LOWEST RWYCC {low} - {RWYCC_TERM[low].upper()}', *tone) if low is not None else "")
+            + "</td></tr></table>")
+    title = ", ".join(f"RWY {r.runway} {r.codes_text}" for r in t.runways) or "Runway condition not read"
+    parts = [f"<a name='notam-SNOWTAM {escape(t.number)}'></a>", head,
+             f"<p style='margin-top:12px; margin-bottom:10px; font-size:16pt; font-weight:600;'>{escape(title)}</p>"]
+    for r in t.runways:
+        parts.append(_section(f"Runway {r.runway}"))
+        parts.append(_grid([(k, escape(v)) for k, v in decode_lines(r)]))
+    if t.remarks:
+        parts += [_section("Situational awareness (as written)"), f"<p>{escape(t.remarks)}</p>"]
+    if t.problems:
+        parts.append("<p style='margin-top:8px; color:var(--review); font-weight:bold;'>Not read - check the original: "
+                     + escape("; ".join(t.problems)) + "</p>")
+    parts += [_section("Original SNOWTAM (as received)"),
+              "<table width='100%' cellspacing='0' cellpadding='10' style='background-color:var(--panel2); "
+              "border:1px solid var(--border);'><tr><td style='font-family:Consolas,monospace; font-size:9pt; "
+              f"white-space:pre-wrap;'>{escape(t.raw)}</td></tr></table>",
+              "<p style='margin-top:14px; color:var(--muted); font-size:8pt;'>RWYCC words: ICAO runway condition "
+              "assessment matrix. ClearToGo uses a reported code only when it is lower than the code assumed from "
+              "the weather (crosswind limits, OM-A table).</p>"]
+    return "".join(parts)
+
+
+def _snowtam_list_html(t) -> str:
+    low = min((r.lowest for r in t.runways), default=None)
+    col = "var(--invalid)" if low is not None and low <= 2 else "var(--text)"
+    rw = ", ".join(f"{r.runway} {r.codes_text}" for r in t.runways) or "not read"
+    return ("<table width='100%' cellspacing='0' cellpadding='0'><tr>"
+            f"<td><b>SNOWTAM {escape(t.number)}</b>&nbsp;&nbsp;<span style='color:var(--muted);'>{escape(t.location)}"
+            f"</span></td><td align='right'>{_chip('RWYCC', 'accent', 'accent_soft')}</td></tr></table>"
+            f"<div style='margin-top:3px; color:{col};'>RWY {escape(rw)}</div>")
+
+
 class NotamDecoderDialog(QDialog):
     """NOTAMs listed on the left (closures in red); the selected one on the right: as received, then in plain
     language (operator 2026-12-13: list + detail)."""
@@ -152,12 +195,17 @@ class NotamDecoderDialog(QDialog):
         self.setWindowTitle(title)
         self.resize(1150, 720)
         now = now or datetime.now(timezone.utc)
-        self.decoded = [decode(n, now, airport_name) for n in parse_notams(raw_text)]
+        from ..parsers.snowtam import parse_snowtams, strip_snowtams
+        notam_text, blocks = strip_snowtams(raw_text)
+        self.decoded = [decode(n, now, airport_name) for n in parse_notams(notam_text)]
+        self.snowtams = parse_snowtams("\n\n".join(blocks), now)  # SNOWTAMs after the NOTAMs (2026-12-14)
         lay = QVBoxLayout(self)
         lay.setContentsMargins(14, 14, 14, 10)
         head = QLabel(f"<span style='font-size:12pt; font-weight:600;'>{escape(title)}</span>&nbsp;&nbsp;"
                       f"<span style='color:{pal('muted')};'>{len(self.decoded)} NOTAM"
                       f"{'' if len(self.decoded) == 1 else 's'}"
+                      + (f" \u00b7 {len(self.snowtams)} SNOWTAM{'' if len(self.snowtams) == 1 else 's'}"
+                         if self.snowtams else "")
                       + (f" \u00b7 <span style='color:{pal('invalid')};'>{sum(map(is_closure, self.decoded))} "
                          f"closure{'' if sum(map(is_closure, self.decoded)) == 1 else 's'}</span>"
                          if any(map(is_closure, self.decoded)) else "") + "</span>")
@@ -186,15 +234,27 @@ class NotamDecoderDialog(QDialog):
             it.setSizeHint(lbl.sizeHint())
             self.list.addItem(it)
             self.list.setItemWidget(it, lbl)
+        for t in self.snowtams:
+            it = QListWidgetItem()
+            it.setData(Qt.ItemDataRole.UserRole, f"SNOWTAM {t.number} {t.location}")
+            lbl = QLabel(resolve(_snowtam_list_html(t)))
+            lbl.setTextFormat(Qt.TextFormat.RichText)
+            lbl.setContentsMargins(10, 8, 10, 8)
+            lbl.setStyleSheet("background:transparent;")
+            lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            it.setSizeHint(lbl.sizeHint())
+            self.list.addItem(it)
+            self.list.setItemWidget(it, lbl)
         self.list.currentRowChanged.connect(self._show)
         split.addWidget(self.list)
         split.addWidget(self.view)
         split.setSizes([340, 810])
         lay.addWidget(split, 1)
-        if not self.decoded:
+        keys = [d.notam.notam_id for d in self.decoded] + [f"SNOWTAM {t.number}" for t in self.snowtams]
+        if not keys:
             self.view.setHtml(resolve("<p style='color:var(--muted);'>No NOTAM found in the text.</p>"))
         else:
-            self.list.setCurrentRow(next((i for i, d in enumerate(self.decoded) if d.notam.notam_id == focus_id), 0))
+            self.list.setCurrentRow(next((i for i, k in enumerate(keys) if k == focus_id), 0))
         row = QHBoxLayout()
         note = QLabel(READ_ONLY_NOTE)
         note.setWordWrap(True)
@@ -213,3 +273,5 @@ class NotamDecoderDialog(QDialog):
     def _show(self, i: int) -> None:
         if 0 <= i < len(self.decoded):
             self.view.setHtml(resolve(decoded_html(self.decoded[i])))
+        elif 0 <= i - len(self.decoded) < len(self.snowtams):
+            self.view.setHtml(resolve(snowtam_html(self.snowtams[i - len(self.decoded)])))

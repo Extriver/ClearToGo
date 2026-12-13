@@ -623,6 +623,32 @@ def check_wind(ctx: AirportContext) -> CheckResult:
         hdg = headings[rw.designator]
         rw_limit = limit
         rw_notes: list[str] = []
+        rep = ctx.reported_rwycc.get(rw.designator)
+        reported_used = False
+        if rep is not None:
+            # reported runway condition (SNOWTAM / dispatcher, operator 2026-12-14): used only when it is lower
+            # than the code assumed from the weather - never to raise a limit
+            if rep["rwycc"] < int(rwycc):
+                rl, rsrc = _crosswind_limit(ctx, str(rep["rwycc"]))
+                tab = ctx.rules.param(R_XWIND, ac.oma_family) if ac.oma_family else None
+                phase = "takeoff" if ctx.role == AirportRole.DEPARTURE else "landing"
+                listed = isinstance(tab, dict) and str(rep["rwycc"]) in (tab.get(phase) or {})
+                if rl is None and listed:
+                    statuses.append(Status.INVALID)
+                    r.details.append(f"RWY {rw.designator}: reported RWYCC {rep['codes']} ({rep['source']}) - "
+                                     f"operation not authorised at RWYCC {rep['rwycc']} ({rsrc}) - not usable.")
+                    continue
+                if rl is None:
+                    statuses.append(Status.UNKNOWN)
+                    r.details.append(f"RWY {rw.designator}: reported RWYCC {rep['codes']} ({rep['source']}) - "
+                                     "crosswind limit for this code unknown.")
+                    continue
+                rw_limit = rl
+                reported_used = True
+                rw_notes.append(f"reported RWYCC {rep['codes']} ({rep['source']}): XW limit {rl:.0f} kt ({rsrc})")
+            else:
+                rw_notes.append(f"reported RWYCC {rep['codes']} ({rep['source']}) - not lower than RWYCC {rwycc} "
+                                "assumed from the weather; not used")
         if rw.width_m is not None and ac.oma_family:
             if min_w and rw.width_m < min_w:
                 statuses.append(Status.INVALID)
@@ -696,6 +722,10 @@ def check_wind(ctx: AirportContext) -> CheckResult:
         else:
             rs = Status.VALID
             txt += " - OK"
+        if reported_used and rs == Status.VALID:
+            # a reported condition is an observation: it may change before the time of use
+            rs = Status.CONDITIONAL
+            txt += " (reported runway condition - verify the RWYCC at the time of use)"
         if xw_ok and tw_ok is not False:
             ok_runways.append(rw.designator)
         if rw.length_m is not None and rw.length_m < short_m and ac.oma_family:
@@ -706,6 +736,8 @@ def check_wind(ctx: AirportContext) -> CheckResult:
         r.details.append(txt)
 
     ctx.wind_ok_runways = ok_runways
+    used_rep = sorted({v["runway"] + " " + v["codes"] for d, v in ctx.reported_rwycc.items()
+                       if any(x.designator == d for x in runways) and v["rwycc"] < int(rwycc)})
     best = min(statuses, key=lambda s: {Status.VALID: 0, Status.CONDITIONAL: 1, Status.UNKNOWN: 2,
                                        Status.INVALID: 3}[s])
     r.status = best
@@ -720,6 +752,10 @@ def check_wind(ctx: AirportContext) -> CheckResult:
         r.reasons.append(f"Wind within limits on RWY {', '.join(ok_runways)} subject to the conditions in the details.")
     else:
         r.reasons.append(f"Wind within limits on RWY {', '.join(ok_runways)}.")
+    if used_rep:
+        r.reasons.append("Reported runway condition used (lower than assumed from the weather): RWYCC "
+                         + ", ".join(f"RWY {x}" for x in used_rep) + " - crosswind limits for these codes "
+                         "(see details); verify the RWYCC at the time of use.")
     if approx and set(approx) & set(ok_runways) and r.status == Status.VALID:
         r.status = Status.CONDITIONAL
         r.reasons.append(f"Wind components for RWY {', '.join(sorted(set(approx) & set(ok_runways)))} use the runway "
@@ -1145,6 +1181,12 @@ def check_weather(ctx: AirportContext) -> CheckResult:
                                      "description": best[0].description, "approaches": list(best[0].approaches)}
         r.reasons.extend(best[2])
         r.details.extend(best[3])
+        # every planning option and its result ('What would make it valid', operator 2026-12-14) - the same
+        # evaluation as above, nothing recalculated differently
+        ctx.flags["option_results"] = [
+            {"approaches": list(e[0].approaches), "description": e[0].description, "ceiling_ft": e[0].ceiling_ft,
+             "vis_m": e[0].vis_m, "vis_kind": e[0].vis_kind or "VIS", "status": e[1].value,
+             "reasons": list(e[2])[:3]} for e in evals]
         if len(evals) > 1:
             r.details.append("Other planning options: " + "; ".join(f"{e[0].description} -> {e[1].value}"
                                                                    for e in evals[1:4]))
@@ -1186,6 +1228,18 @@ def check_weather(ctx: AirportContext) -> CheckResult:
             r.reasons.extend(items)
             r.rule_refs.append(R_MGR)
     ctx.flags["weather_status"] = r.status
+    if chosen_opt is not None and usable and ctx.taf and ctx.taf.valid_from and ctx.taf.valid_to:
+        # each TAF period over the whole TAF, compared with the minima used (Timeline, operator 2026-12-14) -
+        # the same comparison as the check (_evaluate_option); display only
+        tl = []
+        for p in ctx.taf.periods_overlapping(ctx.taf.valid_from, ctx.taf.valid_to):
+            try:
+                st = _evaluate_option(ctx, chosen_opt, [p], False)[0]
+            except Exception:  # display only: never break the check
+                st = Status.UNKNOWN
+            tl.append({"start": p.start.isoformat(), "end": p.end.isoformat(), "kind": p.kind or p.source_label,
+                       "temporary": p.is_temporary, "raw": p.source_raw, "status": st.value})
+        ctx.flags["taf_timeline"] = tl
     if periods:  # worst forecast in the assessed period (prevailing / including temporary groups)
         def worst(ps):
             vis = [p.conditions.visibility_m for p in ps if p.conditions.visibility_m is not None]
