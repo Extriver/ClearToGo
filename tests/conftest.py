@@ -86,3 +86,13 @@ def _fresh_user_settings(tmp_path_factory):
     QSettings.setDefaultFormat(QSettings.Format.IniFormat)
     QSettings.setPath(QSettings.Format.IniFormat, QSettings.Scope.UserScope, str(tmp_path_factory.mktemp("settings")))
     yield
+
+
+@pytest.fixture(autouse=True)
+def _dispatcher_named(request, monkeypatch):
+    """The dispatcher name is required on every Dispatch Flow flight (operator 2026-12-13). Tests start with a name,
+    except the ones that check the requirement (marker 'dispatcher_not_named')."""
+    if request.node.get_closest_marker("dispatcher_not_named"):
+        return
+    from cleartogo.ui.pages import dispatch_flow
+    monkeypatch.setattr(dispatch_flow, "DEFAULT_DISPATCHER", "Test Dispatcher")

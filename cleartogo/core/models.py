@@ -310,6 +310,7 @@ class Flight:
     sta: Optional[datetime] = None
     times_basis: str = "ETD/ETA"  # "STD/STA" when no estimates were entered
     commander_name: str = ""
+    dispatcher_name: str = ""  # the dispatcher who prepared the flight (Dispatch Flow: required, operator 2026-12-13)
     commander_category: str = ""  # "EXPERIENCED" / "INEXPERIENCED" (OM-A 6.1.4) / "" not entered
     edto: bool = False
     edto_diversion_time_min: Optional[int] = None

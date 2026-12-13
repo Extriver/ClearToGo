@@ -328,6 +328,8 @@ def _render_html_raw(fa: FlightAssessment) -> str:
         f"<tr><td>Alternates</td><td><b>{escape(', '.join(f.alternates) or 'none')}</b></td>"
         f"<td>&nbsp;&nbsp;Commander</td><td><b>{escape(f.commander_name or '-')}</b> "
         f"(category: {escape(f.commander_category or 'not entered')})</td></tr>"
+        + (f"<tr><td>Dispatcher</td><td><b>{escape(f.dispatcher_name)}</b></td><td></td><td></td></tr>"
+           if getattr(f, "dispatcher_name", "") else "") +
         f"<tr><td>EDTO</td><td><b>{'YES' if f.edto else 'NO'}</b>"
         f"{(' - ' + str(f.edto_diversion_time_min) + ' min') if f.edto and f.edto_diversion_time_min else ''}</td>"
         f"<td>&nbsp;&nbsp;Generated</td><td>{_dt(fa.generated_at)} (engine {escape(fa.engine_version)})</td></tr>"

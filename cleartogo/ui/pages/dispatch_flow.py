@@ -356,6 +356,11 @@ def _clear_layout(layout) -> None:
             w.deleteLater()
 
 
+
+# name put in the Dispatcher field of a new flight: always empty in the program (the dispatcher must type it,
+# operator 2026-12-13); tests set it so that flights can be calculated
+DEFAULT_DISPATCHER = ""
+
 class DispatchFlowPage(QWidget):
     def __init__(self, services, main):
         super().__init__()
@@ -738,7 +743,7 @@ class DispatchFlowPage(QWidget):
         self.dest.textChanged.connect(lambda t: self._refresh_airports() if len(t.strip()) in (0, 4) else None)
         self.aircraft = QComboBox()
         self.reg = QLineEdit()
-        self.reg.setPlaceholderText("4X-...")
+        self.reg.setPlaceholderText("e.g. ZZ-AAA")
         self.reg.editingFinished.connect(self._reg_entered)
         self.reg.editingFinished.connect(self._refresh_edto_choices)
         self.std = _dt_edit(10)
@@ -786,6 +791,19 @@ class DispatchFlowPage(QWidget):
             self.cap_group.addButton(b_, k + 1)
         self.cap_group.idToggled.connect(lambda i, on: on and self.captain.setCurrentIndex(i))
         f1.addLayout(self._hl(self.cap_exp, self.cap_inexp), 4, 0, 1, 3)
+        # dispatcher: required on every flight (operator 2026-12-13)
+        self.dispatcher_lbl = QLabel("Dispatcher")
+        self.dispatcher_lbl.setObjectName("FieldLabel")
+        f1.addWidget(self.dispatcher_lbl, 5, 0, 1, 3)
+        self.dispatcher = QLineEdit()
+        self.dispatcher.setMaxLength(60)
+        self.dispatcher.setPlaceholderText("Your name (required)")
+        self.dispatcher.setToolTip("Required: the dispatcher who prepares this flight. Saved with the flight and "
+                                   "shown on the report.")
+        self.dispatcher.setText(DEFAULT_DISPATCHER)
+        self.dispatcher.textChanged.connect(self._style_dispatcher)
+        f1.addWidget(self.dispatcher, 6, 0, 1, 1)
+        self._style_dispatcher()
         self.captain.hide()
         self.captain.currentIndexChanged.connect(self._style_captain)
         self._style_captain()
@@ -923,7 +941,7 @@ class DispatchFlowPage(QWidget):
         rv.addWidget(self.review)
         self.steps = [
             ("Flight plan (AFP)", "Optional - paste the ATC flight plan to fill the flight.", g0),
-            ("Flight", "Route, aircraft, times and captain.", g1),
+            ("Flight", "Route, aircraft, times, captain and dispatcher.", g1),
             ("Destination alternates", "Window = arrival +/- 1 h.", g2),
             ("En-route / EDTO airports", "EDTO 120 min (180 min for approved aircraft); 60 min = not EDTO. WX window "
                                          "in UTC (HHMM).", g3),
@@ -1747,6 +1765,8 @@ class DispatchFlowPage(QWidget):
             problems.append("STA / ETA must be after STD / ETD.")
         if not self.captain.currentData():
             problems.append("Choose the captain: Experienced or Inexperienced (OM-A 6.1.4) - it changes the minima.")
+        if not self.dispatcher.text().strip():
+            problems.append("Enter the dispatcher name (Flight step, under Captain).")
         windows, edto_alts, enr_windows, enr_alts = {}, [], {}, []
         for icao, kind, f, t in self._edto_rows():
             if len(icao) != 4:
@@ -1775,6 +1795,7 @@ class DispatchFlowPage(QWidget):
                     registration=self.reg.text().strip().upper(), aircraft_type=self.aircraft.currentData() or "",
                     etd=etd, eta=eta, std=etd, sta=eta, times_basis="STD/STA",
                     commander_category=self.captain.currentData() or "",
+                    dispatcher_name=" ".join(self.dispatcher.text().split()),
                     edto=bool(edto_alts), edto_alternates=edto_alts, edto_alternate_windows=windows,
                     edto_alternate_minutes={k: v for k, v in self._edto_minutes().items() if k in edto_alts},
                     enroute_alternates=enr_alts, enroute_alternate_windows=enr_windows,
@@ -1819,9 +1840,11 @@ class DispatchFlowPage(QWidget):
         fl, problems = self.build_flight()
         if problems:
             QMessageBox.warning(self, "Dispatch Flow", "\n".join(problems))
-            if not fl.departure or not fl.destination or not fl.commander_category:
+            if not fl.departure or not fl.destination or not fl.commander_category or not fl.dispatcher_name:
                 if not fl.commander_category:  # no calculation without the captain (Q37)
                     self.open_drawer(self.captain)
+                elif not fl.dispatcher_name:  # nor without the dispatcher name (operator 2026-12-13)
+                    self.open_drawer(self.dispatcher)
                 return
         repo = self.services.repo
         aircraft = repo.get_aircraft(fl.aircraft_type)
@@ -1864,6 +1887,7 @@ class DispatchFlowPage(QWidget):
             "dest": self.dest.text().strip().upper(), "aircraft": self.aircraft.currentData() or "",
             "reg": self.reg.text().strip().upper(), "std": _from_qdt(self.std.dateTime()).isoformat(),
             "sta": _from_qdt(self.sta.dateTime()).isoformat(), "captain": self.captain.currentData() or "",
+            "dispatcher": " ".join(self.dispatcher.text().split()),
             "alternates": self._alternates(), "enroute": [list(e) for e in self._edto_rows(raw=True)],
             "briefing": self.wx.toPlainText(), "notams": self.notam_box.toPlainText(),
             "afp": self.afp.toPlainText(),
@@ -1911,6 +1935,7 @@ class DispatchFlowPage(QWidget):
         # older saved flights kept only a tick box: ticked = inexperienced; unticked is ambiguous -> choose again
         cap = st.get("captain") or ("INEXPERIENCED" if st.get("inexperienced") else "")
         self.captain.setCurrentIndex(max(self.captain.findData(cap), 0))
+        self.dispatcher.setText(st.get("dispatcher") or DEFAULT_DISPATCHER)  # saved before 2026-12-13: enter it
         for a in st.get("alternates", []):
             self.alt_list.addItem(a)
         self.edto_table.blockSignals(True)
@@ -1932,11 +1957,16 @@ class DispatchFlowPage(QWidget):
         self.flow_id = flow_id
         self.refresh_flights()
         if calculate and self.dep.text() and self.dest.text():
-            if not self.captain.currentData():  # not recalculated before the captain is chosen (Q37)
+            if not self.captain.currentData() or not self.dispatcher.text().strip():
+                # not recalculated before the captain is chosen (Q37) and the dispatcher named (2026-12-13)
                 self.rows, self.last = [], None
                 self._show_rows()
-                self.open_drawer(self.captain)
-                self.main.status("Choose the captain (Experienced / Inexperienced) and press Calculate.")
+                if not self.captain.currentData():
+                    self.open_drawer(self.captain)
+                    self.main.status("Choose the captain (Experienced / Inexperienced) and press Calculate.")
+                else:
+                    self.open_drawer(self.dispatcher)
+                    self.main.status("Enter the dispatcher name and press Calculate.")
             else:
                 self.run()
         return True
@@ -2039,6 +2069,8 @@ class DispatchFlowPage(QWidget):
             f.append(("warn", "Flight time over 20 h - check STD / STA"))
         if not self.captain.currentData():
             f.append(("error", "Captain not chosen"))
+        if not self.dispatcher.text().strip():
+            f.append(("error", "Dispatcher name not entered"))
         # 3 destination alternates
         for alt in self._alternates():
             if not re.fullmatch(r"[A-Z]{4}", alt):
@@ -2120,7 +2152,7 @@ class DispatchFlowPage(QWidget):
         self.step_issue_list = issues
         base = [
             ("Pasted" if afp else "Optional", afp),
-            (f"{dep} \u2192 {dest}" if dep and dest else "Route, aircraft, times, captain", bool(dep or dest)),
+            (f"{dep} \u2192 {dest}" if dep and dest else "Route, aircraft, times, captain, dispatcher", bool(dep or dest)),
             (f"{n_alt} added" if n_alt else "None added", n_alt > 0),
             (f"{n_er} added" if n_er else "None added", n_er > 0),
             (("TAF pasted" if wx else "No TAF") + " · " + ("NOTAM pasted" if notam else "no NOTAM"),
@@ -2175,6 +2207,7 @@ class DispatchFlowPage(QWidget):
                 ("Aircraft", f"{self.aircraft.currentText()}  {st['reg']}", 1),
                 ("STD / STA", f"{self.std.text()}  \u2192  {self.sta.text()}", 1),
                 ("Captain", cap, 1),
+                ("Dispatcher", st["dispatcher"] or "not entered", 1),
                 ("Destination alternates", ", ".join(st["alternates"]) or "none", 2),
                 ("En-route airports", er, 3),
                 ("TAF / NOTAM", self.step_list.item(4).data(STEP_SUB) or "", 4),
@@ -2219,6 +2252,7 @@ class DispatchFlowPage(QWidget):
         self.afp.clear()
         self.afp_note.setText("")
         self.captain.setCurrentIndex(0)
+        self.dispatcher.setText(DEFAULT_DISPATCHER)  # every new flight: the dispatcher enters the name (2026-12-13)
         self.alt_list.clear()
         self.edto_table.setRowCount(0)
         self.ap_table.setRowCount(0)
@@ -2340,7 +2374,8 @@ class DispatchFlowPage(QWidget):
             self.kv["AIRCRAFT"].setText(f"{fl.registration or '-'} {fl.aircraft_type}".strip())
             self.kv["STD"].setText(f"{fl.etd:%d %H%MZ}" if fl.etd else "-")
             self.kv["STA"].setText(f"{fl.eta:%d %H%MZ}" if fl.eta else "-")
-            sub = [fl.flight_number or "No flight no.", fl.aircraft_type, fl.registration]
+            sub = [fl.flight_number or "No flight no.", fl.aircraft_type, fl.registration,
+                   f"Dispatcher {fl.dispatcher_name}" if fl.dispatcher_name else ""]
             if fl.edto and fl.edto_diversion_time_min:
                 sub.append(f"EDTO {fl.edto_diversion_time_min} min")
             self.sub_lbl.setText("  \u00b7  ".join(x for x in sub if x))
@@ -2988,6 +3023,14 @@ class DispatchFlowPage(QWidget):
         self.captain_lbl.setText("Captain – required" if missing else "Captain")
         self.captain_lbl.setStyleSheet(f"color: {red}; font-weight: bold;" if missing else "")
 
+    def _style_dispatcher(self, *_a) -> None:
+        """Dispatcher name missing: red like the captain choice (operator 2026-12-13)."""
+        missing = not self.dispatcher.text().strip()
+        red = pal("invalid")
+        self.dispatcher.setStyleSheet(f"QLineEdit {{ border: 1.5px solid {red}; }}" if missing else "")
+        self.dispatcher_lbl.setText("Dispatcher – required" if missing else "Dispatcher")
+        self.dispatcher_lbl.setStyleSheet(f"color: {red}; font-weight: bold;" if missing else "")
+
     def _show_flight_time(self, *_a) -> None:
         mins = int((_from_qdt(self.sta.dateTime()) - _from_qdt(self.std.dateTime())).total_seconds() // 60)
         self.flight_time.setText(f"{mins // 60} h {mins % 60:02d} min" if mins > 0 else "STA before STD")
@@ -2995,6 +3038,7 @@ class DispatchFlowPage(QWidget):
     def on_theme(self) -> None:
         """Day / Night switched: redraw the board."""
         self._style_captain()
+        self._style_dispatcher()
         for card in self.cards:
             card.restyle()
         if self.rows:

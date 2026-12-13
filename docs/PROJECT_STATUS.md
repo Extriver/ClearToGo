@@ -888,6 +888,11 @@ See git history and `docs/ARCHITECTURE.md`.
   the D) daily schedule. Opened from: Dispatch Flow NOTAMs tab ('Decode' on every NOTAM), 'show NOTAM' in Checks
   (pop-up, Checks stays open - before: switched to the NOTAMs tab) and the NOTAM Analysis page ('Decode...').
   Runway / aerodrome closures are shown in red (NOTAMs tab, exported report, decoder).
+- **Dispatcher name required (operator 2026-12-13).** Dispatch Flow, Flight step, under Captain: red until typed;
+  Calculate refuses without it (like the captain, Q37); every new flight starts empty; saved with the flight
+  (`flow_state["dispatcher"]`, `Flight.dispatcher_name`), shown in the flight header and the report. Flights saved
+  before are reopened without recalculation until the name is entered. Tests: `DEFAULT_DISPATCHER` (empty in the
+  program) is set by `tests/conftest.py`; marker `dispatcher_not_named` checks the requirement.
 
 ## Information required from you (next)
 1. **Review the DRAFT OM-A rules** (Operational Rules page plus `docs/OMA_REQUIREMENTS_REGISTER.md`) and answer

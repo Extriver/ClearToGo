@@ -1421,6 +1421,46 @@ def test_same_package_in_both_boxes_uses_each_notam_once(qapp, tmp_path, monkeyp
     win.close()
 
 
+@pytest.mark.dispatcher_not_named
+def test_dispatcher_name_is_required(qapp, tmp_path, monkeypatch):
+    """Operator 2026-12-13: every new flight needs the dispatcher name (Flight step, under Captain). Calculate refuses
+    without it; it is saved with the flight, shown in the header and the report; a new flight starts empty again."""
+    from cleartogo.reports.html_report import render_html
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
+    shown = []
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: shown.append(a[2]))
+    win = MainWindow(Services(tmp_path / "disp.db"))
+    p = win.page("Dispatch Flow")
+    assert p.dispatcher.text() == "" and "required" in p.dispatcher_lbl.text() and p.dispatcher.styleSheet()
+    p.dep.setText("XDMA")
+    p.dest.setText("XDMB")
+    p.captain.setCurrentIndex(p.captain.findData("EXPERIENCED"))
+    p.run()
+    assert p.last is None and shown and "dispatcher name" in shown[-1].lower()
+    assert any("Dispatcher name not entered" in t for its in p.step_issue_list for _, t in its) \
+        if hasattr(p, "step_issue_list") else True
+    p.dispatcher.setText("  Dana   Levi ")
+    assert p.dispatcher_lbl.text() == "Dispatcher" and not p.dispatcher.styleSheet()
+    p.run()
+    assert p.last is not None and p.last.flight.dispatcher_name == "Dana Levi"
+    assert "Dispatcher Dana Levi" in p.sub_lbl.text()
+    assert "Dana Levi" in render_html(p.last)
+    st = p.flow_state()
+    assert st["dispatcher"] == "Dana Levi"
+    fid = p.services.repo.save_flow(None, st, {})
+    p.new_flight(confirm=False, open_drawer=False)
+    assert p.dispatcher.text() == ""  # a new flight: enter the name again
+    p.load_flow(fid)
+    assert p.dispatcher.text() == "Dana Levi" and p.last is not None
+    st.pop("dispatcher")  # a flight saved before 2026-12-13: reopened, not recalculated until named
+    fid2 = p.services.repo.save_flow(None, st, {})
+    p.load_flow(fid2)
+    assert p.dispatcher.text() == "" and p.last is None and p.rows == []
+    win.close()
+
+
 @pytest.mark.captain_not_chosen
 def test_captain_is_a_required_choice(qapp, tmp_path, monkeypatch):
     """Q37 (operator 2026-11-21): no default captain - Calculate refuses until Experienced / Inexperienced is chosen;
