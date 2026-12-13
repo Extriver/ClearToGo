@@ -17,6 +17,7 @@ from typing import Optional
 from PySide6.QtCore import QDate, QDateTime, Qt, QTime, QTimer
 from PySide6.QtGui import QKeySequence, QShortcut
 from PySide6.QtWidgets import (
+    QAbstractItemView,
     QApplication,
     QButtonGroup,
     QGridLayout,
@@ -844,10 +845,15 @@ class DispatchFlowPage(QWidget):
             w.setPlaceholderText("HHMM")
             w.setMaxLength(4)
             w.setMaximumWidth(60)
-        add_e, rem_e = QPushButton("+ Add"), QPushButton("Remove selected")
+        add_e = QPushButton("+ Add")
         add_e.setObjectName("Primary")
         add_e.clicked.connect(self._add_edto)
-        rem_e.clicked.connect(self._rem_edto)
+        self.edto_in.returnPressed.connect(self._add_edto)
+        # operator 2026-12-13: 'Remove selected' was off the right edge and a row was hard to select - each row has
+        # its own remove button; 'Clear all' empties the list
+        self.clear_edto_btn = QPushButton("Clear all")
+        self.clear_edto_btn.setToolTip("Remove every en-route / EDTO airport of this flight")
+        self.clear_edto_btn.clicked.connect(self.clear_edto)
         # operator 2026-11-29: suggest other EDTO airports from the authorised list, with downloaded TAFs (OPR-WXN-001)
         self.suggest_btn = QPushButton("Suggest EDTO airports...")
         self.suggest_btn.setToolTip("Authorised airports within the 120 min distance of the route, checked with TAFs "
@@ -860,16 +866,18 @@ class DispatchFlowPage(QWidget):
                                       "You choose which to add.")
         self.suggest60_btn.clicked.connect(lambda: self.suggest_edto(roles=("60 MIN",)))
         e3.addWidget(self._add_row("Add an airport:", self.edto_in, self.edto_kind, QLabel("WX"), self.edto_from,
-                                   QLabel("-"), self.edto_to, add_e, rem_e))
-        self.edto_table = QTableWidget(0, 4)
-        self.edto_table.setHorizontalHeaderLabels(["Airport", "Type", "From (Z)", "To (Z)"])
+                                   QLabel("-"), self.edto_to, add_e, None))
+        self.edto_table = QTableWidget(0, 5)
+        self.edto_table.setHorizontalHeaderLabels(["Airport", "Type", "From (Z)", "To (Z)", ""])
         self.edto_table.horizontalHeader().setSectionResizeMode(QHeaderView.ResizeMode.Stretch)
+        self.edto_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
+        self.edto_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.edto_table.verticalHeader().setVisible(False)
         # as tall as its rows - every airport visible without scrolling (operator 2026-11-29); see _fit_lists
         self.edto_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.edto_table.itemChanged.connect(lambda _i: self._refresh_airports())
         e3.addWidget(self.edto_table)
-        e3.addLayout(self._hl(self.suggest_btn, self.suggest60_btn, None))
+        e3.addLayout(self._hl(self.suggest_btn, self.suggest60_btn, None, self.clear_edto_btn))
         fl.addWidget(g3)
         # 4 TAF and NOTAM - separate boxes (operator 2026-11-17)
         g4 = QGroupBox("4  TAF and NOTAM (each box: all airports)")
@@ -1334,6 +1342,12 @@ class DispatchFlowPage(QWidget):
 
         combo.currentIndexChanged.connect(changed)
         t.setCellWidget(r, 1, combo)
+        rm = QPushButton("Remove")
+        rm.setToolTip(f"Remove {icao} from this flight")
+        rm.clicked.connect(lambda _=False, b=rm: self._rem_edto_row(b))
+        t.setCellWidget(r, 4, rm)
+        t.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
+        t.setColumnWidth(4, rm.sizeHint().width() + 12)
 
     def _add_alt(self) -> None:
         c = self.alt_in.text().strip().upper()
@@ -1539,6 +1553,21 @@ class DispatchFlowPage(QWidget):
         for r in sorted({i.row() for i in self.edto_table.selectedIndexes()}, reverse=True):
             self.edto_table.removeRow(r)
         self._refresh_airports()
+
+    def _rem_edto_row(self, button) -> None:
+        """The row's own 'Remove' button (operator 2026-12-13)."""
+        t = self.edto_table
+        for r in range(t.rowCount()):
+            if t.cellWidget(r, 4) is button:
+                t.removeRow(r)
+                break
+        self._refresh_airports()
+
+    def clear_edto(self) -> None:
+        """'Clear all': every en-route / EDTO airport removed (operator 2026-12-13)."""
+        if self.edto_table.rowCount():
+            self.edto_table.setRowCount(0)
+            self._refresh_airports()
 
     def _flight_airports(self) -> list[tuple[str, str]]:
         """(icao, role label) of every airport that needs an approach (not the departure)."""

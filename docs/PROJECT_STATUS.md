@@ -893,6 +893,9 @@ See git history and `docs/ARCHITECTURE.md`.
   (`flow_state["dispatcher"]`, `Flight.dispatcher_name`), shown in the flight header and the report. Flights saved
   before are reopened without recalculation until the name is entered. Tests: `DEFAULT_DISPATCHER` (empty in the
   program) is set by `tests/conftest.py`; marker `dispatcher_not_named` checks the requirement.
+- **En-route / EDTO airports: remove per row (operator 2026-12-13).** 'Remove selected' sat at the end of the add
+  line (off the edge) and a row was hard to select: each row now has its own Remove button, 'Clear all' empties the
+  list, and a click selects the whole row.
 
 ## Information required from you (next)
 1. **Review the DRAFT OM-A rules** (Operational Rules page plus `docs/OMA_REQUIREMENTS_REGISTER.md`) and answer

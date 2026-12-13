@@ -1776,3 +1776,27 @@ def test_new_flight_button_asks_first(tmp_path, monkeypatch):
         assert asked == ["New flight"]
     finally:
         win.close()
+
+
+def test_enroute_airports_have_their_own_remove_button_and_clear_all(qapp, tmp_path):
+    """Operator 2026-12-13: a row could not be selected to remove it ('Remove selected' was off the edge) - each
+    en-route / EDTO airport row has its own Remove button, and 'Clear all' empties the list. FICTIONAL airports."""
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
+    win = MainWindow(Services(tmp_path / "rm.db"))
+    p = win.page("Dispatch Flow")
+    p.new_flight(confirm=False, open_drawer=False)
+    for icao in ("XDMA", "XDMB", "XDMC"):
+        p.edto_in.setText(icao)
+        p.edto_from.setText("0100")
+        p.edto_to.setText("0300")
+        p._add_edto()
+    t = p.edto_table
+    assert [r[0] for r in p._edto_rows()] == ["XDMA", "XDMB", "XDMC"]
+    assert all(t.cellWidget(r, 4).text() == "Remove" for r in range(3))
+    t.cellWidget(1, 4).click()
+    assert [r[0] for r in p._edto_rows()] == ["XDMA", "XDMC"]
+    assert t.selectionBehavior() == t.SelectionBehavior.SelectRows  # a click selects the whole row
+    p.clear_edto_btn.click()
+    assert p._edto_rows() == [] and t.rowCount() == 0
+    win.close()
