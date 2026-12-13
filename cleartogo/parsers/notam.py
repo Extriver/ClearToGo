@@ -147,6 +147,24 @@ KEYWORD_RULES: list[tuple[re.Pattern, NotamCategory]] = [
 ]
 
 RWY_RE = re.compile(r"\b(?:RWY|RUNWAY)\s*(\d{2}[LCR]?(?:/\d{2}[LCR]?)?)")
+# runway named after the equipment without 'RWY' (operator 2026-12-13: 'LGAV RVR 21L (UNSERVICEABLE)' was taken as
+# no runway -> penalty on every runway): 'RVR 21L', 'TDZ RVR 03R', 'ILS 21L', 'PAPI 03L/21R'. Only 01-36.
+EQUIP_RWY_RE = re.compile(r"\b(?:RVR|TDZ|MID|ILS|LOC|LLZ|GP|GS|PAPI|APAPI|VASIS?|ALS|HIALS|SALS|REIL|RCLL?|TDZL|HIRL|"
+                          r"MIRL|THR|DTHR)\s+(?:(?:TDZ|MID|END)\s+)?(?:RVR\s+)?(\d{2}[LCR]?(?:/\d{2}[LCR]?)?)\b(?!/\d{2}\b)")
+
+
+def runways_in(text: str) -> list[str]:
+    """Runway designators a NOTAM names: after RWY / RUNWAY, or directly after the equipment (RVR 21L)."""
+    found = {r for grp in RWY_RE.findall(text) for r in grp.split("/")}
+    for grp in EQUIP_RWY_RE.findall(text):
+        parts = grp.split("/")
+        nums = [int(p[:2]) for p in parts]
+        if not all(1 <= x <= 36 for x in nums):
+            continue
+        if len(nums) == 2 and abs(nums[0] - nums[1]) != 18:  # '12/26' is a date, not runway ends (12/30)
+            continue
+        found.update(parts)
+    return sorted(found)
 NAVAID_IDENT_RE = re.compile(r"\b(?:VOR/DME|VORTAC|VOR|DME|NDB|TACAN)\s+(?:'|\")?([A-Z]{2,3})(?:'|\")?\b")
 RFF_CAT_RE = re.compile(r"\bCAT(?:EGORY)?\s*(\d{1,2})\b")
 NOTAM_ID_RE = re.compile(r"^(?P<id>[A-Z]\d{4}/\d{2})\s+NOTAM(?P<type>[NRC])(?:\s+(?P<ref>[A-Z]\d{4}/\d{2}))?")
@@ -426,7 +444,7 @@ def _parse_icao(n: Notam, body: str) -> None:
 
 def _classify(n: Notam) -> None:
     text = n.text.upper()
-    n.runways = sorted({r for grp in RWY_RE.findall(text) for r in grp.split("/")})
+    n.runways = runways_in(text)
     if n.is_cancellation:
         n.category = NotamCategory.OTHER
         n.confidence = "HIGH"

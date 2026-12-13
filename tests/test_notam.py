@@ -220,3 +220,19 @@ def test_glide_path_only_outage():
     assert "22" in eff.ils_unserviceable and eff.gp_unserviceable == {}
     _, eff, _ = _one("ILS GP RWY 22 U/S", q="QICAS")  # Q-code says the whole ILS: conservative
     assert "22" in eff.ils_unserviceable and eff.gp_unserviceable == {}
+
+
+def test_runway_named_after_the_equipment_without_rwy():
+    """Operator 2026-12-13: 'RVR 21L (UNSERVICEABLE)' names runway 21L - the penalty belongs to 21L only, not to every
+    runway as 'possibly in force'. FICTIONAL airport XDMA."""
+    from cleartogo.parsers.notam import runways_in
+    n, eff, item = _one("XDMA RVR 21L (UNSERVICEABLE) REF AIP XDMA AD 2.22.11.6 HANDLING AGENT XY 00028/08 "
+                        "(01 DEC 26) *07 FEB 2008")
+    assert n.runways == ["21L"]
+    assert eff.equipment_out == {"21L": {"RVR": "out"}}
+    assert eff.outages_for("21L") == {"RVR": "out"} and eff.outages_for("03R") == {}
+    assert runways_in("TDZ RVR 03R U/S") == ["03R"] and runways_in("PAPI 03L/21R U/S") == ["03L", "21R"]
+    assert runways_in("ILS 12/26 U/S") == []  # a date (Dec 2026), not runway ends
+    assert runways_in("RVR 2008") == [] and runways_in("RVR 40 U/S") == [] and runways_in("RVR NOT AVBL") == []
+    _, eff2, _ = _one("RVR NOT AVBL")  # no runway: still every runway, 'possibly' (conservative)
+    assert eff2.outages_for("03R") == {"RVR": "possible"}
