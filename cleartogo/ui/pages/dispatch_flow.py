@@ -873,6 +873,9 @@ class DispatchFlowPage(QWidget):
         self.edto_table.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.ResizeToContents)
         self.edto_table.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
         self.edto_table.verticalHeader().setVisible(False)
+        # rows tall enough for the type list and the Remove button (_fit_lists uses this height)
+        vh = self.edto_table.verticalHeader()
+        vh.setDefaultSectionSize(max(vh.defaultSectionSize(), self.edto_table.fontMetrics().height() + 18))
         # as tall as its rows - every airport visible without scrolling (operator 2026-11-29); see _fit_lists
         self.edto_table.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         self.edto_table.itemChanged.connect(lambda _i: self._refresh_airports())
@@ -1345,9 +1348,13 @@ class DispatchFlowPage(QWidget):
         rm = QPushButton("Remove")
         rm.setToolTip(f"Remove {icao} from this flight")
         rm.clicked.connect(lambda _=False, b=rm: self._rem_edto_row(b))
+        # compact so it fits the row (the theme's 6px padding made it taller than the row: text cut, 1.0.79);
+        # sized from the text, not sizeHint (taken before the style sheet is applied)
+        rm.setStyleSheet("QPushButton { padding: 1px 12px; margin: 2px 6px; }")
         t.setCellWidget(r, 4, rm)
+        rm.ensurePolished()  # theme font and padding applied before measuring
         t.horizontalHeader().setSectionResizeMode(4, QHeaderView.ResizeMode.Fixed)
-        t.setColumnWidth(4, rm.sizeHint().width() + 12)
+        t.setColumnWidth(4, max(rm.sizeHint().width(), rm.fontMetrics().horizontalAdvance("Remove") + 36) + 16)
 
     def _add_alt(self) -> None:
         c = self.alt_in.text().strip().upper()

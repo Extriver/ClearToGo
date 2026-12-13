@@ -1794,6 +1794,8 @@ def test_enroute_airports_have_their_own_remove_button_and_clear_all(qapp, tmp_p
     t = p.edto_table
     assert [r[0] for r in p._edto_rows()] == ["XDMA", "XDMB", "XDMC"]
     assert all(t.cellWidget(r, 4).text() == "Remove" for r in range(3))
+    b = t.cellWidget(0, 4)  # not cut (1.0.79): the column and the row fit the styled button
+    assert t.columnWidth(4) >= b.sizeHint().width() and t.rowHeight(0) >= b.sizeHint().height()
     t.cellWidget(1, 4).click()
     assert [r[0] for r in p._edto_rows()] == ["XDMA", "XDMC"]
     assert t.selectionBehavior() == t.SelectionBehavior.SelectRows  # a click selects the whole row
