@@ -1331,9 +1331,15 @@ def test_check_item_opens_the_notam_highlighted(qapp, tmp_path, monkeypatch):
     row = p.rows[p.sel]
     assert any(c.startswith("NOTAM A9998/26 to review") for c in row.conditions)
     assert "gonotam:A9998%2F26" in p.checks_view.toHtml() and "show NOTAM" in p.checks_view.toPlainText()
+    p.info_tabs.setCurrentWidget(p.checks_view)
     p._check_link(QUrl("gonotam:A9998%2F26"))
-    assert p.info_tabs.currentWidget() is p.notam_view
-    assert "from Checks" in p.notam_view.toPlainText()
+    # operator 2026-12-13: a pop-up (original + plain language); the Checks tab stays open
+    assert p.info_tabs.currentWidget() is p.checks_view
+    dlg = p._decoder_dialog
+    assert dlg.isVisible() and dlg.current.notam.notam_id == "A9998/26"
+    assert "TSTAA-TSTBB TRANSITION NOT AUTH" in dlg.view.toPlainText()  # the original, unchanged
+    assert "not authorised" in dlg.view.toPlainText()  # and in plain language
+    dlg.close()
     win.close()
 
 

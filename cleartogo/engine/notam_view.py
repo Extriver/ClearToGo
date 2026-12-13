@@ -87,6 +87,8 @@ def relevant_notams(a: AirportAssessment, limit_text: int = 120) -> Optional[dic
                  "penalties": [dict(p, used=p["approach"] in used) for p in pens],
                  "validity": row.get("validity", ""), "possible": row.get("activity") == "POSSIBLY ACTIVE",
                  "review": bool(row.get("manual_review")),
+                 # runway / aerodrome closure: shown in red (operator 2026-12-13)
+                 "closure": cat in (NotamCategory.AERODROME_CLOSURE, NotamCategory.RUNWAY_CLOSURE),
                  "text": _preview(text, limit_text),
                  "cut": len(text) > limit_text}
         if is_flagged(row):

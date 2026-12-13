@@ -9,6 +9,7 @@ from PySide6.QtWidgets import (
     QDateTimeEdit,
     QLabel,
     QLineEdit,
+    QMessageBox,
     QPlainTextEdit,
     QPushButton,
     QSplitter,
@@ -43,8 +44,11 @@ class NotamPage(QWidget):
         btn = QPushButton("Analyse")
         btn.setObjectName("Primary")
         btn.clicked.connect(self.analyse)
+        dec = QPushButton("Decode...")
+        dec.setToolTip("The pasted NOTAMs in plain language, in a separate window (the original text is kept)")
+        dec.clicked.connect(self.decode)
         lay.addLayout(hbox(QLabel("Airport"), self.icao, QLabel("Period"), self.ws, QLabel("-"), self.we,
-                           None, btn))
+                           None, dec, btn))
         split = QSplitter(Qt.Orientation.Vertical)
         self.input = QPlainTextEdit()
         self.input.setPlaceholderText("Paste NOTAMs (ICAO format or FAA domestic '!' format)…")
@@ -77,6 +81,20 @@ class NotamPage(QWidget):
                                  i.activity.value, i.status.value, "YES" if i.notam.requires_manual_review else "",
                                  i.notam.interpretation] for i in self.items], status_cols=(8,))
         self.detail.clear()
+
+    def decode(self):
+        """NOTAM decoder window for the pasted NOTAMs (operator 2026-12-13), at the NOTAM selected in the table."""
+        from ..notam_decoder import NotamDecoderDialog
+        text = self.input.toPlainText()
+        if not text.strip():
+            QMessageBox.information(self, "Decode NOTAMs", "Paste NOTAMs in the box first.")
+            return None
+        r = self.table.currentRow()
+        focus = self.items[r].notam.notam_id if 0 <= r < len(self.items) else ""
+        dlg = NotamDecoderDialog(text, self, focus_id=focus)
+        self._decoder_dialog = dlg
+        dlg.show()
+        return dlg
 
     def _show(self) -> None:
         r = self.table.currentRow()

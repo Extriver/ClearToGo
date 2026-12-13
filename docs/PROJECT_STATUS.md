@@ -881,6 +881,13 @@ See git history and `docs/ARCHITECTURE.md`.
   - Build: Nuitka includes `setupbuilder` + `openpyxl` (new requirement); the self-test checks the icon and an Excel
     round trip. `test_no_operator_data` scans `setupbuilder/` too. Airline projects stay in
     `%USERPROFILE%\ClearToGo-Setup-Builder\projects` on the customer's computer.
+- **NOTAM decoder (operator 2026-12-13).** `parsers/notam_decode.py` (pure) + `ui/notam_decoder.py` (list + detail
+  window). The original NOTAM is shown unchanged and stays the authority; the plain-language text is for reading only
+  and never used by the checks. Only standard ICAO codes are translated (Q-code subject/condition, Doc 8126; E-line
+  abbreviations, Doc 8400); unknown words/codes are shown as written and marked, never guessed. The status follows
+  the D) daily schedule. Opened from: Dispatch Flow NOTAMs tab ('Decode' on every NOTAM), 'show NOTAM' in Checks
+  (pop-up, Checks stays open - before: switched to the NOTAMs tab) and the NOTAM Analysis page ('Decode...').
+  Runway / aerodrome closures are shown in red (NOTAMs tab, exported report, decoder).
 
 ## Information required from you (next)
 1. **Review the DRAFT OM-A rules** (Operational Rules page plus `docs/OMA_REQUIREMENTS_REGISTER.md`) and answer

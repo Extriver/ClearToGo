@@ -2548,11 +2548,15 @@ class DispatchFlowPage(QWidget):
         self.detail.setHtml(html)
 
     def _notam_link(self, url) -> None:
-        """'Full NOTAM' link: the complete NOTAM as pasted (all fields), readable and copyable."""
-        if url.scheme() != "notam" or not (0 <= self.sel < len(self.rows)):
+        """'Full NOTAM' link: the complete NOTAM as pasted (all fields), readable and copyable.
+        'Decode' link: the NOTAM decoder window at that NOTAM."""
+        if url.scheme() not in ("notam", "decode") or not (0 <= self.sel < len(self.rows)):
             return
         from urllib.parse import unquote
         nid = unquote(url.path())
+        if url.scheme() == "decode":
+            self.open_decoder(nid, self.rows[self.sel])
+            return
         a = self.rows[self.sel].assessment
         raw = next((r.get("raw", "") for r in (a.notam_items if a else []) if r.get("id") == nid), "")
         if not raw:
@@ -2643,14 +2647,32 @@ class DispatchFlowPage(QWidget):
                 f" &nbsp;<a href='{link}' style='color:{pal('accent')}; text-decoration:none;'>show NOTAM &#9656;</a>")
 
     def show_notam(self, notam_id: str) -> None:
-        """Open the NOTAMs tab at ``notam_id`` and highlight it."""
-        from ...reports.html_report import notam_anchor, notam_section
+        """'show NOTAM' in Checks: a pop-up at ``notam_id`` (original + plain language); Checks stays open
+        (operator 2026-12-13)."""
         row = getattr(self, "_checks_row", None)
         if row is None or row.assessment is None:
             return
-        self.notam_view.setHtml(resolve(notam_section(row.assessment, highlight=notam_id)))
-        self.info_tabs.setCurrentWidget(self.notam_view)
-        self.notam_view.scrollToAnchor(notam_anchor(notam_id))
+        self.open_decoder(notam_id, row)
+
+    def open_decoder(self, notam_id: str, row) -> None:
+        """NOTAM decoder window with the airport's NOTAMs, opened at ``notam_id`` (operator 2026-12-13)."""
+        from ..notam_decoder import NotamDecoderDialog
+        a = row.assessment
+        raws = [r.get("raw", "") for r in (a.notam_items if a else []) if r.get("raw")]
+        if not raws:
+            return
+        repo = self.services.repo
+
+        def name(icao: str):
+            try:
+                ap = repo.get_airport(icao, reference_runways=False)
+            except Exception:  # noqa: BLE001 - a name is only a help
+                return None
+            return ap.name if ap else None
+        dlg = NotamDecoderDialog("\n\n".join(raws), self, focus_id=notam_id, airport_name=name,
+                                 title=f"NOTAMs - {row.icao} - plain language")
+        self._decoder_dialog = dlg  # for tests; non-modal: the Checks / NOTAMs tab stays where it was
+        dlg.show()
 
     def _check_link(self, url) -> None:
         """Checks tab: tick / untick 'Checked' on a 'to check' item, then re-decide the results."""
@@ -2694,7 +2716,7 @@ class DispatchFlowPage(QWidget):
         from ...reports.html_report import notam_section, taf_section
         a = row.assessment
         self.taf_view.setHtml(resolve(taf_section(a)) if a is not None else "")
-        self.notam_view.setHtml(resolve(notam_section(a)) if a is not None else "")
+        self.notam_view.setHtml(resolve(notam_section(a, decode=True)) if a is not None else "")
         v = relevant_notams(a) if a is not None else None
         if v is None:
             self.info_tabs.setTabText(1, "NOTAMs")
