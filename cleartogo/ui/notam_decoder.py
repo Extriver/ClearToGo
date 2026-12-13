@@ -9,7 +9,6 @@ from html import escape
 from typing import Callable, Optional
 
 from PySide6.QtCore import Qt
-from PySide6.QtGui import QColor
 from PySide6.QtWidgets import (QDialog, QHBoxLayout, QLabel, QListWidget, QListWidgetItem, QPushButton, QSplitter,
                                QTextBrowser, QVBoxLayout, QWidget)
 
@@ -28,15 +27,12 @@ def is_closure(d: Decoded) -> bool:
 
 def _text_html(d: Decoded) -> str:
     out = []
-    first = True
     for w in d.text:
-        if first and w.text.strip() and w.known:
-            w = type(w)(w.text[:1].upper() + w.text[1:], w.original, w.known)
-        if w.text.strip():
-            first = False
         if not w.known:
             out.append(f"<span style='text-decoration:underline; color:var(--review);' "
                        f"title='not decoded - as written'>{escape(w.text)}</span>")
+        elif w.meaning:
+            out.append(f"<span title='{escape(w.meaning)}'>{escape(w.text)}</span>")
         elif w.original and w.original != w.text:
             out.append(f"<span title='{escape(w.original)}'>{escape(w.text)}</span>")
         else:
@@ -44,44 +40,105 @@ def _text_html(d: Decoded) -> str:
     return "".join(out).strip()
 
 
+def _chip(text: str, fg: str, bg: str) -> str:
+    return (f"<span style='background-color:var(--{bg}); color:var(--{fg}); font-size:8pt; font-weight:bold;'>"
+            f"&nbsp;&nbsp;{escape(text)}&nbsp;&nbsp;</span>")
+
+
+def status_chip(d: Decoded) -> str:
+    fg, bg = {"active": ("invalid", "invalid_bg") if is_closure(d) else ("cond", "cond_bg"),
+              "future": ("accent", "accent_soft"), "review": ("review", "cond_bg")}.get(d.tone, ("muted", "unknown_bg"))
+    return _chip(d.chip, fg, bg)
+
+
+def _type_chip(d: Decoded) -> str:
+    n = d.notam
+    kind = {"N": "NEW", "R": "REPLACES", "C": "CANCELS"}.get(n.notam_type, n.notam_type or "NOTAM")
+    return _chip(kind + (f" {n.referenced_id}" if n.referenced_id else ""), "muted", "unknown_bg")
+
+
 def title_html(d: Decoded) -> str:
     colour = "var(--invalid)" if is_closure(d) else "var(--text)"
-    badge = ("<span style='background:var(--invalid); color:var(--badge_text); font-weight:bold;'>&nbsp;CLOSED&nbsp;"
-             "</span>&nbsp; " if is_closure(d) else "")
+    badge = (_chip("CLOSED", "badge_text", "invalid") + "&nbsp; ") if is_closure(d) else ""
     if d.notam.notam_type == "C":
-        badge = ("<span style='background:var(--na); color:var(--badge_text); font-weight:bold;'>&nbsp;CANCELLED&nbsp;"
-                 "</span>&nbsp; ")
-    return f"{badge}<b style='color:{colour};'>{escape(d.title)}</b>"
+        badge = _chip("CANCELLED", "badge_text", "na") + "&nbsp; "
+    return f"{badge}<span style='color:{colour}; font-weight:600;'>{escape(d.title)}</span>"
 
 
 def original_html(d: Decoded) -> str:
-    return ("<div style='font-family:Consolas,monospace; white-space:pre-wrap; background:var(--panel2); "
-            f"border:1px solid var(--border); padding:6px;'>{escape(d.notam.raw.strip())}</div>")
+    return ("<table width='100%' cellspacing='0' cellpadding='10' style='background-color:var(--panel2); "
+            "border:1px solid var(--border);'><tr><td style='font-family:Consolas,monospace; font-size:9pt; "
+            f"white-space:pre-wrap; color:var(--text);'>{escape(d.notam.raw.strip())}</td></tr></table>")
+
+
+def _section(name: str) -> str:
+    return (f"<p style='margin-top:16px; margin-bottom:4px; color:var(--muted); font-size:8pt; font-weight:bold;'>"
+            f"{escape(name.upper())}</p>")
+
+
+def _grid(rows: list[tuple[str, str]]) -> str:
+    body = "".join(f"<tr><td width='120' valign='top' style='color:var(--muted);'>{escape(k)}</td>"
+                   f"<td valign='top'>{v}</td></tr>" for k, v in rows if v)
+    return f"<table cellspacing='0' cellpadding='3'>{body}</table>"
 
 
 def decoded_html(d: Decoded) -> str:
-    bg = "var(--invalid_bg)" if is_closure(d) else "var(--panel)"
-    rows = "".join(f"<tr><td style='color:var(--muted); padding-right:10px;' valign='top' nowrap>{escape(k)}</td>"
-                   f"<td>{escape(v)}</td></tr>" for k, v in d.lines)
-    status = d.when_status
-    st_col = ("var(--invalid)" if status.startswith("in force") and is_closure(d) else
-              "var(--muted)" if status.startswith("valid") else
-              "var(--valid)" if status.startswith("ended") or status == "cancellation" else "var(--text)")
-    unknown = (f"<p style='color:var(--review); font-size:small;'>Not decoded (as written): "
-               f"{escape(', '.join(d.unknown_words))}</p>" if d.unknown_words else "")
-    review = ""
-    if d.notam.requires_manual_review or d.notam.confidence == "LOW":
-        review = ("<p style='color:var(--review);'><b>ClearToGo could not interpret this NOTAM automatically - read it "
-                  "and decide (manual review).</b></p>")
-    parts = [f"<a name='notam-{escape(d.notam.notam_id)}'></a>",
-             f"<p style='font-size:large; margin-bottom:2px;'>{title_html(d)}</p>",
-             f"<p style='color:{st_col}; margin-top:0;'><b>{escape(status[:1].upper() + status[1:])}</b></p>"]
-    parts.append("<p style='color:var(--muted); margin-bottom:2px;'>ORIGINAL (as received)</p>" + original_html(d))
-    parts += ["<p style='color:var(--muted); margin-bottom:2px;'>IN PLAIN LANGUAGE</p>",
-              f"<table width='100%' cellspacing='0' cellpadding='8' style='background:{bg}; border:1px solid "
-              f"var(--border);'><tr><td><p style='font-size:medium; font-weight:bold;'>{_text_html(d)}</p>"
-              f"<table cellspacing='0' cellpadding='2'>{rows}</table>{unknown}{review}</td></tr></table>"]
-    return "".join(parts)
+    n = d.notam
+    closure = is_closure(d)
+    loc = escape(d.location or ", ".join(n.locations) or "-")
+    head = ("<table width='100%' cellspacing='0' cellpadding='0'><tr>"
+            f"<td valign='middle'><span style='font-size:13pt; font-weight:bold;'>{escape(n.notam_id or 'NOTAM')}"
+            f"</span>&nbsp;&nbsp;{_type_chip(d)}<br><span style='color:var(--muted);'>{loc}</span></td>"
+            f"<td align='right' valign='top'>{status_chip(d)}"
+            + ("&nbsp;" + _chip("CLOSED", "badge_text", "invalid") if closure else "") + "</td></tr></table>")
+    title_col = "var(--invalid)" if closure else "var(--text)"
+    title = (f"<p style='margin-top:12px; margin-bottom:10px; font-size:16pt; font-weight:600; color:{title_col};'>"
+             f"{escape(d.title)}</p>")
+    extra = ""
+    if d.unknown_words:
+        extra += (f"<p style='margin-top:6px; color:var(--review); font-size:9pt;'>Not decoded, shown as written: "
+                  f"{escape(', '.join(d.unknown_words))}</p>")
+    if n.requires_manual_review or n.confidence == "LOW":
+        extra += ("<p style='margin-top:6px; color:var(--review); font-weight:bold;'>ClearToGo could not interpret "
+                  "this NOTAM automatically - read it and decide (manual review).</p>")
+    bar = "invalid" if closure else "accent"
+    summary = ("<table width='100%' cellspacing='0' cellpadding='0'><tr>"
+               f"<td width='4' style='background-color:var(--{bar});'></td>"
+               f"<td style='background-color:var(--{'invalid_bg' if closure else 'accent_soft'}); padding:12px;'>"
+               f"<span style='font-size:11pt;'>{_text_html(d) or escape(d.title)}</span>{extra}</td></tr></table>")
+    status = d.when_status[:1].upper() + d.when_status[1:]
+    validity = _grid([("From", escape(d.valid_from)), ("To", escape(d.valid_to)),
+                      ("Schedule", escape(d.schedule)), ("Status", escape(status))])
+    q = n.q_code or ""
+    if not q:
+        subject = "No Q-code"
+    elif d.q_known:
+        subject = (f"{escape(d.subject[:1].upper() + d.subject[1:])} - {escape(d.condition)}"
+                   f"&nbsp; <span style='color:var(--muted); font-family:Consolas,monospace;'>{escape(q)}</span>")
+    else:
+        subject = (f"<span style='color:var(--review);'>{escape(q)} - not in the decoder's ICAO list, read the "
+                   f"text</span>")
+    details = _grid([("Subject", subject),
+                     ("Levels", escape(d.levels) if d.levels and d.levels != "all levels" else ""),
+                     ("Area", escape(d.area)), ("Q-line", escape(d.q_summary))])
+    gloss = ""
+    if d.glossary:
+        gloss = ("<p style='margin-top:14px; color:var(--muted); font-size:8pt;'>"
+                 + " &nbsp;\u00b7&nbsp; ".join(f"<b>{escape(k)}</b> {escape(v)}" for k, v in d.glossary) + "</p>")
+    return "".join([f"<a name='notam-{escape(n.notam_id)}'></a>", head, title, summary,
+                    _section("Validity"), validity, _section("Details"), details,
+                    _section("Original NOTAM (as received)"), original_html(d), gloss])
+
+
+def _list_html(d: Decoded) -> str:
+    title = d.title if len(d.title) <= 46 else d.title[:44].rsplit(" ", 1)[0] + "..."
+    col = "var(--invalid)" if is_closure(d) else "var(--text)"
+    dot = "\u25cf " if is_closure(d) else ""
+    return ("<table width='100%' cellspacing='0' cellpadding='0'><tr>"
+            f"<td><b>{escape(d.notam.notam_id or '?')}</b>&nbsp;&nbsp;<span style='color:var(--muted);'>"
+            f"{escape(' '.join(d.notam.locations))}</span></td><td align='right'>{status_chip(d)}</td></tr></table>"
+            f"<div style='margin-top:3px; color:{col};{' font-weight:600;' if is_closure(d) else ''}'>"
+            f"{dot}{escape(title)}</div>")
 
 
 class NotamDecoderDialog(QDialog):
@@ -97,33 +154,52 @@ class NotamDecoderDialog(QDialog):
         now = now or datetime.now(timezone.utc)
         self.decoded = [decode(n, now, airport_name) for n in parse_notams(raw_text)]
         lay = QVBoxLayout(self)
-        note = QLabel(READ_ONLY_NOTE)
-        note.setWordWrap(True)
-        note.setStyleSheet(f"color:{pal('muted')};")
-        lay.addWidget(note)
+        lay.setContentsMargins(14, 14, 14, 10)
+        head = QLabel(f"<span style='font-size:12pt; font-weight:600;'>{escape(title)}</span>&nbsp;&nbsp;"
+                      f"<span style='color:{pal('muted')};'>{len(self.decoded)} NOTAM"
+                      f"{'' if len(self.decoded) == 1 else 's'}"
+                      + (f" \u00b7 <span style='color:{pal('invalid')};'>{sum(map(is_closure, self.decoded))} "
+                         f"closure{'' if sum(map(is_closure, self.decoded)) == 1 else 's'}</span>"
+                         if any(map(is_closure, self.decoded)) else "") + "</span>")
+        lay.addWidget(head)
         self.view = QTextBrowser()
         self.view.setOpenLinks(False)
+        self.view.setStyleSheet(f"QTextBrowser {{ border:1px solid {pal('border')}; background:{pal('panel')}; "
+                                f"padding:14px; }}")
         split = QSplitter(Qt.Orientation.Horizontal)
+        split.setHandleWidth(10)
         self.list = QListWidget()
-        self.list.setSpacing(3)
-        self.list.setWordWrap(True)
+        self.list.setStyleSheet(
+            f"QListWidget {{ border:1px solid {pal('border')}; background:{pal('panel')}; outline:0; }}"
+            f"QListWidget::item {{ border-bottom:1px solid {pal('border')}; }}"
+            f"QListWidget::item:selected {{ background:{pal('sel')}; border-left:3px solid {pal('accent')}; }}"
+            f"QListWidget::item:hover:!selected {{ background:{pal('hover')}; }}")
         for d in self.decoded:
-            it = QListWidgetItem(f"{d.notam.notam_id or '?'}   {' '.join(d.notam.locations)}\n{d.title}")
-            if is_closure(d):
-                it.setForeground(QColor(pal("invalid")))
-                it.setText("\u25cf " + it.text())
+            it = QListWidgetItem()
+            it.setData(Qt.ItemDataRole.UserRole, f"{d.notam.notam_id or '?'} {' '.join(d.notam.locations)} {d.title}")
+            it.setToolTip(d.title)
+            lbl = QLabel(resolve(_list_html(d)))
+            lbl.setTextFormat(Qt.TextFormat.RichText)
+            lbl.setContentsMargins(10, 8, 10, 8)
+            lbl.setStyleSheet("background:transparent;")
+            lbl.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            it.setSizeHint(lbl.sizeHint())
             self.list.addItem(it)
+            self.list.setItemWidget(it, lbl)
         self.list.currentRowChanged.connect(self._show)
         split.addWidget(self.list)
         split.addWidget(self.view)
-        split.setSizes([330, 820])
+        split.setSizes([340, 810])
         lay.addWidget(split, 1)
         if not self.decoded:
             self.view.setHtml(resolve("<p style='color:var(--muted);'>No NOTAM found in the text.</p>"))
         else:
             self.list.setCurrentRow(next((i for i, d in enumerate(self.decoded) if d.notam.notam_id == focus_id), 0))
         row = QHBoxLayout()
-        row.addStretch(1)
+        note = QLabel(READ_ONLY_NOTE)
+        note.setWordWrap(True)
+        note.setStyleSheet(f"color:{pal('muted')}; font-size:8pt;")
+        row.addWidget(note, 1)
         close = QPushButton("Close")
         close.clicked.connect(self.accept)
         row.addWidget(close)

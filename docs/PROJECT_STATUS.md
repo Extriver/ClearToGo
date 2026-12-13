@@ -887,7 +887,12 @@ See git history and `docs/ARCHITECTURE.md`.
   abbreviations, Doc 8400); unknown words/codes are shown as written and marked, never guessed. The status follows
   the D) daily schedule. Opened from: Dispatch Flow NOTAMs tab ('Decode' on every NOTAM), 'show NOTAM' in Checks
   (pop-up, Checks stays open - before: switched to the NOTAMs tab) and the NOTAM Analysis page ('Decode...').
-  Runway / aerodrome closures are shown in red (NOTAMs tab, exported report, decoder).
+  Runway / aerodrome closures are shown in red (NOTAMs tab, exported report, decoder, NOTAM Analysis table).
+  Redesign (operator 2026-12-13 'more professional, less messy'): standard abbreviations (RWY, ILS, THR, TORA...)
+  kept as written with an abbreviations footnote, only cryptic ones written out (CLSD, U/S, BTN, WIP); sentence case;
+  briefing-style titles ('ILS RWY 12 unserviceable', 'RWY 09/27 closed'); status chips (IN FORCE / NOT ACTIVE NOW /
+  STARTS IN ... / ENDED / CANCELLATION); detail pane = header, title, summary, Validity, Details (one-row Q-line),
+  original NOTAM card.
 - **Dispatcher name required (operator 2026-12-13).** Dispatch Flow, Flight step, under Captain: red until typed;
   Calculate refuses without it (like the captain, Q37); every new flight starts empty; saved with the flight
   (`flow_state["dispatcher"]`, `Flight.dispatcher_name`), shown in the flight header and the report. Flights saved

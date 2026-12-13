@@ -32,7 +32,8 @@ CNL = "A0203/26 NOTAMC A0190/26\nQ) XDZZ/QOBXX/IV/M/A/000/005/3200N03454E005\nA)
 def test_q_code_text_and_details_in_plain_language():
     d = decode(ILS, NOW, {"XDMB": "Demo Bravo"}.get)
     assert d.subject == "instrument landing system (ILS)" and d.condition == "unserviceable"
-    assert d.plain_text == "ILS runway 12 unserviceable"
+    assert d.plain_text == "ILS RWY 12 unserviceable" and d.title == "ILS RWY 12 unserviceable"
+    assert ("ILS", "instrument landing system") in d.glossary and d.chip == "IN FORCE"
     lines = dict(d.lines)
     assert lines["Airport / location"] == "XDMB (Demo Bravo)" and lines["Traffic"] == "IFR"
     assert lines["Area"] == "31°30'N 35°00'E, radius 25 NM" and lines["Levels"] == "all levels"
@@ -52,10 +53,10 @@ def test_unknown_words_are_kept_as_written_and_reported_never_guessed():
     assert "ZXQW" in text and "BLAH" in text and unknown == ["ZXQW", "BLAH"]
     assert not any(w.known for w in words if w.original in ("ZXQW", "BLAH"))
     words, unknown = decode_text("TWY B BTN TWY B2 AND B4 CLSD DUE TO CONSTRUCTION")
-    assert "".join(w.text for w in words) == "taxiway B between taxiway B2 and B4 closed due to construction"
+    assert "".join(w.text for w in words) == "TWY B between TWY B2 and B4 closed due to construction"
     assert unknown == []
     assert "".join(w.text for w in decode_text("CRANE 450M S OF THR RWY 27, HGT 180FT AMSL")[0]) == \
-        "crane 450 m south of threshold runway 27, height 180 ft above mean sea level"
+        "Crane 450 m south of THR RWY 27, height 180 ft AMSL"
 
 
 def test_unknown_q_code_is_said_not_guessed():
@@ -73,7 +74,7 @@ def test_daily_schedule_decides_in_force_now():
 
 def test_cancellation_says_what_it_cancels():
     d = decode(CNL, NOW)
-    assert d.title == "Cancels A0190/26: crane removed" and d.when_status == "cancellation"
+    assert d.title == "Cancels A0190/26 - crane removed" and d.chip == "CANCELLATION"
 
 
 def test_closures_are_red_in_the_decoder(qapp):
@@ -85,7 +86,10 @@ def test_closures_are_red_in_the_decoder(qapp):
     assert "AD CLSD TO ALL TFC EXC EMERG" in text  # original as received
     assert "Aerodrome closed to all traffic except emergency" in text  # plain language
     assert "CLOSED" in decoded_html(dlg.decoded[0]) and "CLOSED" not in decoded_html(dlg.decoded[1])
-    assert dlg.list.item(0).text().startswith("●") and not dlg.list.item(1).text().startswith("●")
+    assert "\u25cf" in dlg.list.itemWidget(dlg.list.item(0)).text()
+    assert "\u25cf" not in dlg.list.itemWidget(dlg.list.item(1)).text()
+    assert decode(RWY, NOW).title == "RWY 09/27 closed" and decode(AD, NOW).title == "Aerodrome closed"
+    assert "ORIGINAL NOTAM" in text.upper() and "Every day 22:00-06:00 UTC" in decoded_html(dlg.decoded[0])
     dlg.close()
 
 
@@ -111,3 +115,23 @@ def test_notam_page_decode_button(qapp):
     dlg = p.decode()
     assert dlg.current.notam.notam_id == "B0455/26" and len(dlg.decoded) == 2
     dlg.close()
+
+
+def test_runway_pairs_and_sentence_case():
+    from cleartogo.parsers.notam_decode import runway_pairs
+    assert runway_pairs(["09", "27", "12"]) == ["09/27", "12"] and runway_pairs(["03L", "21R"]) == ["03L/21R"]
+    words, _ = decode_text("RWY 09 CLSD. TWY A CLSD")
+    assert "".join(w.text for w in words) == "RWY 09 closed. TWY A closed"
+    assert "".join(w.text for w in decode_text("ACFT ABV FL100 PPR")[0]) == "Aircraft above FL100 PPR"
+
+
+def test_closures_red_on_the_notam_page(qapp):
+    from cleartogo.palette import c
+    from cleartogo.ui.pages.notam import NotamPage
+    p = NotamPage(None, None)
+    p.input.setPlainText(RWY + "\n\n" + ILS)
+    p.analyse()
+    ids = [p.items[r].notam.notam_id for r in range(p.table.rowCount())]
+    red = {ids[r]: p.table.item(r, 0).background().color().name().upper() == c("invalid_bg").upper()
+           for r in range(p.table.rowCount())}
+    assert red == {"A0201/26": True, "B0455/26": False}

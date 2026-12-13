@@ -131,6 +131,8 @@ Q_CONDITION = {
 TRAFFIC = {"I": "IFR", "V": "VFR", "IV": "IFR and VFR", "K": "checklist"}
 PURPOSE = {"N": "for the immediate attention of aircraft operators", "B": "for the pre-flight information bulletin",
            "O": "operationally significant for IFR flights", "M": "miscellaneous", "K": "checklist"}
+PURPOSE_SHORT = {"N": "immediate attention", "B": "PIB", "O": "operationally significant", "M": "miscellaneous",
+                 "K": "checklist"}
 SCOPE = {"A": "aerodrome", "E": "en-route", "W": "navigation warning", "K": "checklist"}
 NOTAM_TYPE = {"N": "New NOTAM", "R": "Replaces NOTAM", "C": "Cancels NOTAM"}
 
@@ -189,6 +191,30 @@ ABBREV = {
     "UNAVBL": "unavailable", "CHK": "check", "FOD": "foreign object debris", "OPMET": "operational meteorological information",
     "RDO": "radio", "RTS": "returned to service", "RMK": "remark", "RQMNTS": "requirements", "SKC": "sky clear",
 }
+# Standard abbreviations every dispatcher reads (operator 2026-12-13: "more professional"): kept as written in the
+# plain-language text, their meaning given in the abbreviations footnote. Only the cryptic ones (CLSD, U/S, BTN, WIP...)
+# are written out.
+KEEP = {
+    "RWY": "runway", "TWY": "taxiway", "TWR": "aerodrome control tower", "THR": "threshold",
+    "DTHR": "displaced threshold", "TDZ": "touchdown zone", "ARP": "aerodrome reference point",
+    "DER": "departure end of runway", "ILS": "instrument landing system", "LOC": "localizer", "LLZ": "localizer",
+    "GP": "glide path", "DME": "distance measuring equipment", "VOR": "VHF omnidirectional radio range",
+    "NDB": "non-directional radio beacon", "TACAN": "UHF tactical air navigation aid",
+    "PAPI": "precision approach path indicator", "VASIS": "visual approach slope indicator system",
+    "ALS": "approach lighting system", "RCLL": "runway centre line lights", "REDL": "runway edge lights",
+    "RVR": "runway visual range", "TORA": "take-off run available", "TODA": "take-off distance available",
+    "ASDA": "accelerate-stop distance available", "LDA": "landing distance available",
+    "AMSL": "above mean sea level", "AGL": "above ground level", "RFF": "rescue and fire fighting",
+    "ATC": "air traffic control", "ATIS": "automatic terminal information service", "IFR": "instrument flight rules",
+    "VFR": "visual flight rules", "IMC": "instrument meteorological conditions",
+    "VMC": "visual meteorological conditions", "SID": "standard instrument departure",
+    "STAR": "standard instrument arrival", "IAP": "instrument approach procedure", "RNAV": "area navigation",
+    "RNP": "required navigation performance", "GNSS": "global navigation satellite system",
+    "MSA": "minimum sector altitude", "OCA": "obstacle clearance altitude", "OCH": "obstacle clearance height",
+    "FAF": "final approach fix", "MAPT": "missed approach point", "PCN": "pavement classification number",
+    "AIP": "aeronautical information publication", "CAT": "category", "PPR": "prior permission required",
+    "NOTAM": "notice to airmen", "UTC": "coordinated universal time",
+}
 # words kept as written: identifiers, numbers, designators (09/27, B2, 180FT handled below)
 _NUM_UNIT = re.compile(r"^(\d+(?:\.\d+)?)(FT|M|NM|KM|KT|DEG|MIN|HR)$")
 _TOKEN = re.compile(r"[A-Z0-9/.\-']+|[^A-Z0-9/.\-'\s]+|\s+")
@@ -206,6 +232,7 @@ class Word:
     text: str
     original: str = ""
     known: bool = True
+    meaning: str = ""            # a standard abbreviation kept as written (RWY): its meaning, for the footnote
 
 
 @dataclass
@@ -228,6 +255,20 @@ class Decoded:
     text: list[Word] = field(default_factory=list)
     unknown_words: list[str] = field(default_factory=list)
     lines: list[tuple[str, str]] = field(default_factory=list)  # (label, value) for the details table
+    valid_from: str = ""
+    valid_to: str = ""
+    chip: str = ""               # short status: IN FORCE / NOT ACTIVE NOW / STARTS IN 2 h / ENDED / CANCELLATION
+    tone: str = ""               # active / inactive / future / ended / review
+    q_summary: str = ""          # the Q) line in one row: FIR - traffic - scope - purpose
+
+    @property
+    def glossary(self) -> list[tuple[str, str]]:
+        """Standard abbreviations kept as written in this NOTAM, with their meaning (footnote)."""
+        seen: dict[str, str] = {}
+        for w in self.text:
+            if w.meaning and w.original not in seen:
+                seen[w.original] = w.meaning
+        return list(seen.items())
 
     @property
     def plain_text(self) -> str:
@@ -280,6 +321,23 @@ def _when_status(n: Notam, now: datetime) -> str:
         return f"in force now - ends in {_span((n.end - now).total_seconds() / 60)}" + (
             " (estimated)" if n.end_estimated else "")
     return "in force now - end time not recognised"
+
+
+def _chip(status: str) -> tuple[str, str]:
+    """Short status chip and its tone from the full status text."""
+    if status == "cancellation":
+        return "CANCELLATION", "ended"
+    if status.startswith("starts in"):
+        return "STARTS IN " + status[len("starts in "):].upper(), "future"
+    if status.startswith("ended"):
+        return "ENDED", "ended"
+    if status.startswith("in force"):
+        return ("IN FORCE - PERMANENT" if "permanent" in status else "IN FORCE"), "active"
+    if status.startswith("valid, not active") or status.startswith("valid, but no"):
+        return "NOT ACTIVE NOW", "inactive"
+    if status.startswith("valid"):
+        return "SCHEDULED - CHECK TIMES", "review"
+    return "CHECK TIMES", "review"
 
 
 def decode_schedule(s: str) -> str:
@@ -355,7 +413,11 @@ def decode_text(text: str) -> tuple[list[Word], list[str]]:
         if not core:
             words.append(Word(tok))
             continue
-        if core in ABBREV:
+        if core in KEEP:
+            words.append(Word(tok, core, meaning=KEEP[core]))
+        elif re.fullmatch(r"FL\d{3}", core):
+            words.append(Word(tok))
+        elif core in ABBREV:
             words.append(Word(ABBREV[core] + tail, core))
         elif (m := _NUM_UNIT.match(core)):
             unit = {"FT": "ft", "M": "m", "NM": "NM", "KM": "km", "KT": "kt", "DEG": "°", "MIN": "min", "HR": "h"}[m[2]]
@@ -363,32 +425,106 @@ def decode_text(text: str) -> tuple[list[Word], list[str]]:
         elif re.fullmatch(r"[\d/.\-]+[LCR]?(/\d+[LCR]?)?", core) or re.fullmatch(r"[A-Z]\d{0,3}[A-Z]?", core) \
                 or re.fullmatch(r"[A-Z]{4}", core) and core.startswith("X") or re.fullmatch(r"[A-Z]\d{4}/\d{2}", core):
             words.append(Word(tok))  # 09/27, B2, A0190/26, codes: as written
-        elif "/" in core and all(p in ABBREV for p in core.split("/")):
-            words.append(Word(" / ".join(ABBREV[p] for p in core.split("/")) + tail, core))
+        elif "/" in core and all(p in KEEP or p in ABBREV for p in core.split("/")):
+            words.append(Word(tok, core, meaning=" / ".join(KEEP.get(p) or ABBREV[p] for p in core.split("/")))
+                         if all(p in KEEP for p in core.split("/")) else
+                         Word("/".join(p if p in KEEP else ABBREV[p] for p in core.split("/")) + tail, core))
         elif _PLAIN_WORD.fullmatch(core):  # an ordinary English word (CONSTRUCTION): lower case, not an abbreviation
             words.append(Word(core.lower() + tail, core))
         else:
             words.append(Word(tok, core, known=False))
             if core not in unknown:
                 unknown.append(core)
-    return words, unknown
+    return _sentence_case(words), unknown
+
+
+def _sentence_case(words: list[Word]) -> list[Word]:
+    """Capital letter at the start and after a full stop (only on a decoded lower-case word)."""
+    cap = True
+    for i, w in enumerate(words):
+        if not w.text.strip():
+            continue
+        if cap and w.known and w.text[:1].islower():
+            words[i] = Word(w.text[:1].upper() + w.text[1:], w.original, w.known, w.meaning)
+        cap = w.text.rstrip().endswith(".")
+    return words
+
+
+# Short subject names for the title line (standard abbreviations, as in a briefing): 'ILS RWY 12 unserviceable'.
+SHORT_SUBJECT = {
+    "MR": "RWY", "MX": "TWY", "MY": "Rapid exit TWY", "MT": "THR", "MN": "Apron", "MP": "Stands", "MK": "Parking area",
+    "MD": "Declared distances", "MA": "Movement area", "MS": "Stopway", "MC": "Clearway", "MW": "Strip / shoulder",
+    "FA": "Aerodrome", "FF": "RFF", "FU": "Fuel", "FT": "RVR (transmissometer)", "FM": "MET service",
+    "IC": "ILS", "IG": "GP", "IL": "LOC", "IN": "LOC", "ID": "DME (ILS)", "IS": "ILS CAT I", "IT": "ILS CAT II",
+    "IU": "ILS CAT III", "IO": "Outer marker", "IM": "Middle marker",
+    "LA": "Approach lights", "LC": "RWY centre line lights", "LE": "RWY edge lights", "LH": "High intensity RWY lights",
+    "LI": "RWY end identifier lights", "LP": "PAPI", "LV": "VASIS", "LT": "THR lights", "LZ": "TDZ lights",
+    "LX": "TWY centre line lights", "LY": "TWY edge lights", "LR": "All landing area lighting", "LB": "Aerodrome beacon",
+    "LK": "CAT II approach lighting",
+    "NA": "All radio navigation facilities", "NB": "NDB", "ND": "DME", "NM": "VOR/DME", "NN": "TACAN", "NT": "VORTAC",
+    "NV": "VOR", "GA": "GNSS (aerodrome)", "GW": "GNSS (area-wide)",
+    "OB": "Obstacle", "OL": "Obstacle lights",
+    "PA": "STAR", "PD": "SID", "PI": "Instrument approach", "PU": "Missed approach", "PH": "Holding",
+    "PM": "Aerodrome operating minima", "PO": "OCA / OCH", "PT": "Transition altitude / level",
+    "SA": "ATIS", "ST": "TWR", "SP": "Approach control", "SC": "ACC",
+    "RD": "Danger area", "RR": "Restricted area", "RP": "Prohibited area", "RT": "Temporary restricted area",
+    "CS": "SSR", "CT": "Terminal area radar", "CE": "En-route radar",
+}
+# Conditions shortened for the title (full text stays in the details).
+SHORT_CONDITION = {"AS": "unserviceable", "LC": "closed", "AU": "not available", "AC": "withdrawn for maintenance",
+                   "CT": "on test - do not use", "AW": "withdrawn", "CH": "changed", "HW": "work in progress",
+                   "CA": "active", "CE": "erected", "LT": "limited", "AK": "back in normal operation",
+                   "AO": "operational", "HX": "bird concentration", "LI": "closed to IFR", "LN": "closed at night"}
+
+
+def runway_pairs(runways: list[str]) -> list[str]:
+    """['09', '27', '12'] -> ['09/27', '12']: reciprocal runway ends joined with '/'."""
+    def recip(r: str) -> str:
+        n = int(r[:2])
+        m = n + 18 if n <= 18 else n - 18
+        side = {"L": "R", "R": "L", "C": "C"}.get(r[2:], "")
+        return f"{m:02d}{side}"
+    out, used = [], set()
+    for r in sorted(runways):
+        if r in used:
+            continue
+        used.add(r)
+        try:
+            o = recip(r)
+        except ValueError:
+            out.append(r)
+            continue
+        if o in runways and o not in used:
+            used.add(o)
+            out.append(f"{min(r, o)}/{max(r, o)}")
+        else:
+            out.append(r)
+    return out
 
 
 def _title(d: Decoded) -> str:
+    """One short line, as a briefing would say it: 'RWY 09/27 closed', 'ILS RWY 12 unserviceable'."""
     n = d.notam
     what = d.plain_text
+    q = n.q_code or ""
     if n.notam_type == "C":
-        head = f"Cancels {n.referenced_id or 'an earlier NOTAM'}" + (f": {what}" if what else "")
-    elif d.subject and d.condition and d.q_known:
-        head = f"{d.subject[:1].upper()}{d.subject[1:]} {d.condition}"
-        if n.runways and n.notam_type != "C":
-            head += f" - runway {', '.join(n.runways)}"
+        head = f"Cancels {n.referenced_id or 'an earlier NOTAM'}" + (f" - {what[:1].lower()}{what[1:]}" if what else "")
+    elif d.q_known and len(q) == 5 and q[3:5] != "XX":
+        subj, cond = q[1:3], q[3:5]
+        name = SHORT_SUBJECT.get(subj) or (d.subject[:1].upper() + d.subject[1:])
+        rw = runway_pairs(n.runways) if n.runways else []
+        head = f"{name} {SHORT_CONDITION.get(cond, d.condition)}"
+        if rw and subj[0] in "MILF" and subj not in ("MX", "MY", "MN", "MP", "MK", "FA", "FF", "FU", "FM"):
+            head = f"{name}{' ' if subj == 'MR' else ' RWY '}{', '.join(rw)} {SHORT_CONDITION.get(cond, d.condition)}"
+        elif rw:
+            head += f" - RWY {', '.join(rw)}"
     elif what:
-        head = what[:1].upper() + what[1:]
+        head = what
     else:
         head = "NOTAM"
-    if len(head) > 90:
-        head = head[:87].rsplit(" ", 1)[0] + "..."
+    head = head[:1].upper() + head[1:]
+    if len(head) > 80:
+        head = head[:77].rsplit(" ", 1)[0] + "..."
     return head
 
 
@@ -419,6 +555,10 @@ def decode(notam: Notam | str, now: Optional[datetime] = None, airport_name=None
     d.when = (f"{_fmt(n.start) or 'start not recognised'}  ->  "
               f"{'permanent' if n.permanent else (_fmt(n.end) + (' (estimated)' if n.end_estimated else '')) if n.end else 'end not recognised'}")
     d.when_status = _when_status(n, now)
+    d.chip, d.tone = _chip(d.when_status)
+    d.valid_from = _fmt(n.start) or "not recognised"
+    d.valid_to = ("permanent" if n.permanent else (_fmt(n.end) + (" (estimated)" if n.end_estimated else ""))
+                  if n.end else ("-" if n.is_cancellation else "not recognised"))
     d.schedule = decode_schedule(n.schedule)
     d.traffic = TRAFFIC.get(n.traffic, n.traffic)
     d.purpose = "; ".join(PURPOSE[c] for c in n.purpose if c in PURPOSE)
@@ -427,6 +567,9 @@ def decode(notam: Notam | str, now: Optional[datetime] = None, airport_name=None
     d.area = decode_coordinates(n.coordinates) if n.coordinates else ""
     d.text, d.unknown_words = decode_text(n.text)
     d.title = _title(d)
+    d.q_summary = " \u00b7 ".join(x for x in [
+        f"FIR {n.fir}" if n.fir else "", d.traffic, d.scope[:1].upper() + d.scope[1:],
+        ", ".join(PURPOSE_SHORT[c] for c in n.purpose if c in PURPOSE_SHORT)] if x)
     q_line = (f"{d.subject} - {d.condition}" if d.q_known else
               f"{q or '-'} (code not in the decoder's ICAO list - read the text)") if q else "no Q-code"
     d.lines = [(k, v) for k, v in [

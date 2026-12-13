@@ -80,6 +80,20 @@ class NotamPage(QWidget):
                                  i.notam.category.value, i.notam.confidence, i.notam.validity_text(),
                                  i.activity.value, i.status.value, "YES" if i.notam.requires_manual_review else "",
                                  i.notam.interpretation] for i in self.items], status_cols=(8,))
+        # runway / aerodrome closures in red (operator 2026-12-13), as in Dispatch Flow and the decoder
+        from PySide6.QtGui import QBrush, QColor
+        from ...palette import c as pal
+        from ..notam_decoder import CLOSURES
+        for r, i in enumerate(self.items):
+            if i.notam.category in CLOSURES and i.notam.notam_type != "C":
+                for col in range(self.table.columnCount()):
+                    it = self.table.item(r, col)
+                    if it is not None and col != 8:  # the status column keeps its own colour
+                        it.setForeground(QBrush(QColor(pal("invalid"))))
+                        it.setBackground(QBrush(QColor(pal("invalid_bg"))))
+                        f_ = it.font()
+                        f_.setBold(True)
+                        it.setFont(f_)
         self.detail.clear()
 
     def decode(self):
