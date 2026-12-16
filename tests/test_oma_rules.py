@@ -252,10 +252,11 @@ def test_circling_policy():
 def test_usa_alternate_table():
     apps = [Approach("27", "ILS", "ILS 27", 200, 800, [], True, "CAT I"),
             Approach("09", "RNP", "RNP 09", 400, 1600, [], False, "NPA")]
-    # two facilities, different runways: max(200,400)+200 = 600 ft, max(800,1600)+800 = 2400 m
-    # one facility (ILS 27): 600 ft / 2400 m as well -> both give 600/2400
-    assert _alt_min_case(apps, 2400, 600, "USA").status == Status.VALID
-    assert _alt_min_case(apps, 2300, 600, "USA").status == Status.INVALID
+    # USA / Canada sheet (OPR-USCAN-001): ILS 27 CAT I lowest 1/2 SM = 805 m.
+    # two facilities, different runways: max(200,400)+200 = 600 ft, max(805,1600)+805 (1/2 SM) = 2405 m
+    # one facility (ILS 27): 200+400 = 600 ft / 805+1609 = 2414 m -> the lower is 600 ft / 2405 m
+    assert _alt_min_case(apps, 2405, 600, "USA").status == Status.VALID
+    assert _alt_min_case(apps, 2400, 600, "USA").status == Status.INVALID
 
 
 def test_canada_one_precision():

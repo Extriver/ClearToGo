@@ -589,6 +589,76 @@ def oma_rules() -> list[Rule]:
              logic_ref="checks._rff_flow_flag / flow.flow_row",
              parameters={"flow_red_below": {"A330": 8}},
              verification_status=V.DRAFT, severity=Sev.RESTRICTIVE),
+        # operator sheet kept with the OM-A rules (company document, never in the installer)
+        Rule("OPR-USCAN-001", "USA / Canada airports - calculated per the A330 'Main differences' sheet",
+             "Operator decision 2026-12-16: every airport in the USA or Canada (departure, destination, alternates, "
+             "take-off alternate, en-route / EDTO) is ALWAYS calculated per the A330 sheet 'Main differences: "
+             "Europe - USA - Canada' (Revision 8, page 3, 26 Sep 2026). Approach category: Vref up to 140 kt CAT C, "
+             "above 140 kt CAT D. Take-off minimum 600 ft RVR; Canada: LVO take-off only for captains with 100 hours "
+             "or more. CAT I: 1/2 SM or RVR 1800 ft (the OM-A 10.1.5.2.4 facility table, note 4 and its equipment "
+             "penalties are not used there). CAT II: USA 1000 ft / 1200 ft, all three RVRs controlling; Canada "
+             "1200 ft (TDZ) and 600 ft (MID). CAT III: 700 ft TDZ, MID and stop-end 300 ft or above (rollout inop: "
+             "MID 400 ft). CAT II/III crosswind: USA 15 kt, Canada 20 kt. Alternates USA: 2 navaids with straight-in "
+             "approaches - add 200 ft and 1/2 SM to the HIGHER minima; 1 navaid with any approach - add 400 ft and "
+             "1 SM; CAT III - add 200 ft and 1/2 SM; CAT II - add 300 ft and 3/4 SM. Alternates Canada: 2 precision "
+             "approaches - add 200 ft and 1/2 SM to the LOWER minima, not below 400 ft and 1 SM; 1 precision approach "
+             "- add 300 ft and 1 SM, not below 600 ft and 2 SM; no precision approach - add 300 ft and 1 SM, not "
+             "below 800 ft and 2 SM. Airport minima: visibility and ceiling apply; gusts always apply. RFFS: USA "
+             "Index D, no reductions; Canada as Europe. Inexperienced captain: higher of minimum + 1/2 SM or 1 SM "
+             "(RVR: minimum + 2400 ft or 5000 ft). Extended delay with doors closed (to and from USA airports): "
+             "30 min inform passengers, 2 h food and water, 4 h disembark (OM-A 10.3.18.1.22). Approach ban "
+             "decision point: FAF (Canada: CAT II/III - RVR below minimum after the FAF - go-around). Slot: EDCT "
+             "-5 to +5 min.",
+             Src.DISPATCHER, "Weather",
+             source_document="A330 'Main differences: Europe - USA - Canada' Rev 8 p.3 (26 Sep 2026); operator "
+                             "decision 2026-12-16",
+             logic_ref="engine.region_rules (landing_minima / minima / checks)",
+             parameters={
+                 "USA": {
+                     "cat_c_max_vref_kt": 140,
+                     "takeoff_min_rvr_ft": 600,
+                     "cat1": {"vis_sm": 0.5, "rvr_ft": 1800},
+                     "cat2_rvr_ft": 1200, "cat3_rvr_ft": 700,
+                     "cat23_max_crosswind_kt": 15,
+                     "alternate": {"two_navaids": {"add_ft": 200, "add_sm": 0.5},
+                                   "one_navaid": {"add_ft": 400, "add_sm": 1},
+                                   "cat3": {"add_ft": 200, "add_sm": 0.5},
+                                   "cat2": {"add_ft": 300, "add_sm": 0.75}},
+                     "gusts_always": True, "rff_no_reductions": True,
+                     "inexperienced_vis": {"add_sm": 0.5, "min_sm": 1, "add_rvr_ft": 2400, "min_rvr_ft": 5000},
+                     "notes": ["CAT II: 1000 ft / 1200 ft - all three RVRs (TDZ, MID, rollout) are controlling "
+                               "(1200 ft used; 1000 ft not credited automatically).",
+                               "CAT III: TDZ RVR controlling; MID and stop-end 300 ft or above (rollout inop: MID "
+                               "400 ft or above).",
+                               "Approach ban decision point: FAF (OM-A 10.4.7).",
+                               "Slot: EDCT -5 to +5 min.",
+                               "Extended delay with doors closed (to and from USA airports): 30 min inform "
+                               "passengers, 2 h food and water, 4 h disembark - consult OM-A 10.3.18.1.22."]},
+                 "CANADA": {
+                     "cat_c_max_vref_kt": 140,
+                     "takeoff_min_rvr_ft": 600, "lvto_inexperienced_captain": False,
+                     "cat1": {"vis_sm": 0.5, "rvr_ft": 1800},
+                     "cat2_rvr_ft": 1200, "cat3_rvr_ft": 700,
+                     "cat23_max_crosswind_kt": 20,
+                     "alternate": {"two_precision": {"add_ft": 200, "add_sm": 0.5, "min_ft": 400, "min_sm": 1},
+                                   "one_precision": {"add_ft": 300, "add_sm": 1, "min_ft": 600, "min_sm": 2},
+                                   "npa_only": {"add_ft": 300, "add_sm": 1, "min_ft": 800, "min_sm": 2}},
+                     "gusts_always": True, "rff_no_reductions": False,
+                     "inexperienced_vis": {"add_sm": 0.5, "min_sm": 1, "add_rvr_ft": 2400, "min_rvr_ft": 5000},
+                     "notes": ["CAT II: 1200 ft if TDZ or MID RVR available; 1200 ft (TDZ) and 600 ft (MID) if both "
+                               "are available. Manual landing only if the autopilot is inoperative.",
+                               "CAT III: TDZ RVR controlling; MID and stop-end 300 ft or above (rollout inop: MID "
+                               "400 ft or above).",
+                               "Approach ban decision point: FAF. CAT II/III: RVR below the minimum after the FAF - "
+                               "go-around (OM-A 10.4.7).",
+                               "Slot: EDCT -5 to +5 min."]},
+             },
+             verification_status=V.DRAFT, severity=Sev.CRITICAL,
+             notes="Sheet received 2026-12-16 (A330, Revision 8, page 3). The sheet says the OM-A controls where they "
+                   "differ; the operator decided 2026-12-16 that USA / Canada airports are ALWAYS calculated per the "
+                   "sheet (register Q51). CAT II USA '1000 ft / 1200 ft': 1200 ft used (1000 ft not credited "
+                   "automatically). Alternates CAT II / CAT III: 'add' read as an increment to the approach minimum "
+                   "(the OM-A 10.1.5.4 USA table gives fixed values). Conversions: 1 SM = 1609 m, 1 ft = 0.3048 m."),
         # operator corrections of the authorised airports lists (company data, never in the installer)
         Rule("OPR-APL-001", "Authorised airports lists - operator corrections applied at import",
              "Operator 2026-11-16: rows of the type lists whose source document is wrong (columns swapped, ICAO "

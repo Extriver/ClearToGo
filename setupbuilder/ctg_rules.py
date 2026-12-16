@@ -204,6 +204,31 @@ TEMPLATE: list[dict] = [
                "precision and non-precision-only aerodromes. Otherwise tick 'not in this OM-A'.",
          spec={k: {"base_ceiling_ft": I("ft"), "base_vis_m": I("m"), "add_ft": I("ft"), "add_m": I("m")}
                for k in ("two_precision", "one_precision", "npa_only")}),
+    dict(id="OPR-USCAN-001", title="USA / Canada airports - airline's differences sheet (optional)",
+         cat="Weather", sev="CRITICAL", src="DISPATCHER", find=["USA", "Canada", "differences"],
+         guide="Optional airline decision: values used for EVERY airport in the USA or Canada instead of the OM-A "
+               "values (approach category by Vref, take-off minimum, CAT I/II/III lowest values, CAT II/III "
+               "crosswind, alternate increments, gusts, RFF reductions, inexperienced captain visibility). Leave a "
+               "value empty to keep the OM-A calculation for it; leave the rule out if the airline has no such "
+               "sheet.",
+         spec={reg: {"cat_c_max_vref_kt": I("kt", "CAT C up to this Vref, CAT D above"),
+                     "takeoff_min_rvr_ft": I("ft"),
+                     "lvto_inexperienced_captain": B("false = no LVO take-off for an inexperienced captain"),
+                     "cat1": {"vis_sm": F("SM"), "rvr_ft": I("ft")},
+                     "cat2_rvr_ft": I("ft"), "cat3_rvr_ft": I("ft"),
+                     "cat23_max_crosswind_kt": I("kt"),
+                     "alternate": ({"two_navaids": {"add_ft": I("ft"), "add_sm": F("SM")},
+                                    "one_navaid": {"add_ft": I("ft"), "add_sm": F("SM")},
+                                    "cat3": {"add_ft": I("ft"), "add_sm": F("SM")},
+                                    "cat2": {"add_ft": I("ft"), "add_sm": F("SM")}} if reg == "USA" else
+                                   {k: {"add_ft": I("ft"), "add_sm": F("SM"), "min_ft": I("ft"), "min_sm": F("SM")}
+                                    for k in ("two_precision", "one_precision", "npa_only")}),
+                     "gusts_always": B("wind including gusts in every role"),
+                     "rff_no_reductions": B("no RFFS category below the aircraft category"),
+                     "inexperienced_vis": {"add_sm": F("SM"), "min_sm": F("SM"), "add_rvr_ft": I("ft"),
+                                           "min_rvr_ft": I("ft")},
+                     "notes": TS("reminders shown on these airports (information)")}
+               for reg in ("USA", "CANADA")}),
     dict(id="OMA-10.1.5.4-06", title="Destination alternate requirement / dispatch without alternate",
          cat="Alternates", sev="CRITICAL", find=["without a destination alternate", "no alternate", "isolated"],
          guide="When a flight may be planned without a destination alternate: maximum flight time, ceiling and "
@@ -341,7 +366,7 @@ SUPERSEDES = {
 }
 # rules an airline may leave out of its file. Never an OM-A rule ClearToGo requires (airport_engine.
 # REQUIRED_OMA_RULES): a missing one makes every result UNKNOWN - for those, tick 'not in this OM-A' instead.
-OPTIONAL = {"OPR-RFF-001", "OPR-EDTO180-001", "OPR-APL-001"}
+OPTIONAL = {"OPR-RFF-001", "OPR-EDTO180-001", "OPR-APL-001", "OPR-USCAN-001"}
 AC_FIELDS = ("code", "name", "engine_count", "approach_category", "min_runway_width_m", "min_runway_length_m")
 RWYCC = ["6", "5", "4", "3", "2", "1", "0"]
 
@@ -847,6 +872,8 @@ WHERE = {
     "OMA-10.1.4.2-01": "Aerodrome rescue and fire-fighting (RFFS) policy, near aerodrome adequacy (EASA: 8.1.2).",
     "OMA-10.1.4.2.1-01": "The RFFS policy table (category required / accepted downgrades).",
     "OPR-RFF-001": "Airline decision - not from the OM-A. Ask the airline.",
+    "OPR-USCAN-001": "Airline document (e.g. a 'differences Europe - USA - Canada' sheet) - not from the OM-A. Ask "
+                     "the airline.",
     "OMA-10.1.4.3-01": "Aerodrome categorisation for crew qualification (EASA: chapter 5 or 8.1.2).",
     "OMA-6.1.4-01": "Crew qualification / commander experience (EASA: chapter 5).",
     "OMA-10.1.5.2.10-01": "Aerodrome operating minima, increments for inexperienced commanders (EASA: 8.1.3).",

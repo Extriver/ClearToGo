@@ -105,19 +105,21 @@ CASES = [
     ("edto-inexp-2300", "ALT1", [ILS], "27008KT 2300 BKN005", {"edto": True, "inexp": True}, V, 500, 2300),
     ("edto-inexp-2200", "ALT1", [ILS], "27008KT 2200 BKN005", {"edto": True, "inexp": True}, I, 500, 2300),
     ("edto-inexp-bkn004", "ALT1", [ILS], "27008KT 2300 BKN004", {"edto": True, "inexp": True}, I, 500, 2300),
-    # Canadian EDTO airport + inexperienced (example 10 pattern): captain 300 / 1500, EDTO only -> 500 ft / 2300 m
+    # Canadian EDTO airport + inexperienced: captain 300 ft / 1 SM (USA / Canada sheet, OPR-USCAN-001), EDTO only
+    # -> 500 ft / 1609 + 800 = 2409 m
     ("edto-can-inexp", "ALT1", [U27, C36], "36008KT 1 1/2SM BKN005",
-     {"country": "CA", "edto": True, "inexp": True, "rwys": R4}, V, 500, 2300),
+     {"country": "CA", "edto": True, "inexp": True, "rwys": R4}, V, 500, 2409),
     ("edto-can-inexp-bkn004", "ALT1", [U27, C36], "36008KT 1 1/2SM BKN004",
-     {"country": "CA", "edto": True, "inexp": True, "rwys": R4}, I, 500, 2300),
-    # USA one facility: 600 ft / 805+1600 = 2405 m; 1 1/2 SM (2414) passes, 1 1/4 SM (2012) fails
-    ("usa-1fac-1.5sm", "ALT1", [U27], "27008KT 1 1/2SM OVC006", {"country": "US"}, V, 600, 2405),
-    ("usa-1fac-1.25sm", "ALT1", [U27], "27008KT 1 1/4SM OVC006", {"country": "US"}, I, 600, 2405),
-    ("usa-1fac-ovc005", "ALT1", [U27], "27008KT 2SM OVC005", {"country": "US"}, I, 600, 2405),
-    # USA two facilities (27 and 09: different numbers): higher 250 ft / 1207 m + 200 / + 800 = 450 ft / 2007 m
-    ("usa-2fac-1.25sm", "ALT1", [U27, U09], "27008KT 1 1/4SM BKN005", {"country": "US"}, V, 450, 2007),
-    ("usa-2fac-1sm", "ALT1", [U27, U09], "27008KT 1SM BKN005", {"country": "US"}, I, 450, 2007),
-    ("usa-2fac-bkn004", "ALT1", [U27, U09], "27008KT 1 1/2SM BKN004", {"country": "US"}, I, 450, 2007),
+     {"country": "CA", "edto": True, "inexp": True, "rwys": R4}, I, 500, 2409),
+    # USA one facility (sheet: + 400 ft & 1 SM): 600 ft / 805+1609 = 2414 m; 1 1/2 SM (2414) passes, 1 1/4 fails
+    ("usa-1fac-1.5sm", "ALT1", [U27], "27008KT 1 1/2SM OVC006", {"country": "US"}, V, 600, 2414),
+    ("usa-1fac-1.25sm", "ALT1", [U27], "27008KT 1 1/4SM OVC006", {"country": "US"}, I, 600, 2414),
+    ("usa-1fac-ovc005", "ALT1", [U27], "27008KT 2SM OVC005", {"country": "US"}, I, 600, 2414),
+    # USA two facilities (27 and 09: different numbers): higher 250 ft / 1207 m + 200 ft / + 1/2 SM (805 m, sheet)
+    # = 450 ft / 2012 m
+    ("usa-2fac-1.25sm", "ALT1", [U27, U09], "27008KT 1 1/4SM BKN005", {"country": "US"}, V, 450, 2012),
+    ("usa-2fac-1sm", "ALT1", [U27, U09], "27008KT 1SM BKN005", {"country": "US"}, I, 450, 2012),
+    ("usa-2fac-bkn004", "ALT1", [U27, U09], "27008KT 1 1/2SM BKN004", {"country": "US"}, I, 450, 2012),
     # Canada one precision: greater of 600-2 (3219 m) and 500 ft / 1 1/2 SM -> 600 ft / 3219 m
     ("can-1p-2sm", "ALT1", [U27], "27008KT 2SM BKN006", {"country": "CA"}, V, 600, 3219),
     ("can-1p-1.5sm", "ALT1", [U27], "27008KT 1 1/2SM BKN006", {"country": "CA"}, I, 600, 3219),
@@ -134,10 +136,10 @@ CASES = [
     ("edto-can-bkn003", "ALT1", [U27], "27008KT 1SM BKN003", {"country": "CA", "edto": True}, I, 400, 1605),
     ("edto-usa-1sm", "ALT1", [U27], "27008KT 1SM BKN004", {"country": "US", "edto": True}, V, 400, 1605),
     ("edto-usa-3/4sm", "ALT1", [U27], "27008KT 3/4SM BKN004", {"country": "US", "edto": True}, I, 400, 1605),
-    # Canada two precision, separate runways - the HIGHER approach (example 4): 300 ft / 3/4 SM and 200 ft / 1/2 SM
-    # -> 300 + 200 = 500 ft, 3/4 + 1/2 = 1 1/4 SM (2012 m); above 400-1, so 500 ft / 2012 m
-    ("can-ex4-1.25sm", "ALT1", [U27H, C36], "36008KT 1 1/4SM BKN005", {"country": "CA", "rwys": R4}, V, 500, 2012),
-    ("can-ex4-1sm", "ALT1", [U27H, C36], "36008KT 1SM BKN005", {"country": "CA", "rwys": R4}, I, 500, 2012),
+    # Canada two precision, separate runways - the LOWER minima (USA / Canada sheet, 2026-12-16; was the higher,
+    # example 4): 300 ft / 3/4 SM and 200 ft / 1/2 SM -> 200 + 200 = 400 ft, 1/2 + 1/2 = 1 SM; not below 400-1
+    ("can-ex4-1.25sm", "ALT1", [U27H, C36], "36008KT 1 1/4SM BKN005", {"country": "CA", "rwys": R4}, V, 400, 1609),
+    ("can-ex4-3/4sm", "ALT1", [U27H, C36], "36008KT 3/4SM BKN005", {"country": "CA", "rwys": R4}, I, 400, 1609),
     # USA destination, precision: ceiling at or above DH (p.343) - OVC002 passes, OVC001 fails
     ("usa-dest-ovc002", "DEST", [U27], "27008KT 1SM OVC002", {"country": "US"}, V, 200, 805),
     ("usa-dest-ovc001", "DEST", [U27], "27008KT 1SM OVC001", {"country": "US"}, I, 200, 805),

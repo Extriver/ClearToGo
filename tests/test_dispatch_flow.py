@@ -362,7 +362,7 @@ def test_flow_shows_converted_minima_without_taf(qapp, tmp_path, monkeypatch):
     p.run()  # no TAF pasted at all
     rows = {r.icao: r for r in p.rows}
     # USA: 200 + 400 = 600 ft; 1/2 SM (805 m) + 1600 m = 2405 m visibility
-    assert rows["KBOS"].final_minima == "600 ft / VIS 2405 m (USA table)"
+    assert rows["KBOS"].final_minima == "600 ft / VIS 2414 m (USA table)"  # + 1 SM = 1609 m (USA / Canada sheet)
     # Canada one precision: max(600, 200 + 300) = 600 ft; max(2 SM 3219 m, 792 + 1609 = 2401) = 3219 m
     assert rows["CYYR"].final_minima == "600 ft / VIS 3219 m (Canada table)"
     assert rows["KBOS"].result == "INSUFFICIENT DATA" and any("TAF" in w for w in rows["KBOS"].why)
@@ -879,6 +879,7 @@ def test_approaches_tab_lists_all_with_status(qapp, tmp_path, monkeypatch):
     p = win.page("Dispatch Flow")
     p.dep.setText("LLBG")
     p.dest.setText("KBOS")
+    p.vref.setText("135")  # USA airport: approach category from Vref (operator sheet) - no item for it
     now = datetime.now(timezone.utc)
     p.wx.setPlainText(f"TAF KBOS {now - timedelta(hours=1):%d%H%M}Z {now - timedelta(hours=1):%d%H}/"
                       f"{now + timedelta(hours=23):%d%H} 04008KT P6SM BKN030=")
@@ -929,6 +930,7 @@ def test_click_approach_to_use_it(qapp, tmp_path, monkeypatch):
     p = win.page("Dispatch Flow")
     p.dep.setText("LLBG")
     p.dest.setText("KBOS")
+    p.vref.setText("135")  # USA airport: approach category from Vref (operator sheet) - no item for it
     now = datetime.now(timezone.utc)
     p.wx.setPlainText(f"TAF KBOS {now - timedelta(hours=1):%d%H%M}Z {now - timedelta(hours=1):%d%H}/"
                       f"{now + timedelta(hours=23):%d%H} 04008KT P6SM BKN030=")
@@ -1017,6 +1019,7 @@ def test_click_status_shows_calculation(qapp, tmp_path, monkeypatch):
     p = win.page("Dispatch Flow")
     p.dep.setText("LLBG")
     p.dest.setText("KBOS")
+    p.vref.setText("135")  # USA airport: approach category from Vref (operator sheet) - no item for it
     now = datetime.now(timezone.utc)
     p.wx.setPlainText(f"TAF KBOS {now - timedelta(hours=1):%d%H%M}Z {now - timedelta(hours=1):%d%H}/"
                       f"{now + timedelta(hours=23):%d%H} 04008KT P6SM BKN030=")
@@ -1049,6 +1052,7 @@ def test_tick_checked_clears_item_and_updates_status(qapp, tmp_path, monkeypatch
     p = win.page("Dispatch Flow")
     p.dep.setText("LLBG")
     p.dest.setText("KBOS")
+    p.vref.setText("135")  # USA airport: approach category from Vref (operator sheet) - no item for it
     now = datetime.now(timezone.utc)
     p.wx.setPlainText(f"TAF KBOS {now - timedelta(hours=1):%d%H%M}Z {now - timedelta(hours=1):%d%H}/"
                       f"{now + timedelta(hours=23):%d%H} 04008KT P6SM BKN030=")

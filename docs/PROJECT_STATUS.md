@@ -893,6 +893,21 @@ See git history and `docs/ARCHITECTURE.md`.
   briefing-style titles ('ILS RWY 12 unserviceable', 'RWY 09/27 closed'); status chips (IN FORCE / NOT ACTIVE NOW /
   STARTS IN ... / ENDED / CANCELLATION); detail pane = header, title, summary, Validity, Details (one-row Q-line),
   original NOTAM card.
+- **USA / Canada airports per the operator's differences sheet (operator 2026-12-16, register Q51).** Rule
+  `OPR-USCAN-001` (DRAFT, in `rules/oma_rev41.py` only - it reaches work computers in the OM-A pack; optional, NOT in
+  `REQUIRED_OMA_RULES`; Setup Builder template entry added). Every airport whose country is USA / Canada, in every
+  role, is calculated with the sheet's values (`engine/region_rules.py`): CAT I lowest 1/2 SM / RVR 1800 ft instead of
+  the OM-A 10.1.5.2.4 facility table, note 4 and its equipment penalties (a NOTAM outage there is a review item: use
+  the chart's minima for it); CAT II / III lowest RVR (1200 ft / 700 ft) and RVR notes; CAT II/III crosswind (USA 15 /
+  Canada 20 kt); approach category by Vref (new optional 'Vref (kt)' field in the Flight step, saved with the flight;
+  up to 140 kt C, above D; not entered = aircraft category and an item to check); take-off minimum 600 ft RVR; Canada:
+  no LVO take-off for an inexperienced captain; gusts in every role; USA RFF without reductions; inexperienced captain
+  visibility (min + 1/2 SM or 1 SM; RVR min + 2400 ft or 5000 ft; alternates not below 1 SM); USA alternate increments
+  (+400 ft / 1 SM, two navaids +200 ft / 1/2 SM to the higher, CAT II +300 ft / 3/4 SM, CAT III +200 ft / 1/2 SM added
+  to the approach minimum); Canada rows with the two-precision row added to the LOWER minima. Sheet notes (approach ban
+  point, EDCT, tarmac delay, all-RVRs-controlling) are shown as information on the airport. Conversions as for
+  forecasts (1 SM = 1609 m, 1/2 SM = 805 m). Without the rule (older pack) the OM-A calculation is unchanged. **The
+  operator must export a new OM-A rules pack for the work computers.**
 - **Dispatch aids (operator 2026-12-14, mock-ups approved).** Every answer is the SAME engine run again; nothing
   changes the flight until the dispatcher applies it.
   - *Re-check before departure* (`engine/recheck.py`, `ui/recheck_dialog.py`; 'Re-check...' in the Dispatch Flow

@@ -67,9 +67,32 @@ def reminder_text(rule) -> str:
     return f"OM-A reminder ({ref}): {text}"
 
 
+def _region_items(ctx: AirportContext, r: CheckResult) -> None:
+    """USA / Canada airports (operator sheet OPR-USCAN-001, 2026-12-16): approach category from Vref (an item to
+    check when Vref is not entered) and the sheet's notes (information)."""
+    from . import region_rules
+    region = ctx.airport.region if ctx.airport else ""
+    s = region_rules.sheet(ctx.rules, region)
+    if not s:
+        return
+    r.rule_refs.append(region_rules.R_USCAN)
+    r.details.append(f"{region_rules.NAMES[region]} airport: calculated per the operator's USA / Canada sheet "
+                     "(OPR-USCAN-001).")
+    ac = ctx.flags.get("approach_category") or {}
+    if ac.get("note"):
+        if ac.get("vref") is None:
+            r.status = Status.CONDITIONAL
+            r.reasons.append(f"Approach category ({region_rules.NAMES[region]}): {ac['note']}")
+        else:
+            r.details.append(ac["note"])
+    for n in s.get("notes") or []:
+        r.details.append(f"{region_rules.NAMES[region]}: {n}")
+
+
 def check_reminders(ctx: AirportContext) -> CheckResult:
     rules = reminder_rules(ctx.rules)
     r = CheckResult(CheckCategory.REMINDER, Status.VALID, title="OM-A reminders")
+    _region_items(ctx, r)
     if not rules:
         r.details.append("No OM-A reminders in the rule base.")
         return r
@@ -83,6 +106,6 @@ def check_reminders(ctx: AirportContext) -> CheckResult:
         r.status = Status.CONDITIONAL
         r.reasons.append(reminder_text(rule) + (f" (shown: {unsure})" if unsure else ""))
         r.rule_refs.append(rule.rule_id)
-    if r.status == Status.VALID:
+    if not any(x.startswith("OM-A reminder") for x in r.reasons):
         r.details.append("No OM-A reminder applies here.")
     return r

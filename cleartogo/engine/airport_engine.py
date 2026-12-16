@@ -24,6 +24,7 @@ from ..parsers.metar import parse_metar
 from ..parsers.notam import parse_notams
 from ..parsers.taf import parse_taf
 from ..rules.rule import RuleSet
+from . import region_rules
 from .charts import apply_charts
 from .landing_minima import compute_landing_minima
 from .checks import AIRPORT_CHECKS, EDTO_ALTERNATE_CHECKS
@@ -155,6 +156,8 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
     supplied: list[str] = []
     # published minima (Approach Minima Database) for the aircraft category; EDTO: category C (OM-A 10.5.1.7.2)
     cat = "C" if role == AirportRole.EDTO_ALTERNATE else (aircraft.approach_category if aircraft else "")
+    # USA / Canada (operator sheet OPR-USCAN-001, 2026-12-16): Vref up to 140 kt CAT C, above CAT D - every role
+    cat, cat_note = region_rules.approach_category(cat, airport.region if airport else "", flight.vref_kt, rules)
     airport, supplied = apply_charts(airport, cat)
     forced = ""
     if role != AirportRole.DEPARTURE:
@@ -189,6 +192,8 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
         window_start=start, window_end=end, now=now, rules=rules, window_notes=window_notes,
         window_assumed=assumed,
     )
+    if cat_note:
+        ctx.flags["approach_category"] = {"category": cat, "note": cat_note, "vref": flight.vref_kt}
     if start and end:
         try:
             ctx.notam_effects = analyze_notams(
@@ -327,7 +332,7 @@ def _apply_landing_minima(ctx: AirportContext, cat: str) -> None:
     for ap in a.approaches:
         outages = ctx.notam_effects.outages_for(ap.runway) if ctx.notam_effects else {}
         lm = compute_landing_minima(ap, cat, outages, ctx.rules,
-                                    ctx.aircraft.oma_family if ctx.aircraft else "")
+                                    ctx.aircraft.oma_family if ctx.aircraft else "", a.region)
         adjusted.append(lm.approach)
         ctx.landing_minima[lm.approach.label] = lm
         record.append({"approach": lm.approach.label, "status": lm.status.value, "reasons": list(lm.reasons),

@@ -24,6 +24,7 @@ from ..core.enums import AirportRole
 from ..core.models import Approach
 from ..core.units import M_PER_SM, parse_number, to_metres
 from ..rules.rule import need
+from . import region_rules
 from .context import AirportContext
 
 R_DEST = "OMA-10.1.5.4-02"
@@ -65,6 +66,18 @@ class MinimaResult:
     options: list[MinimaOption] = field(default_factory=list)
     problems: list[str] = field(default_factory=list)
     rule_refs: list[str] = field(default_factory=list)
+
+
+def _region(ctx: AirportContext) -> str:
+    return ctx.airport.region if ctx.airport else ""
+
+
+def _sheet(ctx: AirportContext, res: Optional["MinimaResult"] = None) -> Optional[dict]:
+    """USA / Canada operator sheet values for this airport (OPR-USCAN-001), or None."""
+    s = region_rules.sheet(ctx.rules, _region(ctx))
+    if s is not None and res is not None and region_rules.R_USCAN not in res.rule_refs:
+        res.rule_refs.append(region_rules.R_USCAN)
+    return s
 
 
 def _runway_number(rwy: str) -> str:
@@ -117,7 +130,9 @@ def _cat23_wind_ok(ctx: AirportContext, ap: Approach, res: MinimaResult) -> bool
         return True
     res.rule_refs.append(R_TW)
     us = ctx.airport is not None and ctx.airport.region == "USA"
-    lims = {"XW": [ctx.rules.param(R_TW, "cat23_max_crosswind_us_kt" if us else "cat23_max_crosswind_kt", 20)],
+    xw_sheet = (_sheet(ctx, res) or {}).get("cat23_max_crosswind_kt")  # USA 15 / Canada 20 kt (operator sheet)
+    lims = {"XW": [xw_sheet if xw_sheet is not None else
+                   ctx.rules.param(R_TW, "cat23_max_crosswind_us_kt" if us else "cat23_max_crosswind_kt", 20)],
             "TW": [ctx.rules.param(R_TW, "cat23_max_tailwind_kt", 10)], "HW": []}
     fid = f"FCOM-{ctx.aircraft.oma_family}-LIM-01" if ctx.aircraft and ctx.aircraft.oma_family else ""
     auto = ctx.rules.param(fid, "autoland") if fid else None
@@ -295,13 +310,27 @@ def _circling(ctx: AirportContext, h: int, v: int, res: MinimaResult) -> tuple[i
     return mdh + add, max(v, vis)
 
 
-def _inexperienced_dest(ctx: AirportContext, h: int, v: int, res: MinimaResult) -> tuple[int, int]:
+def _inexperienced_dest(ctx: AirportContext, h: int, v: int, res: MinimaResult, rvr: bool = False) -> tuple[int, int]:
     if not ctx.flight.commander_inexperienced:
         return h, v
     res.rule_refs.append(R_INEXP)
     p = lambda k, d: ctx.rules.param(R_INEXP, k, d)  # noqa: E731
-    return (max(h + p("dest_height_add_ft", 100), p("dest_height_floor_ft", 300)),
-            max(v + p("dest_vis_add_m", 750), p("dest_vis_floor_m", 1500)))
+    h2 = max(h + p("dest_height_add_ft", 100), p("dest_height_floor_ft", 300))
+    iv = _inexp_vis(ctx, res)
+    if iv is not None:  # USA / Canada sheet: higher of minimum + 1/2 SM or 1 SM (RVR: + 2400 ft or 5000 ft)
+        add, floor = iv[1] if rvr else iv[0]
+        return h2, max(v + add, floor)
+    return h2, max(v + p("dest_vis_add_m", 750), p("dest_vis_floor_m", 1500))
+
+
+def _inexp_vis(ctx: AirportContext, res: MinimaResult) -> Optional[tuple[tuple[int, int], tuple[int, int]]]:
+    """USA / Canada inexperienced-captain visibility (operator sheet): ((VIS add, VIS floor), (RVR add, RVR floor))
+    in metres, or None (OM-A 10.1.5.2.10 values apply)."""
+    iv = (_sheet(ctx, res) or {}).get("inexperienced_vis")
+    if not isinstance(iv, dict) or any(iv.get(k) is None for k in ("add_sm", "min_sm", "add_rvr_ft", "min_rvr_ft")):
+        return None
+    return ((region_rules.sm_m(iv["add_sm"]), region_rules.sm_m(iv["min_sm"])),
+            (region_rules.ft_m(iv["add_rvr_ft"]), region_rules.ft_m(iv["min_rvr_ft"])))
 
 
 def _captain_first(ctx: AirportContext) -> bool:
@@ -323,6 +352,9 @@ def _captain_minimum(ctx: AirportContext, h: int, v: int, res: MinimaResult) -> 
     if hf is None or vf is None:
         res.problems.append("Inexperienced captain minimum (OM-A 10.1.5.2.10) not configured in the rule.")
         return h, v, ""
+    iv = _inexp_vis(ctx, res)
+    if iv is not None:
+        vf = max(vf, iv[0][1])  # USA / Canada sheet: not below 1 SM
     h2, v2 = max(h, hf), max(v, vf)
     return h2, v2, (f"inexperienced captain minimum {h2} ft / {v2} m (not below {hf} ft / {vf} m, chart "
                     f"{h} ft / {v} m); then ")
@@ -334,6 +366,9 @@ def _inexperienced_alt(ctx: AirportContext, opt: MinimaOption, res: MinimaResult
     res.rule_refs.append(R_INEXP)
     hf = ctx.rules.param(R_INEXP, "alt_height_floor_ft", 300)
     vf = ctx.rules.param(R_INEXP, "alt_vis_floor_m", 1500)
+    iv = _inexp_vis(ctx, res)
+    if iv is not None:
+        vf = max(vf, iv[0][1])  # USA / Canada sheet: not below 1 SM
     # other alternates (take-off alternate): OM-A 10.1.5.2.10 - the planning minima, not less than 300 ft / 1500 m
     if opt.ceiling_ft < hf or opt.vis_m < vf:
         opt = MinimaOption(max(opt.ceiling_ft, hf), max(opt.vis_m, vf),
@@ -359,7 +394,7 @@ def _landing_options(ctx: AirportContext) -> MinimaResult:
                 continue
             if not _cat23_wind_ok(ctx, ap, res):
                 continue
-        h, v = _inexperienced_dest(ctx, ap.minimum_height_ft, ap.minimum_visibility_m, res)
+        h, v = _inexperienced_dest(ctx, ap.minimum_height_ft, ap.minimum_visibility_m, res, ap.vis_kind == "RVR")
         if ap.category == "CIRCLING":
             c, vis = _circling(ctx, h, v, res)
             desc = f"{ap.label} circling: ceiling {c} ft, visibility {vis} m (OM-A circling policy)"
@@ -524,16 +559,25 @@ def _usa_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
         return m[0], m[1], f"EDTO {m[2]} = {m[0]} ft / {m[1]} m; then USA "
 
     ca1, va1 = need(R_USA, one, "ceiling_add_ft", 400, "one_facility"), need(R_USA, one, "vis_add_m", 1600, "one_facility")
+    alt = (_sheet(ctx, res) or {}).get("alternate") or {}
+    tag = ""
+    if _sheet_add(alt.get("one_navaid")):  # USA operator sheet (OPR-USCAN-001): add 400 ft & 1 SM
+        ca1, va1 = _sheet_add(alt["one_navaid"])
+        tag = " (USA sheet)"
+    if any(_sheet_add(alt.get(k)) for k in ("one_navaid", "two_navaids", "cat2", "cat3")):
+        res.table += " (USA sheet)"
     for ap in base:
         st = start(ap)
         if st is None:
             continue
         h, v, first = st
         res.options.append(_inexperienced_alt(ctx, MinimaOption(
-            h + ca1, v + va1, f"{ap.label}: {first}one facility {h}+{ca1} ft / {v}+{va1} m = {h + ca1} ft / "
+            h + ca1, v + va1, f"{ap.label}: {first}one facility{tag} {h}+{ca1} ft / {v}+{va1} m = {h + ca1} ft / "
             f"{v + va1} m", [ap.label], vis_kind="VIS"), res))
     ca2, va2 = (need(R_USA, two, "ceiling_add_ft", 200, "two_facilities"),
                 need(R_USA, two, "vis_add_m", 800, "two_facilities"))
+    if _sheet_add(alt.get("two_navaids")):  # USA sheet: add 200 ft & 1/2 SM to the HIGHER minima
+        ca2, va2 = _sheet_add(alt["two_navaids"])
     straight = [ap for ap in base if ap.category in ("CAT I", "NPA")]
     for a, b in combinations(straight, 2):
         if _runway_number(a.runway) == _runway_number(b.runway):
@@ -544,9 +588,20 @@ def _usa_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
         h, v = max(sa[0], sb[0]), max(sa[1], sb[1])
         first = "EDTO minima of each approach; then USA " if edto else ""
         res.options.append(_inexperienced_alt(ctx, MinimaOption(
-            h + ca2, v + va2, f"{a.label} + {b.label}: {first}two facilities, higher {h} ft / {v} m +{ca2} ft / "
+            h + ca2, v + va2, f"{a.label} + {b.label}: {first}two facilities{tag}, higher {h} ft / {v} m +{ca2} ft / "
             f"+{va2} m = {h + ca2} ft / {v + va2} m", [a.label, b.label], vis_kind="VIS"), res))
-    if cat23:
+    if cat23 and not edto and (_sheet_add(alt.get("cat2")) or _sheet_add(alt.get("cat3"))):
+        # USA operator sheet: CAT II - add 300 ft & 3/4 SM, CAT III - add 200 ft & 1/2 SM to the approach minimum
+        for cat, key in (("CAT II", "cat2"), ("CAT III", "cat3")):
+            add = _sheet_add(alt.get(key))
+            if add is None:
+                continue
+            for ap in (x for x in cands if x.category == cat and _cat23_wind_ok(ctx, x, res)):
+                h, v = ap.minimum_height_ft or 0, ap.minimum_visibility_m or 0
+                res.options.append(MinimaOption(
+                    h + add[0], v + add[1], f"{ap.label}: usable {cat} ILS (USA sheet) {h}+{add[0]} ft / "
+                    f"{v}+{add[1]} m = {h + add[0]} ft / {v + add[1]} m", [ap.label], vis_kind="VIS"))
+    elif cat23:
         for cat, row, dflt in (("CAT II", c2, (300, 1200, 1200)), ("CAT III", c3, (200, 800, 550))):
             c, v, rv = (need(R_USA, row, "ceiling_ft", dflt[0], cat), need(R_USA, row, "vis_m", dflt[1], cat),
                         need(R_USA, row, "rvr_m", dflt[2], cat))
@@ -571,6 +626,22 @@ def _usa_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
     elif edto and any(ap.category in ("CAT II", "CAT III") for ap in cands):
         res.problems.append("CAT II/III not used (LVO approval / crew qualification).")
     return res
+
+
+def _sheet_add(row) -> Optional[tuple[int, int]]:
+    """(add ft, add m) of an operator-sheet alternate row {"add_ft", "add_sm"}, or None."""
+    if not isinstance(row, dict) or row.get("add_ft") is None or row.get("add_sm") is None:
+        return None
+    return int(row["add_ft"]), region_rules.sm_m(row["add_sm"])
+
+
+def _sheet_canada_row(row) -> Optional[dict]:
+    """Operator-sheet Canada row {"add_ft", "add_sm", "min_ft", "min_sm"} as the OM-A table row keys."""
+    add = _sheet_add(row)
+    if add is None or row.get("min_ft") is None or row.get("min_sm") is None:
+        return None
+    return {"base_ceiling_ft": int(row["min_ft"]), "base_vis_m": region_rules.sm_m(row["min_sm"]),
+            "add_ft": add[0], "add_m": add[1], "add_sm": float(row["add_sm"])}
 
 
 # --------------------------------------------------------------------------- Canada alternate table
@@ -607,6 +678,12 @@ def _canada_alternate(ctx: AirportContext) -> MinimaResult:
     prec = [ap for ap in cands if ap.category in ("CAT I", "CAT II", "CAT III")]
     npa = [ap for ap in cands if ap.category in ("NPA", "CIRCLING")]
     p = lambda k: ctx.rules.param(R_CAN, k) or {}  # noqa: E731
+    alt = (_sheet(ctx, res) or {}).get("alternate") or {}
+    sheet_rows = {k: _sheet_canada_row(alt.get(k)) for k in ("two_precision", "one_precision", "npa_only")}
+    if any(sheet_rows.values()):
+        # Canada operator sheet (OPR-USCAN-001, 2026-12-16): its rows replace the OM-A table rows
+        p = lambda k: sheet_rows.get(k) or ctx.rules.param(R_CAN, k) or {}  # noqa: E731
+        res.table += " (Canada sheet)"
     for ap in cands:
         _rvr_as_visibility_note(ap, res)
 
@@ -630,7 +707,7 @@ def _canada_alternate(ctx: AirportContext) -> MinimaResult:
         if sm is not None:
             # chart printed in statute miles and the table adds statute miles: add in SM, convert once - two rounded
             # halves (805 + 805 m) would require 1610 m for 1 SM = 1609 m (audit 2026-11-20)
-            add_sm = round(row["add_m"] / M_PER_SM * 16) / 16
+            add_sm = row.get("add_sm") or round(row["add_m"] / M_PER_SM * 16) / 16
             vis = max(row["base_vis_m"], to_metres(sm + add_sm, "SM") or v + row["add_m"])
         else:
             vis = max(row["base_vis_m"], v + row["add_m"])
@@ -641,11 +718,19 @@ def _canada_alternate(ctx: AirportContext) -> MinimaResult:
             [ap.label for ap in aps], vis_kind="VIS"), res))
 
     two = p("two_precision")
+    lower = bool(sheet_rows.get("two_precision"))
     if two:
         for a, b in combinations(prec, 2):
             if rwy_phys.get(a.runway, a.runway) == rwy_phys.get(b.runway, b.runway):
                 continue  # 'separate runways': physically separate (09/27 is one runway)
             sa, sb = start(a), start(b)
+            if lower:
+                # Canada sheet: add to the LOWER minima - each approach of the pair is a candidate; the most
+                # favourable result is used, i.e. the lower minima
+                for ap, st in ((a, sa), (b, sb)):
+                    build(two, st[0], st[1], st[2], "two precision approaches, separate runways - lower minima "
+                          f"(with {(b if ap is a else a).label})", [ap], st[3])
+                continue
             hi = sa if sa[1] >= sb[1] else sb
             h, v = max(sa[0], sb[0]), max(sa[1], sb[1])
             sm = hi[2] if hi[1] == v else None

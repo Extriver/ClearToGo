@@ -322,6 +322,7 @@ class Flight:
     takeoff_alternate: str = ""
     takeoff_alternate_time_min: Optional[int] = None  # flight time departure -> T/O alternate (OEI)
     crew_cat23_qualified: bool = False  # crew qualified to use CAT II/III minima / credit
+    vref_kt: Optional[int] = None  # planned landing Vref (USA / Canada approach category, OPR-USCAN-001)
     captain_narrow_runway_trained: bool = False  # OM-A 10.3.18.3.4.5
     edto_alternates: list[str] = field(default_factory=list)  # EDTO en-route alternates
     # OFP fuel figures in kg (entered by the dispatcher). Keys: block, taxi, trip, contingency, alternate,

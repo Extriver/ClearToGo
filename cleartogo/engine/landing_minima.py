@@ -21,6 +21,7 @@ from typing import Optional
 
 from ..core.enums import Status
 from ..core.models import Approach
+from . import region_rules
 
 R_NPA = "OMA-10.1.5.2.3-01"
 R_CAT1 = "OMA-10.1.5.2.4-01"
@@ -67,10 +68,11 @@ def _kind_label(kind: str) -> str:
 
 
 def compute_landing_minima(ap: Approach, aircraft_cat: str, outages: dict[str, str], rules,
-                           family: str = "") -> LandingMinima:
+                           family: str = "", region: str = "") -> LandingMinima:
     """``outages``: equipment kind -> 'out' | 'possible' for the approach runway (ALS, HIRL, REIL, RCL, TDZL, OM,
     MM, RVR). ``family``: the aircraft's OM-A family (CAT II/III: the approved minima of the Ops Specs apply).
-    Returns the adjusted approach and the calculation record."""
+    ``region``: USA / CANADA - the operator's sheet (OPR-USCAN-001) replaces the OM-A CAT I table and adds its
+    CAT II / III values. Returns the adjusted approach and the calculation record."""
     res = LandingMinima(replace(ap))
     h, v = ap.minimum_height_ft, ap.minimum_visibility_m
     kind = ap.vis_kind
@@ -81,23 +83,27 @@ def compute_landing_minima(ap: Approach, aircraft_cat: str, outages: dict[str, s
     if h is None or v is None:
         return res
     cls = (ap.approach_lighting or "").upper()
-    if ap.category in ("NPA", "CAT I") and cls not in CLASS_NAMES:
+    sheet_cat1 = ap.category == "CAT I" and region_rules.value(rules, region, "cat1") is not None
+    if ap.category in ("NPA", "CAT I") and cls not in CLASS_NAMES and not sheet_cat1:
         # operator 2026-11-18 (OPR-LGT-001): lights present and serviceable unless a NOTAM says otherwise
         cls = str(rules.param("OPR-LGT-001", "unknown_facility_class", "BASIC") or "BASIC").upper()
         if cls not in CLASS_NAMES:
             cls = "BASIC"
         res.steps.append(CalcStep("NOTE", f"Approach lighting not entered - {CLASS_NAMES[cls]} assumed "
                                           "(lights serviceable unless NOTAM, OPR-LGT-001).", "OPR-LGT-001", h, v))
-    if ap.category in ("NPA", "CAT I") and not aircraft_cat:
+    if ap.category in ("NPA", "CAT I") and not aircraft_cat and not sheet_cat1:
         _flag(res, "Aircraft approach category not recorded - OM-A lowest minima (10.1.5.2.3 / 10.1.5.2.4) cannot be "
                    "selected. Enter the category in the aircraft type.", Status.UNKNOWN)
         return res
     if ap.category == "NPA":
         h, v = _npa(res, ap, aircraft_cat, cls, kind, h, v, outages, rules)
+    elif sheet_cat1:
+        h, v = _cat1_region(res, ap, region, kind, h, v, outages, rules)
     elif ap.category == "CAT I":
         h, v = _cat1(res, ap, aircraft_cat, cls, kind, h, v, outages, rules)
     elif ap.category in ("CAT II", "CAT III"):
         h, v = _lvo_approval(res, ap, family, h, v, rules)
+        h, v = _cat23_region(res, ap, region, h, v, rules)
         res.steps.append(CalcStep("NOTE", f"{ap.category}: ground / airborne equipment requirements (OM-A "
                                           "10.1.5.2.6 / 10.1.5.2.7) are not evaluated automatically.", "", h, v))
     res.approach.minimum_height_ft, res.approach.minimum_visibility_m = h, v
@@ -271,4 +277,44 @@ def _cat1(res, ap, cat, cls, kind, h, v, outages, rules):
     if len(applied) > 1:
         _flag(res, "Several equipment penalties on one approach: combination not defined in the OM-A - added "
                    "together (conservative), review.")
+    return h, v
+
+
+def _cat1_region(res, ap, region, kind, h, v, outages, rules):
+    """USA / Canada (operator sheet, OPR-USCAN-001): CAT I lowest values 1/2 SM or RVR 1800 ft. The OM-A 10.1.5.2.4
+    facility table, note 4 and its equipment penalties are not used there (operator 2026-12-16)."""
+    rules.get(region_rules.R_USCAN)
+    c1 = region_rules.value(rules, region, "cat1") or {}
+    name = region_rules.label(region)
+    res.steps.append(CalcStep("NOTE", f"{region_rules.NAMES[region]} airport: CAT I per the operator sheet - OM-A "
+                                      "10.1.5.2.4 (facility table, note 4, equipment penalties) not used.",
+                              region_rules.R_USCAN, h, v))
+    if kind == "RVR" and c1.get("rvr_ft") is not None:
+        v = _floor(res, "RVR", v, region_rules.ft_m(c1["rvr_ft"]), f"CAT I RVR {c1['rvr_ft']} ft - {name}",
+                   region_rules.R_USCAN, h, v, "m")
+    elif c1.get("vis_sm") is not None:
+        v = _floor(res, _kind_label(kind), v, region_rules.sm_m(c1["vis_sm"]),
+                   f"CAT I visibility {c1['vis_sm']:g} SM - {name}", region_rules.R_USCAN, h, v, "m")
+    out = sorted(k for k in outages if k in ("OM", "MM", "ALS", "HIRL", "RCL", "TDZL", "RVR"))
+    if out:
+        _flag(res, f"{', '.join(out)} {'not available' if out == ['RVR'] else 'inoperative'} (NOTAM): the OM-A "
+                   "10.1.5.2.4 penalties are not used at USA / Canada airports - use the chart minima for the "
+                   "inoperative equipment (enter them as the approach minimum), review.")
+    return h, v
+
+
+def _cat23_region(res, ap, region, h, v, rules):
+    """USA / Canada (operator sheet): CAT II / CAT III lowest RVR, and the RVR notes (all RVRs controlling...)."""
+    s = region_rules.sheet(rules, region)
+    if not s:
+        return h, v
+    rules.get(region_rules.R_USCAN)
+    name = region_rules.label(region)
+    ft = s.get("cat2_rvr_ft" if ap.category == "CAT II" else "cat3_rvr_ft")
+    if isinstance(ft, (int, float)) and not isinstance(ft, bool):
+        v = _floor(res, "RVR", v, region_rules.ft_m(ft), f"{ap.category} RVR {ft:g} ft - {name}",
+                   region_rules.R_USCAN, h, v, "m")
+    for n in s.get("notes") or []:
+        if str(n).upper().startswith(ap.category.upper()):
+            res.steps.append(CalcStep("NOTE", f"{region_rules.NAMES[region]}: {n}", region_rules.R_USCAN, h, v))
     return h, v

@@ -83,10 +83,11 @@ def _enroute(icao, country, edto, body, apps=None, **fk):
 
 def test_canadian_edto_airport_edto_increment_only():
     # company procedure 2026-11-24: EDTO increment only, never together with the Canada table (replaces the
-    # stacking of 2026-11-17): 200+200 = 400 ft, 800+800 = 1600 m
-    assert _enroute("EDC1", "Canada", True, "27008KT 1600 BKN004").status == Status.VALID
-    assert _enroute("EDC1", "Canada", True, "27008KT 1600 BKN003").status == Status.INVALID
-    assert _enroute("EDC1", "Canada", True, "27008KT 1500 BKN004").status == Status.INVALID
+    # stacking of 2026-11-17). CAT I lowest 1/2 SM (805 m, USA / Canada sheet OPR-USCAN-001): 200+200 = 400 ft,
+    # 805+800 = 1605 m
+    assert _enroute("EDC1", "Canada", True, "27008KT 1SM BKN004").status == Status.VALID
+    assert _enroute("EDC1", "Canada", True, "27008KT 1SM BKN003").status == Status.INVALID
+    assert _enroute("EDC1", "Canada", True, "27008KT 1600 BKN004").status == Status.INVALID
 
 
 def test_non_canadian_edto_airport_unchanged():
@@ -97,21 +98,23 @@ def test_non_canadian_edto_airport_unchanged():
 
 def test_canadian_60_min_airport_published_minima():
     # procedure 2026-11-24: 60-min en-route airport, any region - published minima, no table addition
-    # (ILS 27 DH 200 / VIS 800 m; no ceiling requirement for a precision approach outside the destination rule)
-    w = _enroute("ENC1", "Canada", False, "27008KT 0800 BKN002")
+    # (ILS 27 DH 200 / VIS 800 m raised to the sheet's CAT I 1/2 SM = 805 m; no ceiling requirement for a precision
+    # approach outside the destination rule)
+    w = _enroute("ENC1", "Canada", False, "27008KT 1/2SM BKN002")
     assert w.status == Status.VALID, w.reasons
     assert any("60-min en-route airport" in x for x in w.reasons + w.details)
-    assert _enroute("ENC1", "Canada", False, "27008KT 0700 BKN002").status == Status.INVALID
+    assert _enroute("ENC1", "Canada", False, "27008KT 0800 BKN002").status == Status.INVALID
 
 
 # ------------------------------------------------------------------ US en-route airports (operator 2026-11-17)
 
 def test_us_edto_airport_edto_increment_only():
-    # procedure 2026-11-24 (example 9): US operating minimum + EDTO increment, no USA alternate table: 400 ft / 1600 m
-    w = _enroute("EDU1", "USA", True, "27008KT 1600 BKN004")
+    # procedure 2026-11-24 (example 9): US operating minimum (CAT I 1/2 SM = 805 m, sheet) + EDTO increment, no USA
+    # alternate table: 400 ft / 1605 m
+    w = _enroute("EDU1", "USA", True, "27008KT 1SM BKN004")
     assert w.status == Status.VALID, w.reasons
-    assert _enroute("EDU1", "USA", True, "27008KT 1600 BKN003").status == Status.INVALID
-    assert _enroute("EDU1", "USA", True, "27008KT 1500 BKN004").status == Status.INVALID
+    assert _enroute("EDU1", "USA", True, "27008KT 1SM BKN003").status == Status.INVALID
+    assert _enroute("EDU1", "USA", True, "27008KT 1600 BKN004").status == Status.INVALID
 
 
 def test_us_edto_cat2_edto_increment_only():
@@ -123,9 +126,9 @@ def test_us_edto_cat2_edto_increment_only():
 
 
 def test_us_60_min_airport_published_minima():
-    # procedure 2026-11-24: published (landing) minima; US airport: ceiling at least DH (200 ft), VIS 800 m
-    assert _enroute("ENU1", "USA", False, "27008KT 0800 BKN002").status == Status.VALID
-    assert _enroute("ENU1", "USA", False, "27008KT 0700 BKN002").status == Status.INVALID
+    # procedure 2026-11-24: published (landing) minima; US airport: ceiling at least DH (200 ft), VIS 1/2 SM (sheet)
+    assert _enroute("ENU1", "USA", False, "27008KT 1/2SM BKN002").status == Status.VALID
+    assert _enroute("ENU1", "USA", False, "27008KT 0800 BKN002").status == Status.INVALID
 
 
 def test_60_min_airport_outside_usa_canada_published_minima():
@@ -180,7 +183,7 @@ def test_calculation_states_country_rules_and_conversion():
     assert "Canada alternate table is NOT added" in t and "lowest TAF value that meets it: 1SM" in t
     *_, u = assess("ALT1", [U27], "27008KT 2SM BKN008", country="US")
     t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", minima_summary(u)))
-    assert "USA alternate table applied" in t and "1 1/2SM" in t
+    assert "USA alternate increments of the operator" in t and "1 1/2SM" in t
     *_, x = assess("ALT1", [ILSV], "27008KT 9999 BKN030", edto=True)
     assert "rules applied" not in minima_summary(x)
 

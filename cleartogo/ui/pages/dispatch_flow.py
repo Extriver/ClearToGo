@@ -15,7 +15,7 @@ from html import escape
 from typing import Optional
 
 from PySide6.QtCore import QDate, QDateTime, Qt, QTime, QTimer
-from PySide6.QtGui import QKeySequence, QShortcut
+from PySide6.QtGui import QIntValidator, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
     QApplication,
@@ -815,6 +815,18 @@ class DispatchFlowPage(QWidget):
         self.dispatcher.setText(DEFAULT_DISPATCHER)
         self.dispatcher.textChanged.connect(self._style_dispatcher)
         f1.addWidget(self.dispatcher, 6, 0, 1, 1)
+        # Vref: USA / Canada approach category (operator sheet OPR-USCAN-001, 2026-12-16)
+        self.vref = QLineEdit()
+        self.vref.setMaxLength(3)
+        self.vref.setPlaceholderText("kt - USA / Canada flights")
+        self.vref.setValidator(QIntValidator(60, 250, self))
+        self.vref.setToolTip("Planned landing Vref (kt). USA / Canada airports: Vref up to 140 kt = approach "
+                             "category C, above 140 kt = category D (operator USA / Canada sheet). Not entered: "
+                             "the aircraft category is used and the flight shows an item to check.")
+        vref_lbl = QLabel("Vref (kt)")
+        vref_lbl.setObjectName("FieldLabel")
+        f1.addWidget(vref_lbl, 5, 1, 1, 1)
+        f1.addWidget(self.vref, 6, 1, 1, 1)
         self._style_dispatcher()
         self.captain.hide()
         self.captain.currentIndexChanged.connect(self._style_captain)
@@ -1119,6 +1131,7 @@ class DispatchFlowPage(QWidget):
         self._steps_timer.timeout.connect(self._update_steps)
         for sig in (self.afp.textChanged, self.dep.textChanged, self.dest.textChanged, self.wx.textChanged,
                     self.notam_box.textChanged, self.captain.currentIndexChanged, self.flight_no.textChanged,
+                    self.vref.textChanged,
                     self.reg.textChanged, self.aircraft.currentIndexChanged, self.std.dateTimeChanged,
                     self.sta.dateTimeChanged, self.edto_table.itemChanged):
             sig.connect(lambda *_a: self._steps_timer.start())  # (the signal value is not a delay)
@@ -1737,7 +1750,7 @@ class DispatchFlowPage(QWidget):
             if charts:
                 combo.addItem("All saved approaches (best)", "all")
                 for ch in charts:
-                    combo.addItem(self._chart_text(ch, "C" if role == "EDTO" else self._cat()), f"chart:{ch.id}")
+                    combo.addItem(self._chart_text(ch, self._cat_for(icao, role, a)), f"chart:{ch.id}")
                     # EDTO: category C minima (OM-A 10.5.1.7.2); 60-min airports: the aircraft category
             else:
                 combo.addItem("No approach saved - use 'Enter approach...'", "none")
@@ -1781,7 +1794,7 @@ class DispatchFlowPage(QWidget):
             if used is not None:
                 from ...engine.flow import approach_overview
                 from ...engine.charts import chart_labels
-                cat = "C" if used.role == "EDTO" else self._cat()
+                cat = self._cat_for(icao, used.role)
                 by_label = {v: k for k, v in chart_labels(charts, cat).items()}
                 cid = next((by_label.get(o["approach"]) for o in approach_overview(used.assessment)
                             if o["status"] == "USED"), None)
@@ -1802,6 +1815,25 @@ class DispatchFlowPage(QWidget):
     def _cat(self) -> str:
         ac = self.services.repo.get_aircraft(self.aircraft.currentData() or "")
         return (ac.approach_category if ac else "") or "C"
+
+    def _vref(self) -> Optional[int]:
+        t = self.vref.text().strip()
+        return int(t) if t.isdigit() and int(t) > 0 else None
+
+    def _cat_for(self, icao: str, role: str, airport=None) -> str:
+        """Approach category of the minima shown / used: EDTO category C; USA / Canada airports per the operator
+        sheet (Vref up to 140 kt C, above D - OPR-USCAN-001)."""
+        from ...engine.region_rules import approach_category
+        base = "C" if role == "EDTO" else self._cat()
+        a = airport if airport is not None else self.services.repo.get_airport(icao)
+        region = a.region if a else ""
+        if not region:
+            return base
+        try:
+            rules = self.services.repo.load_ruleset()
+        except Exception:
+            return base
+        return approach_category(base, region, self._vref(), rules)[0]
 
     @staticmethod
     def _chart_text(ch: ApproachChart, cat: str) -> str:
@@ -1939,7 +1971,7 @@ class DispatchFlowPage(QWidget):
                 continue
             a = repo.get_airport(icao)
             ch = next((c for c in (a.charts if a else []) if str(c.id) == data.split(":")[1]), None)
-            snap = chart_snapshot(ch, "C" if role == "EDTO" else self._cat(), a.elevation_ft) if ch else None
+            snap = chart_snapshot(ch, self._cat_for(icao, role, a), a.elevation_ft) if ch else None
             if snap and icao not in planned:
                 planned[icao] = snap
         fl = Flight(flight_number=self.flight_no.text().strip().upper() or "FLOW", flight_date=etd.date(), departure=self.dep.text().strip().upper(),
@@ -1947,7 +1979,7 @@ class DispatchFlowPage(QWidget):
                     registration=self.reg.text().strip().upper(), aircraft_type=self.aircraft.currentData() or "",
                     etd=etd, eta=eta, std=etd, sta=eta, times_basis="STD/STA",
                     commander_category=self.captain.currentData() or "",
-                    dispatcher_name=" ".join(self.dispatcher.text().split()),
+                    dispatcher_name=" ".join(self.dispatcher.text().split()), vref_kt=self._vref(),
                     edto=bool(edto_alts), edto_alternates=edto_alts, edto_alternate_windows=windows,
                     edto_alternate_minutes={k: v for k, v in self._edto_minutes().items() if k in edto_alts},
                     enroute_alternates=enr_alts, enroute_alternate_windows=enr_windows,
@@ -2055,7 +2087,7 @@ class DispatchFlowPage(QWidget):
             "dest": self.dest.text().strip().upper(), "aircraft": self.aircraft.currentData() or "",
             "reg": self.reg.text().strip().upper(), "std": _from_qdt(self.std.dateTime()).isoformat(),
             "sta": _from_qdt(self.sta.dateTime()).isoformat(), "captain": self.captain.currentData() or "",
-            "dispatcher": " ".join(self.dispatcher.text().split()),
+            "dispatcher": " ".join(self.dispatcher.text().split()), "vref": self._vref(),
             "alternates": self._alternates(), "enroute": [list(e) for e in self._edto_rows(raw=True)],
             "briefing": self.wx.toPlainText(), "notams": self.notam_box.toPlainText(),
             "afp": self.afp.toPlainText(),
@@ -2105,6 +2137,7 @@ class DispatchFlowPage(QWidget):
         cap = st.get("captain") or ("INEXPERIENCED" if st.get("inexperienced") else "")
         self.captain.setCurrentIndex(max(self.captain.findData(cap), 0))
         self.dispatcher.setText(st.get("dispatcher") or DEFAULT_DISPATCHER)  # saved before 2026-12-13: enter it
+        self.vref.setText(str(st["vref"]) if st.get("vref") else "")
         for a in st.get("alternates", []):
             self.alt_list.addItem(a)
         self.edto_table.blockSignals(True)
@@ -2424,6 +2457,7 @@ class DispatchFlowPage(QWidget):
         self.afp_note.setText("")
         self.captain.setCurrentIndex(0)
         self.dispatcher.setText(DEFAULT_DISPATCHER)  # every new flight: the dispatcher enters the name (2026-12-13)
+        self.vref.clear()
         self.alt_list.clear()
         self.edto_table.setRowCount(0)
         self.rwycc_table.setRowCount(0)
@@ -3106,12 +3140,12 @@ class DispatchFlowPage(QWidget):
         charts = a.charts if a and not a.reference_stub else []
         seen = {o["approach"] for o in ov}
         from ...engine.charts import chart_labels as _cl
-        lbls = _cl(charts, "C" if row.role == "EDTO" else self._cat())
+        lbls = _cl(charts, self._cat_for(row.icao, row.role, a))
         missing = [c for c in charts if lbls.get(c.id) not in seen]
         colors = {"USED": pal("valid"), "usable": pal("text"), "NOT USABLE": pal("invalid")}
 
         from ...engine.charts import chart_labels
-        cat = "C" if row.role == "EDTO" else self._cat()
+        cat = self._cat_for(row.icao, row.role, a)
         by_label = {v: k for k, v in chart_labels(charts, cat).items()}
 
         def chart_id(label: str):

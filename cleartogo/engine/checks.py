@@ -20,6 +20,7 @@ from ..parsers.common import VISIBILITY_10KM_OR_MORE, Wind
 from ..parsers.notam import Activity
 from ..parsers.taf import ForecastConditions, ForecastPeriod
 from ..rules.rule import need
+from . import region_rules
 from .context import AirportContext
 from .minima import MinimaOption, best_lowest_minimum, planning_options
 
@@ -545,6 +546,9 @@ def check_wind(ctx: AirportContext) -> CheckResult:
         include_gusts = True  # crosswind table values are 'gust included'
     if ctx.airport and ctx.airport.region and ctx.role.is_alternate:
         include_gusts = True  # USA/Canada alternates: wind including gusts (10.1.7.4 box)
+    if region_rules.value(ctx.rules, ctx.airport.region if ctx.airport else "", "gusts_always"):
+        include_gusts = True  # USA / Canada operator sheet (OPR-USCAN-001): gusts always apply, every role
+        r.rule_refs.append(region_rules.R_USCAN)
     precip = _precipitation_in_window(ctx)
     frozen = {w for w in precip if any(c in w for c in FROZEN_CODES) or w.startswith("FZ")}
     rwycc = "5" if precip else "6"
@@ -1400,6 +1404,12 @@ def check_takeoff_minima(ctx: AirportContext) -> CheckResult:
     lvp_below = ctx.rules.param(R_TOMIN, "lvp_below_m", 400)
     req = ctx.rules.param(R_TOMIN, "minimum_rvr_m", 175)
     basis = f"take-off minimum RVR {req} m (OM-A 10.1.5.1.3 / Ops Specs LVTO)"
+    region = ctx.airport.region if ctx.airport else ""
+    to_ft = region_rules.value(ctx.rules, region, "takeoff_min_rvr_ft")
+    if to_ft is not None:  # USA / Canada operator sheet (OPR-USCAN-001): 600 ft
+        r.rule_refs.append(region_rules.R_USCAN)
+        req = region_rules.ft_m(to_ft)
+        basis = f"take-off minimum RVR {to_ft} ft = {req} m ({region_rules.label(region)})"
     ac = ctx.aircraft
     spec = ctx.rules.param(R_OPSPEC, ac.oma_family) if ac and ac.oma_family else None
     if isinstance(spec, dict):
@@ -1410,6 +1420,12 @@ def check_takeoff_minima(ctx: AirportContext) -> CheckResult:
             basis = f"take-off minimum {req} m - {ac.oma_family} has no LVTO approval in the Ops Specs (OM-A 2.3.1)"
         else:
             req = max(req, lvto)
+    if (region_rules.value(ctx.rules, region, "lvto_inexperienced_captain", True) is False
+            and ctx.flight.commander_inexperienced and lvp_below and req < lvp_below):
+        # Canada sheet: LVO take-off only for captains with 100 hours or more (OM-A 6.1.4: inexperienced = less)
+        req = lvp_below
+        basis = (f"take-off minimum {req} m - {region_rules.NAMES[region]}: no LVO take-off for an inexperienced "
+                 f"captain (operator sheet, OPR-USCAN-001)")
     r.details.append(f"Applied: {basis}; assessed at ETD {ctx.window_text.split(' - ')[0]}.")
     vals: list[tuple[str, Optional[int], bool]] = []  # (label, RVR/visibility, temporary)
     statuses: list[Status] = []
@@ -1534,6 +1550,13 @@ def check_rff(ctx: AirportContext) -> CheckResult:
     r.details.append(f"Aircraft RFFS category {req} ({src_req}); airport category {cat} ({src}).")
     if cat >= req:
         r.reasons.append(f"RFFS category {cat} meets the aircraft category {req}.")
+        return r
+    if region_rules.value(ctx.rules, a.region if a else "", "rff_no_reductions"):
+        # USA operator sheet (OPR-USCAN-001): aircraft index, no reductions - every role
+        r.rule_refs.append(region_rules.R_USCAN)
+        r.status = Status.INVALID
+        r.reasons.append(f"RFFS category {cat} below aircraft category {req} - "
+                         f"{region_rules.NAMES[a.region]}: no reductions ({region_rules.label(a.region)}).")
         return r
     if ctx.role.is_alternate:
         below = p("alternate_categories_below", 2)

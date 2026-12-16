@@ -514,9 +514,12 @@ def minima_rows(a: AirportAssessment):
         if floors:
             what = "; ".join(_raised_text(s["text"]) for s in raised)
             src = next((s["ref"] for s in reversed(floors) if s.get("ref")), "")
-            rows.append(("2. Company minimum (OM-A)", _ft(last.get("h")), _m(last.get("v")),
+            sheet = src.startswith("OPR-USCAN")  # USA / Canada: operator sheet, not the OM-A table (2026-12-16)
+            rows.append(("2. Company minimum (USA / Canada sheet)" if sheet else "2. Company minimum (OM-A)",
+                         _ft(last.get("h")), _m(last.get("v")),
                          (("&#9650; " + what) if raised else "no change - chart is at or above it")
-                         + (f" &nbsp;[{_src(src)}]" if src else ""), "raised" if raised else ""))
+                         + (f" &nbsp;[{_src(src, 'operator sheet' if sheet else 'OM-A')}]" if src else ""),
+                         "raised" if raised else ""))
         for s in steps:
             if s["layer"] == "NOTE" and "not entered" in s["text"]:
                 pass  # lights serviceable unless NOTAM (OPR-LGT-001) - standard assumption, no note needed
@@ -586,6 +589,8 @@ def minima_rows(a: AirportAssessment):
             else:
                 why = f"{' / '.join(adds)}: {label}" if adds else f"{label}: no addition"
         links = " ".join(_src(r) for r in _TABLE_RULES.get(label, []))
+        if "sheet" in (pm.get("table") or ""):
+            links = _src("OPR-USCAN-001", "operator sheet")  # USA / Canada sheet values (2026-12-16)
         if a.role.name == "DESTINATION" and "inexperienced captain minima" in desc:
             links = (links + " " + inexp_link).strip()
         kind = "RVR" if pm.get("vis_kind") == "RVR" else "VIS"
@@ -686,9 +691,13 @@ def _country_box(a: AirportAssessment, chosen: Optional[dict], pm: dict) -> str:
     elif role == "ENROUTE_ALTERNATE":
         lines.append(f"60-min en-route airport in {name}: published minima, no alternate-table addition (Q30).")
     elif role in ("DESTINATION_ALTERNATE", "TAKEOFF_ALTERNATE"):
-        lines.append(f"{name} alternate table applied (OM-A 10.1.5.4, {name} only, "
-                     f"{'p.345' if region == 'USA' else 'p.346'}) - see the planning line; visibility compared as "
-                     "visibility (no VIS/RVR conversion credit).")
+        if "sheet" in (pm.get("table") or ""):
+            lines.append(f"{name} alternate increments of the operator's USA / Canada sheet applied (OPR-USCAN-001) - "
+                         "see the planning line; visibility compared as visibility (no VIS/RVR conversion credit).")
+        else:
+            lines.append(f"{name} alternate table applied (OM-A 10.1.5.4, {name} only, "
+                         f"{'p.345' if region == 'USA' else 'p.346'}) - see the planning line; visibility compared "
+                         "as visibility (no VIS/RVR conversion credit).")
     if pm.get("vis_m"):
         from ..parsers.common import parse_visibility_sm_token
         steps = ["1/4", "1/2", "3/4", "1", "1+1/4", "1+1/2", "1+3/4", "2", "2+1/2", "3", "4", "5", "6"]

@@ -59,11 +59,14 @@ def explain_minimum(a: AirportAssessment) -> list[tuple[str, list[str]]]:
 
     raised = [s["text"] for s in steps if s["layer"] == "OM-A FLOOR" and " raised " in s["text"]]
     floors = [s for s in steps if s["layer"] == "OM-A FLOOR"]
+    sheet = any(s.get("ref", "").startswith("OPR-USCAN") for s in floors)
+    who = "USA / Canada sheet" if sheet else "OM-A"
     if raised:
-        out.append(("2. Company minimum (OM-A)", ["The OM-A company minimum is higher than the chart, so it is "
-                                                  "raised:"] + raised))
+        out.append((f"2. Company minimum ({who})", [f"The {who} company minimum is higher than the chart, so it "
+                                                    "is raised:"] + raised))
     elif floors:
-        out.append(("2. Company minimum (OM-A)", ["The chart is at or above the OM-A company minimum - no change."]))
+        out.append((f"2. Company minimum ({who})", [f"The chart is at or above the {who} company minimum - no "
+                                                    "change."]))
 
     pens = [s["text"] for s in steps if s["layer"] == "EQUIPMENT"]
     notam = a.check(CheckCategory.NOTAM)

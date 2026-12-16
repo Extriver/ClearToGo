@@ -182,11 +182,13 @@ def test_d9_dispatch_without_alternate_counts_confirmed_runways_only():
 def test_d10_edto_alternate_does_not_depend_on_the_country():
     """Audit D10 (2026-11-20): with stacking, a missing country silently skipped the USA / Canada table. Since the
     procedure of 2026-11-24 an EDTO alternate gets the EDTO increment only, in every region, so the country is not
-    needed: 400 ft / 1600 m whatever the country."""
+    needed: 400 ft / 1600 m whatever the country. USA / Canada (operator sheet OPR-USCAN-001, 2026-12-16): the CAT I
+    lowest visibility is 1/2 SM (805 m), so 400 ft / 1605 m there."""
     for country in ("", "USA", "Canada", "Testland"):
         a = _edto("EDT1", country, [ILS27V], "27008KT 9999 BKN005")
         pm = a.flags.get("planning_min") or {}
-        assert (pm.get("ceiling_ft"), pm.get("vis_m")) == (400, 1600), country
+        want = 1605 if country in ("USA", "Canada") else 1600
+        assert (pm.get("ceiling_ft"), pm.get("vis_m")) == (400, want), country
         assert a.check(CheckCategory.WEATHER).status == Status.VALID, country
 
 
