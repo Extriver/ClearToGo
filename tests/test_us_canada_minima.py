@@ -214,3 +214,21 @@ def test_approach_runway_missing_only_from_the_reference_list_is_unknown_not_inv
     assert ref.status == Status.UNKNOWN, (ref.status, text)
     assert "not in the reference runway list" in text and "Airports database" in text
     assert result("").status == Status.INVALID
+
+
+def test_alternate_planning_ignores_the_wind_when_counting_approaches():
+    """Operator 2026-12-16: at an EDTO alternate the forecast wind does not remove a runway from the planning minima
+    ('weather doesn't count'). Canada, inexperienced captain, ILS 27 and ILS 36 (separate runways), wind 27035KT:
+    runway 36 has a 35 kt crosswind but still counts. Hand calculation: captain 300 ft / 1 SM (1609 m) -> EDTO
+    + 200 ft / + 800 m = 500 ft / 2409 m -> Canada sheet two precision, lower minima + 200 ft / + 1/2 SM (805 m) =
+    700 ft / 3214 m (not the one-precision row: 800 ft / 4018 m)."""
+    from test_audit_independent import C36, R4, U27, assess
+    st, c, v, a = assess("ALT1", [U27, C36], "27035KT 2SM BKN007", country="CA", edto=True, inexp=True, rwys=R4)
+    assert (c, v) == (700, 3214), a.flags.get("planning_min")
+    assert "two precision" in (a.flags.get("planning_min") or {}).get("description", "")
+    # every alternate (operator answer 2026-12-16): a destination alternate counts runway 36 too - captain 300 ft /
+    # 1 SM, then two precision lower + 200 ft / + 1/2 SM = 500 ft / 2414 m (one precision would be 600 ft / 3219 m)
+    st, c, v, a = assess("ALT1", [U27, C36], "27035KT 2SM BKN007", country="CA", inexp=True, rwys=R4)
+    assert (c, v) == (500, 2414), a.flags.get("planning_min")
+    assert "not suitable (wind)" not in " ".join(a.check(CheckCategory.WEATHER).details
+                                                 + a.check(CheckCategory.WEATHER).reasons)

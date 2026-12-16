@@ -908,7 +908,7 @@ See git history and `docs/ARCHITECTURE.md`.
   point, EDCT, tarmac delay, all-RVRs-controlling) are shown as information on the airport. Conversions as for
   forecasts (1 SM = 1609 m, 1/2 SM = 805 m). Without the rule (older pack) the OM-A calculation is unchanged. **The
   operator must export a new OM-A rules pack for the work computers.**
-  EDTO alternates in the USA / Canada (operator 2026-12-16): EDTO increment first, then the sheet's alternate increments ON TOP (report: separate 'EDTO increment' line, then 'USA / Canada sheet on top'); blank country at an EDTO alternate = UNKNOWN.
+  EDTO alternates in the USA / Canada (operator 2026-12-16): EDTO increment first, then the sheet's alternate increments ON TOP (report: separate 'EDTO increment' line, then 'USA / Canada sheet on top'); blank country at an EDTO alternate = UNKNOWN. At every alternate the forecast wind no longer removes a runway from the planning minima (a runway unusable only because of the wind still counts as a precision approach / NAVAID, operator 2026-12-16, Q51 (h)); only when no approach runway suits the wind is the airport still not usable.
 - **Dispatch aids (operator 2026-12-14, mock-ups approved).** Every answer is the SAME engine run again; nothing
   changes the flight until the dispatcher applies it.
   - *Re-check before departure* (`engine/recheck.py`, `ui/recheck_dialog.py`; 'Re-check...' in the Dispatch Flow

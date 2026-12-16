@@ -85,10 +85,18 @@ def _runway_number(rwy: str) -> str:
 
 
 def _candidates(ctx: AirportContext, res: MinimaResult) -> list[Approach]:
+    """Approaches the planning minima may use. At every alternate (EDTO, destination, take-off, en-route) the
+    forecast wind does not remove a runway: a runway unusable only because of the weather still counts as an
+    approach / NAVAID (operator 2026-12-16, register Q51 (h)); the wind check reports the wind on its own. Only the
+    destination / departure use the wind-suitable runways. If NO approach runway is suitable for the wind, the wind
+    still removes them (the airport cannot be used at all - never a silent pass, e.g. with reference runways where the
+    wind check is at most CONDITIONAL)."""
     aps = [ap for ap in ctx.available_approaches if ap.category != "VISUAL"]
+    wind = (ctx.role in (AirportRole.DESTINATION, AirportRole.DEPARTURE) or ctx.wind_ok_runways is None
+            or not any(ap.runway in ctx.wind_ok_runways for ap in aps))
     # no runway data at all (published approaches only): wind suitability is unknown, not "unsuitable" - the
     # wind check reports it as not evaluated
-    if ctx.wind_ok_runways is not None and ctx.airport is not None and ctx.airport.runways:
+    if wind and ctx.wind_ok_runways is not None and ctx.airport is not None and ctx.airport.runways:
         suitable = [ap for ap in aps if ap.runway in ctx.wind_ok_runways]
         dropped = sorted({ap.runway for ap in aps} - set(ctx.wind_ok_runways))
         if dropped:
