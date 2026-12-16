@@ -7,6 +7,8 @@ from __future__ import annotations
 
 from datetime import timedelta
 
+import pytest
+
 from cleartogo.core.enums import AirportRole, CheckCategory, Status
 from cleartogo.core.models import AircraftType, AirportDataInput, Approach, Flight
 from cleartogo.engine import region_rules
@@ -205,3 +207,26 @@ def test_us_one_navaid_adds_one_statute_mile():
     pm = a.flags["planning_min"]
     assert (pm["ceiling_ft"], pm["vis_m"]) == (600, 805 + 1609), pm
     assert a.check(CheckCategory.WEATHER).status == Status.VALID
+
+
+@pytest.fixture(scope="module")
+def qapp():
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6 import QtWidgets
+    return QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+
+
+def test_sheet_link_opens_the_rule_text(qapp, tmp_path, monkeypatch):
+    """Operator 2026-12-16: the [operator sheet] link has no OM-A page - it opens the rule as recorded instead of
+    'no OM-A page recorded'."""
+    from cleartogo.ui import oma_page_dialog as d
+    from cleartogo.ui.services import Services
+    told = []
+    monkeypatch.setattr(d.QMessageBox, "information", lambda *a, **k: told.append(a))
+    services = Services(tmp_path / "s.db")
+    dlg = d.open_rule_source(None, services.repo, region_rules.R_USCAN)
+    assert dlg is not None and not told
+    html = d.rule_text_html(services.repo.load_ruleset().get(region_rules.R_USCAN))
+    assert region_rules.R_USCAN in html and "Main differences" in html
+    dlg.close()

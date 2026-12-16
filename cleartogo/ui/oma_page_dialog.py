@@ -154,10 +154,13 @@ class OmaPageDialog(QDialog):
         super().closeEvent(e)
 
 
-def open_rule_source(parent, repo, rule_id: str, find: str = "") -> Optional[OmaPageDialog]:
+def open_rule_source(parent, repo, rule_id: str, find: str = "") -> Optional[QDialog]:
     """Show the OM-A page(s) of a rule. Explains what is missing instead of failing silently."""
     rule = repo.load_ruleset().get(rule_id)
     pages = rule_pages(rule.notes if rule else "")
+    if not pages and rule is not None:
+        # not an OM-A page (e.g. the operator's USA / Canada sheet, OPR-USCAN-001): show the rule as recorded
+        return show_rule_text(parent, rule)
     if not pages:
         QMessageBox.information(parent, "OM-A source", f"{rule_id}: no OM-A page recorded for this rule.")
         return None
@@ -169,5 +172,36 @@ def open_rule_source(parent, repo, rule_id: str, find: str = "") -> Optional[Oma
                                 f"page {pages[0]})")
         return None
     dlg = OmaPageDialog(pdf, pages, f"{rule_id} {rule.title if rule else ''}".strip(), parent, find=find)
+    dlg.show()
+    return dlg
+
+
+def rule_text_html(rule) -> str:
+    """The rule as recorded (title, source, status, text, notes) - for rules that have no OM-A page."""
+    from html import escape
+    status = getattr(rule.verification_status, "value", str(rule.verification_status))
+    rows = [("Source", rule.reference), ("Revision", rule.revision), ("Status", status)]
+    h = [f"<h3>{escape(rule.rule_id)} - {escape(rule.title)}</h3><table cellpadding='3'>"]
+    h += [f"<tr><td><b>{k}</b></td><td>{escape(str(v))}</td></tr>" for k, v in rows if v]
+    h.append("</table>")
+    h.append("<p>" + escape(rule.description).replace("; ", ";<br>").replace(". ", ".<br>") + "</p>")
+    if rule.notes:
+        h.append(f"<p style='color:gray'><b>Notes:</b> {escape(rule.notes)}</p>")
+    return "".join(h)
+
+
+def show_rule_text(parent, rule) -> QDialog:
+    from PySide6.QtWidgets import QTextBrowser
+    dlg = QDialog(parent)
+    dlg.setWindowTitle(f"{rule.rule_id} - source")
+    dlg.resize(760, 600)
+    lay = QVBoxLayout(dlg)
+    lay.addWidget(QLabel("This rule is not an OM-A page - its text as recorded in the rules:"))
+    view = QTextBrowser(dlg)
+    view.setHtml(rule_text_html(rule))
+    lay.addWidget(view)
+    close = QPushButton("Close", dlg)
+    close.clicked.connect(dlg.close)
+    lay.addWidget(close, alignment=Qt.AlignmentFlag.AlignRight)
     dlg.show()
     return dlg
