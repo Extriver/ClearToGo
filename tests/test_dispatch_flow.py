@@ -139,11 +139,12 @@ def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
     names = {i["name"]: i["level"] for i in p.check_items}
     assert names.get("Take-off minimum") == "ok" and p.check_box.count() == len(p.check_items)  # passed shown too
     p.select_airport(next(i for i, r in enumerate(p.rows) if r.icao == "KBOS"))
-    # CYYR (Canadian EDTO airport): chart DH 200 / RVR 2600 FT (792 m) -> EDTO increment only (company procedure
-    # 2026-11-24, no Canada table on top): 400 ft / RVR 1592 m; TAF P6SM BKN030 -> OK
+    # CYYR (Canadian EDTO airport): chart DH 200 / RVR 2600 FT (792 m) -> EDTO 400 ft / 1592 m, then the Canada sheet
+    # on top (operator 2026-12-16): one precision + 300 ft / + 1 SM = 700 ft / 3201 m, not below 600 ft / 2 SM
+    # (3219 m) -> 700 ft / VIS 3219 m; TAF P6SM BKN030 -> OK
     cyyr = rows[("CYYR", "EDTO")]
     assert cyyr.status in (Status.VALID, Status.CONDITIONAL), cyyr.why
-    assert cyyr.final_minima.startswith("400 ft / RVR 1592 m") and "Canada" not in cyyr.final_minima
+    assert cyyr.final_minima.startswith("700 ft / VIS 3219 m") and "EDTO + Canada" in cyyr.final_minima
     assert rows[("BIKF", "EDTO")].status in (Status.VALID, Status.CONDITIONAL), rows[("BIKF", "EDTO")].why
     # irrelevant checks do not appear as reasons (airport data, commander, regulatory, authorisation list)
     for r in p.rows:

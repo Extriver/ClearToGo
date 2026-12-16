@@ -182,8 +182,26 @@ def _planning_options(ctx: AirportContext) -> MinimaResult:
     if role in (AirportRole.DESTINATION, AirportRole.DEPARTURE):
         return _landing_options(ctx)
     if role == AirportRole.EDTO_ALTERNATE:
-        # EDTO increment only (OM-A 10.5.1.7.2) in every region - never together with the USA / Canada destination
-        # alternate table for the same airport role (procedure 2026-11-24; replaces the stacking of 2026-11-17)
+        # USA / Canada with the operator sheet (OPR-USCAN-001): the EDTO increment, then the sheet's alternate
+        # increments ON TOP (operator 2026-12-16: 'on top of all the other penalties, not instead').
+        # Without the sheet: EDTO increment only (procedure 2026-11-24).
+        region = ctx.airport.region if ctx.airport else ""
+        if (ctx.airport is not None and not ctx.airport.country.strip()
+                and any(region_rules.sheet(ctx.rules, r) for r in region_rules.NAMES)):
+            # the sheet increments depend on the airport country - unknown country = UNKNOWN (SYS-001, audit D10)
+            res = MinimaResult("ALTERNATE", "OM-A 10.5.1.7.2 EDTO dispatch weather minima",
+                               rule_refs=[R_EDTO, region_rules.R_USCAN])
+            res.problems.append(f"{ctx.icao}: country not recorded - whether the USA / Canada alternate increments "
+                                "(operator sheet OPR-USCAN-001) go on top of the EDTO increment cannot be decided. "
+                                "Enter the country in the airport record"
+                                + (f" ({ctx.airport.country_source})." if ctx.airport.country_source else "."))
+            return res
+        alt = (region_rules.sheet(ctx.rules, region) or {}).get("alternate") if region else None
+        if region == "USA" and isinstance(alt, dict) and _sheet_add(alt.get("one_navaid")):
+            return _usa_alternate(ctx, edto=True)
+        if region == "CANADA" and isinstance(alt, dict) and any(
+                _sheet_canada_row(alt.get(k)) for k in ("two_precision", "one_precision", "npa_only")):
+            return _canada_alternate(ctx, edto=True)
         return _edto_options(ctx)
     if role == AirportRole.ENROUTE_ALTERNATE:
         # 60-min en-route airport (not EDTO), any region: planned on its PUBLISHED minima (landing minima: chart ->
@@ -525,10 +543,11 @@ def _edto_options(ctx: AirportContext) -> MinimaResult:
 
 
 def _usa_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
-    """OM-A 10.1.5.4 USA table (p.345), destination / take-off alternates in the USA. Since the operator procedure of
-    2026-11-24 EDTO alternates get the EDTO increment only, so ``edto`` (the former stacking) is no longer used."""
+    """OM-A 10.1.5.4 USA table (p.345), destination / take-off alternates in the USA. ``edto``: EDTO alternate with
+    the operator sheet (OPR-USCAN-001) - the EDTO increment first, then the sheet's USA increments on top (operator
+    2026-12-16). Without the sheet EDTO alternates get the EDTO increment only (procedure 2026-11-24)."""
     if edto:
-        res = MinimaResult("ALTERNATE", "OM-A 10.5.1.7.2 EDTO minima + OM-A 10.1.5.4 USA table (stacked)",
+        res = MinimaResult("ALTERNATE", "OM-A 10.5.1.7.2 EDTO minima + USA alternate increments (stacked)",
                            rule_refs=[R_EDTO, R_USA])
     else:
         res = MinimaResult("ALTERNATE", "OM-A 10.1.5.4 USA alternate weather minima", rule_refs=[R_USA, R_DEST])
@@ -551,12 +570,13 @@ def _usa_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
                 return c, v2, f"{txt}; then USA "
             h2, v2, cap = _captain_minimum(ctx, h, v, res)  # inexperienced captain first (procedure 2026-11-24)
             return h2, v2, (cap + "USA ") if cap else ""
+        h, v, cap = _captain_minimum(ctx, h, v, res)  # inexperienced captain first, then EDTO (example 6)
         m = edto_dispatch_minima(ap.category, h, v, ctx.rules)
         if m is None:
             return None
         if ap.category == "CIRCLING" and R_CIRC not in res.rule_refs:
             res.rule_refs.append(R_CIRC)
-        return m[0], m[1], f"EDTO {m[2]} = {m[0]} ft / {m[1]} m; then USA "
+        return m[0], m[1], f"{cap}EDTO {m[2]} = {m[0]} ft / {m[1]} m; then USA "
 
     ca1, va1 = need(R_USA, one, "ceiling_add_ft", 400, "one_facility"), need(R_USA, one, "vis_add_m", 1600, "one_facility")
     alt = (_sheet(ctx, res) or {}).get("alternate") or {}
@@ -590,17 +610,23 @@ def _usa_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
         res.options.append(_inexperienced_alt(ctx, MinimaOption(
             h + ca2, v + va2, f"{a.label} + {b.label}: {first}two facilities{tag}, higher {h} ft / {v} m +{ca2} ft / "
             f"+{va2} m = {h + ca2} ft / {v + va2} m", [a.label, b.label], vis_kind="VIS"), res))
-    if cat23 and not edto and (_sheet_add(alt.get("cat2")) or _sheet_add(alt.get("cat3"))):
+    if cat23 and (_sheet_add(alt.get("cat2")) or _sheet_add(alt.get("cat3"))):
         # USA operator sheet: CAT II - add 300 ft & 3/4 SM, CAT III - add 200 ft & 1/2 SM to the approach minimum
+        # (operator 2026-12-16: added on top; at an EDTO alternate on top of the EDTO minima)
         for cat, key in (("CAT II", "cat2"), ("CAT III", "cat3")):
             add = _sheet_add(alt.get(key))
             if add is None:
                 continue
             for ap in (x for x in cands if x.category == cat and _cat23_wind_ok(ctx, x, res)):
-                h, v = ap.minimum_height_ft or 0, ap.minimum_visibility_m or 0
-                res.options.append(MinimaOption(
-                    h + add[0], v + add[1], f"{ap.label}: usable {cat} ILS (USA sheet) {h}+{add[0]} ft / "
-                    f"{v}+{add[1]} m = {h + add[0]} ft / {v + add[1]} m", [ap.label], vis_kind="VIS"))
+                h, v, first = ap.minimum_height_ft or 0, ap.minimum_visibility_m or 0, ""
+                if edto:
+                    st = start(ap)
+                    if st is None:
+                        continue
+                    h, v, first = st
+                res.options.append(_inexperienced_alt(ctx, MinimaOption(
+                    h + add[0], v + add[1], f"{ap.label}: {first}usable {cat} ILS (USA sheet) {h}+{add[0]} ft / "
+                    f"{v}+{add[1]} m = {h + add[0]} ft / {v + add[1]} m", [ap.label], vis_kind="VIS"), res))
     elif cat23:
         for cat, row, dflt in (("CAT II", c2, (300, 1200, 1200)), ("CAT III", c3, (200, 800, 550))):
             c, v, rv = (need(R_USA, row, "ceiling_ft", dflt[0], cat), need(R_USA, row, "vis_m", dflt[1], cat),
@@ -654,13 +680,19 @@ def _rvr_as_visibility_note(ap: Approach, res: MinimaResult) -> None:
                             "(e.g. 'RVR 18 or 1/2').")
 
 
-def _canada_alternate(ctx: AirportContext) -> MinimaResult:
+def _canada_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
     """OM-A 10.1.5.4 Canada table (p.346), destination / take-off alternates in Canada.
 
-    Operator procedure 2026-11-24 ('בדיקת מינימה מצטברת'): not used for EDTO alternates (the EDTO increment replaces
-    it); an inexperienced captain's minimum is set first and the table is applied to it; with two precision
-    approaches to separate runways the HIGHER of the two approaches is used (example 4)."""
-    res = MinimaResult("ALTERNATE", "OM-A 10.1.5.4 Canada alternate planning minima", rule_refs=[R_CAN, R_DEST])
+    Operator procedure 2026-11-24 ('בדיקת מינימה מצטברת'): an inexperienced captain's minimum is set first and the
+    table is applied to it; with two precision approaches to separate runways the HIGHER of the two approaches is
+    used (example 4; the operator sheet uses the LOWER, 2026-12-16). ``edto``: EDTO alternate with the operator sheet
+    (OPR-USCAN-001) - the EDTO increment first, then the sheet's Canada increments on top (operator 2026-12-16).
+    Without the sheet EDTO alternates get the EDTO increment only (procedure 2026-11-24)."""
+    if edto:
+        res = MinimaResult("ALTERNATE", "OM-A 10.5.1.7.2 EDTO minima + Canada alternate increments (stacked)",
+                           rule_refs=[R_EDTO, R_CAN])
+    else:
+        res = MinimaResult("ALTERNATE", "OM-A 10.1.5.4 Canada alternate planning minima", rule_refs=[R_CAN, R_DEST])
     cands = [ap for ap in _candidates(ctx, res) if ap.alternate_minima_authorized]
     # CAT II / III need the LVO approval, crew qualification and their wind limits (audit 2026-11-20)
     cat23 = _cat23_allowed(ctx, res)
@@ -687,10 +719,18 @@ def _canada_alternate(ctx: AirportContext) -> MinimaResult:
     for ap in cands:
         _rvr_as_visibility_note(ap, res)
 
-    def start(ap: Approach) -> tuple[int, int, Optional[float], str]:
-        """(height, visibility, visibility in SM if exact, text) the table is applied to."""
+    def start(ap: Approach) -> Optional[tuple[int, int, Optional[float], str]]:
+        """(height, visibility, visibility in SM if exact, text) the table is applied to (None: no EDTO minima)."""
         h, v = ap.minimum_height_ft or 0, ap.minimum_visibility_m or 0
         first = ""
+        if edto:
+            h2, v2, cap = _captain_minimum(ctx, h, v, res)  # inexperienced captain first, then EDTO (example 6)
+            m = edto_dispatch_minima(ap.category, h2, v2, ctx.rules)
+            if m is None:
+                return None
+            if ap.category == "CIRCLING" and R_CIRC not in res.rule_refs:
+                res.rule_refs.append(R_CIRC)
+            return m[0], m[1], None, f"{cap}EDTO {m[2]} = {m[0]} ft / {m[1]} m; then "
         if ap.category == "CIRCLING":
             if R_CIRC not in res.rule_refs:
                 res.rule_refs.append(R_CIRC)
@@ -724,6 +764,8 @@ def _canada_alternate(ctx: AirportContext) -> MinimaResult:
             if rwy_phys.get(a.runway, a.runway) == rwy_phys.get(b.runway, b.runway):
                 continue  # 'separate runways': physically separate (09/27 is one runway)
             sa, sb = start(a), start(b)
+            if sa is None or sb is None:
+                continue
             if lower:
                 # Canada sheet: add to the LOWER minima - each approach of the pair is a candidate; the most
                 # favourable result is used, i.e. the lower minima
@@ -739,11 +781,17 @@ def _canada_alternate(ctx: AirportContext) -> MinimaResult:
                   (first + " " if first else ""))
     if p("one_precision"):
         for ap in prec:
-            h, v, sm, first = start(ap)
+            st = start(ap)
+            if st is None:
+                continue
+            h, v, sm, first = st
             build(p("one_precision"), h, v, sm, "one usable precision approach", [ap], first)
     if not prec and p("npa_only"):
         for ap in npa:
-            h, v, sm, first = start(ap)
+            st = start(ap)
+            if st is None:
+                continue
+            h, v, sm, first = st
             build(p("npa_only"), h, v, sm, "non-precision only", [ap], first)
     return res
 

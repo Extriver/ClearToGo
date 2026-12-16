@@ -593,7 +593,10 @@ def oma_rules() -> list[Rule]:
         Rule("OPR-USCAN-001", "USA / Canada airports - calculated per the A330 'Main differences' sheet",
              "Operator decision 2026-12-16: every airport in the USA or Canada (departure, destination, alternates, "
              "take-off alternate, en-route / EDTO) is ALWAYS calculated per the A330 sheet 'Main differences: "
-             "Europe - USA - Canada' (Revision 8, page 3, 26 Sep 2026). Approach category: Vref up to 140 kt CAT C, "
+             "Europe - USA - Canada' (Revision 8, page 3, 26 Sep 2026). The sheet's penalties are added ON TOP of "
+             "the other penalties, never instead of them (operator 2026-12-16): at an EDTO alternate the EDTO "
+             "increment (OM-A 10.5.1.7.2) first, then the USA / Canada alternate increments; CAT II / CAT III "
+             "alternate increments are added to the approach minimum. Approach category: Vref up to 140 kt CAT C, "
              "above 140 kt CAT D. Take-off minimum 600 ft RVR; Canada: LVO take-off only for captains with 100 hours "
              "or more. CAT I: 1/2 SM or RVR 1800 ft (the OM-A 10.1.5.2.4 facility table, note 4 and its equipment "
              "penalties are not used there). CAT II: USA 1000 ft / 1200 ft, all three RVRs controlling; Canada "

@@ -179,17 +179,20 @@ def test_d9_dispatch_without_alternate_counts_confirmed_runways_only():
 
 # ------------------------------------------------------------------ D10 CRITICAL: EDTO alternate, country not recorded
 
-def test_d10_edto_alternate_does_not_depend_on_the_country():
-    """Audit D10 (2026-11-20): with stacking, a missing country silently skipped the USA / Canada table. Since the
-    procedure of 2026-11-24 an EDTO alternate gets the EDTO increment only, in every region, so the country is not
-    needed: 400 ft / 1600 m whatever the country. USA / Canada (operator sheet OPR-USCAN-001, 2026-12-16): the CAT I
-    lowest visibility is 1/2 SM (805 m), so 400 ft / 1605 m there."""
-    for country in ("", "USA", "Canada", "Testland"):
-        a = _edto("EDT1", country, [ILS27V], "27008KT 9999 BKN005")
+def test_d10_edto_alternate_country():
+    """Audit D10 (2026-11-20): a missing country must not silently skip the USA / Canada increments. Operator
+    2026-12-16: at USA / Canada EDTO alternates the operator sheet (OPR-USCAN-001) goes ON TOP of the EDTO increment,
+    so the country is needed again: blank country = UNKNOWN. Hand calculation, ILS 27 200 ft (USA / Canada CAT I
+    1/2 SM = 805 m): EDTO 400 ft / 1605 m; USA one NAVAID + 400 ft / + 1 SM = 800 ft / 3214 m; Canada one precision
+    + 300 ft / + 1 SM = 700 ft / 3214 m, not below 600 ft / 2 SM = 700 ft / 3219 m. Other countries: EDTO only."""
+    want = {"USA": (800, 3214), "Canada": (700, 3219), "Testland": (400, 1600)}
+    for country, (c, v) in want.items():
+        a = _edto("EDT1", country, [ILS27V], "27008KT 9999 BKN009")
         pm = a.flags.get("planning_min") or {}
-        want = 1605 if country in ("USA", "Canada") else 1600
-        assert (pm.get("ceiling_ft"), pm.get("vis_m")) == (400, want), country
+        assert (pm.get("ceiling_ft"), pm.get("vis_m")) == (c, v), country
         assert a.check(CheckCategory.WEATHER).status == Status.VALID, country
+    a = _edto("EDT1", "", [ILS27V], "27008KT 9999 BKN009")
+    assert a.check(CheckCategory.WEATHER).status == Status.UNKNOWN
 
 
 # ------------------------------------------------------------------ D11 CRITICAL: flow shows 2 take-off reasons only

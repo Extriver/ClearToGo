@@ -105,12 +105,13 @@ CASES = [
     ("edto-inexp-2300", "ALT1", [ILS], "27008KT 2300 BKN005", {"edto": True, "inexp": True}, V, 500, 2300),
     ("edto-inexp-2200", "ALT1", [ILS], "27008KT 2200 BKN005", {"edto": True, "inexp": True}, I, 500, 2300),
     ("edto-inexp-bkn004", "ALT1", [ILS], "27008KT 2300 BKN004", {"edto": True, "inexp": True}, I, 500, 2300),
-    # Canadian EDTO airport + inexperienced: captain 300 ft / 1 SM (USA / Canada sheet, OPR-USCAN-001), EDTO only
-    # -> 500 ft / 1609 + 800 = 2409 m
-    ("edto-can-inexp", "ALT1", [U27, C36], "36008KT 1 1/2SM BKN005",
-     {"country": "CA", "edto": True, "inexp": True, "rwys": R4}, V, 500, 2409),
-    ("edto-can-inexp-bkn004", "ALT1", [U27, C36], "36008KT 1 1/2SM BKN004",
-     {"country": "CA", "edto": True, "inexp": True, "rwys": R4}, I, 500, 2409),
+    # Canadian EDTO airport + inexperienced (operator 2026-12-16: the sheet ON TOP of the EDTO increment): captain
+    # 300 ft / 1 SM (1609 m, sheet) -> EDTO 500 ft / 2409 m -> Canada sheet two precision, lower minima + 200 ft /
+    # + 1/2 SM (805 m) = 700 ft / 3214 m (floor 400 ft / 1 SM met); 2 SM (3219 m) passes, BKN006 fails
+    ("edto-can-inexp", "ALT1", [U27, C36], "36008KT 2SM BKN007",
+     {"country": "CA", "edto": True, "inexp": True, "rwys": R4}, V, 700, 3214),
+    ("edto-can-inexp-bkn006", "ALT1", [U27, C36], "36008KT 2SM BKN006",
+     {"country": "CA", "edto": True, "inexp": True, "rwys": R4}, I, 700, 3214),
     # USA one facility (sheet: + 400 ft & 1 SM): 600 ft / 805+1609 = 2414 m; 1 1/2 SM (2414) passes, 1 1/4 fails
     ("usa-1fac-1.5sm", "ALT1", [U27], "27008KT 1 1/2SM OVC006", {"country": "US"}, V, 600, 2414),
     ("usa-1fac-1.25sm", "ALT1", [U27], "27008KT 1 1/4SM OVC006", {"country": "US"}, I, 600, 2414),
@@ -130,12 +131,16 @@ CASES = [
     ("can-2p-1sm", "ALT1", [U27, C36], "36008KT 1SM BKN004", {"country": "CA", "rwys": R4}, V, 400, 1609),
     ("can-2p-3/4sm", "ALT1", [U27, C36], "36008KT 3/4SM BKN004", {"country": "CA", "rwys": R4}, I, 400, 1609),
     ("can-2p-bkn003", "ALT1", [U27, C36], "36008KT 1SM BKN003", {"country": "CA", "rwys": R4}, I, 400, 1609),
-    # Canadian / US EDTO airport: EDTO increment only, no national table (procedure 2026-11-24, example 9):
-    # 200 + 200 = 400 ft, 805 + 800 = 1605 m; 1 SM (1609 m) meets it, 3/4 SM (1207 m) does not
-    ("edto-can-1sm", "ALT1", [U27], "27008KT 1SM BKN004", {"country": "CA", "edto": True}, V, 400, 1605),
-    ("edto-can-bkn003", "ALT1", [U27], "27008KT 1SM BKN003", {"country": "CA", "edto": True}, I, 400, 1605),
-    ("edto-usa-1sm", "ALT1", [U27], "27008KT 1SM BKN004", {"country": "US", "edto": True}, V, 400, 1605),
-    ("edto-usa-3/4sm", "ALT1", [U27], "27008KT 3/4SM BKN004", {"country": "US", "edto": True}, I, 400, 1605),
+    # Canadian / US EDTO airport (operator 2026-12-16: the sheet ON TOP of the EDTO increment):
+    # Canada one precision: EDTO 200+200 = 400 ft, 805+800 = 1605 m; then + 300 ft / + 1 SM (1609 m) = 700 ft /
+    # 3214 m, not below 600 ft / 2 SM (3219 m) -> 700 ft / 3219 m; 2 SM passes, 1 3/4 SM and BKN006 fail
+    ("edto-can-2sm", "ALT1", [U27], "27008KT 2SM BKN007", {"country": "CA", "edto": True}, V, 700, 3219),
+    ("edto-can-1.75sm", "ALT1", [U27], "27008KT 1 3/4SM BKN007", {"country": "CA", "edto": True}, I, 700, 3219),
+    ("edto-can-bkn006", "ALT1", [U27], "27008KT 2SM BKN006", {"country": "CA", "edto": True}, I, 700, 3219),
+    # USA one NAVAID: EDTO 400 ft / 1605 m; then + 400 ft / + 1 SM (1609 m) = 800 ft / 3214 m
+    ("edto-usa-2sm", "ALT1", [U27], "27008KT 2SM BKN008", {"country": "US", "edto": True}, V, 800, 3214),
+    ("edto-usa-1.75sm", "ALT1", [U27], "27008KT 1 3/4SM BKN008", {"country": "US", "edto": True}, I, 800, 3214),
+    ("edto-usa-bkn007", "ALT1", [U27], "27008KT 2SM BKN007", {"country": "US", "edto": True}, I, 800, 3214),
     # Canada two precision, separate runways - the LOWER minima (USA / Canada sheet, 2026-12-16; was the higher,
     # example 4): 300 ft / 3/4 SM and 200 ft / 1/2 SM -> 200 + 200 = 400 ft, 1/2 + 1/2 = 1 SM; not below 400-1
     ("can-ex4-1.25sm", "ALT1", [U27H, C36], "36008KT 1 1/4SM BKN005", {"country": "CA", "rwys": R4}, V, 400, 1609),

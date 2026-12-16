@@ -566,6 +566,22 @@ def minima_rows(a: AirportAssessment):
                           + ("the planning minimum is already above it, no change" if floor[3] else "minimum raised"))
                          + f" &nbsp;[{inexp_link}]", ""))
             n += 1
+        # EDTO + USA / Canada sheet stacked (operator 2026-12-16): the EDTO increment on its own line, the sheet
+        # increment on the planning line
+        edto_st = re.search(r"EDTO [^;]*?= (\d+) ft / (\d+) m; then", desc) \
+            if "stacked" in (pm.get("table") or "") else None
+        if edto_st:
+            e_base = [int(cap[1]), int(cap[2])] if cap else land
+            e_c, e_v = int(edto_st[1]), int(edto_st[2])
+            diff = (f"{e_c - e_base[0]:+d} ft / {e_v - e_base[1]:+d} m: " if e_base[0] is not None
+                    and e_base[1] is not None else "")
+            rows.append((f"{n}. EDTO increment", f"{e_c} ft", f"{e_v} m",
+                         escape(diff + "EDTO minima (OM-A 10.5.1.7.2)") + f" &nbsp;[{_src('OMA-10.5.1.7-01')}]",
+                         "raised"))
+            n += 1
+            cap = None
+            land = [e_c, e_v]
+            label = "USA sheet on top" if "USA" in (pm.get("table") or "") else "Canada sheet on top"
         if a.role.name == "DESTINATION" and "inexperienced captain minima" in desc:
             why = ("inexperienced captain: DH + 100 ft (at least 300 ft), visibility + 750 m (at least 1500 m)"
                    + (" (ceiling at least DH: USA / Canada)" if pm.get("ceiling_ft") and pm.get("vis_kind") else ""))
@@ -591,6 +607,8 @@ def minima_rows(a: AirportAssessment):
         links = " ".join(_src(r) for r in _TABLE_RULES.get(label, []))
         if "sheet" in (pm.get("table") or ""):
             links = _src("OPR-USCAN-001", "operator sheet")  # USA / Canada sheet values (2026-12-16)
+            if "EDTO" in (pm.get("table") or "") and not edto_st:
+                links = _src("OMA-10.5.1.7-01") + " + " + links  # EDTO increment, then the sheet on top
         if a.role.name == "DESTINATION" and "inexperienced captain minima" in desc:
             links = (links + " " + inexp_link).strip()
         kind = "RVR" if pm.get("vis_kind") == "RVR" else "VIS"
@@ -684,10 +702,21 @@ def _country_box(a: AirportAssessment, chosen: Optional[dict], pm: dict) -> str:
         c = pm.get("ceiling_ft")
         lines.append(f"{name} destination: the ceiling must be at or above the DH / MDH (OM-A 10.1.5.4, p.343)"
                      + (f" - applied: ceiling at least {c} ft." if c else "."))
+    elif role == "EDTO_ALTERNATE" and "sheet" in (pm.get("table") or ""):
+        lines.append(f"EDTO alternate in {name}: the EDTO increment (OM-A 10.5.1.7.2) first, then the {name} "
+                     "alternate increments of the operator's USA / Canada sheet ON TOP (OPR-USCAN-001, operator "
+                     "2026-12-16) - see the planning line; visibility compared as visibility (no VIS/RVR conversion "
+                     "credit).")
     elif role == "EDTO_ALTERNATE":
-        lines.append(f"EDTO alternate in {name}: the {name} operating minimum + the EDTO increment only - the {name} "
-                     "alternate table is NOT added on top (company procedure 2026-11-24, one planning increment per "
-                     "airport role).")
+        land = (chosen or {}).get("landing") or [None, None]
+        pc, pv = pm.get("ceiling_ft") or 0, pm.get("vis_m")
+        nums = ""
+        if land[0] is not None and land[1] is not None and pv is not None:
+            nums = (f" EDTO increment (OM-A 10.5.1.7.2): {land[0]} ft / {land[1]} m {pc - land[0]:+d} ft / "
+                    f"{pv - land[1]:+d} m = {pc} ft / {pv} m.")
+        lines.append(f"EDTO alternate in {name}: the {name} operating minimum + the EDTO increment only.{nums} The "
+                     f"{name} alternate increments are NOT added on top (company procedure 2026-11-24, one planning "
+                     "increment per airport role).")
     elif role == "ENROUTE_ALTERNATE":
         lines.append(f"60-min en-route airport in {name}: published minima, no alternate-table addition (Q30).")
     elif role in ("DESTINATION_ALTERNATE", "TAKEOFF_ALTERNATE"):
