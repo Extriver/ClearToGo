@@ -81,9 +81,10 @@ def test_us_cat1_uses_sheet_not_oma_facility_table():
     refs = {s["ref"] for s in steps}
     assert "OMA-10.1.5.2.4-01" not in refs and region_rules.R_USCAN in refs
     assert any("raised 800 -> 805" in s["text"] for s in steps), steps  # 1/2 SM
-    # same airport outside the USA / Canada: the OM-A table applies
+    # same airport outside the USA / Canada: the chart minima (OM-A 10.1.5.2.4 not used anywhere, 2026-12-16)
     fa = run(*_dest("Testland"))
-    assert "OMA-10.1.5.2.4-01" in {s["ref"] for s in _steps(_a(fa, "DEST"), "ILS 27")}
+    st = _steps(_a(fa, "DEST"), "ILS 27")
+    assert not any(s["layer"] == "OM-A FLOOR" for s in st) and _a(fa, "DEST").flags["minima_calc"][0]["landing"][1] == 800
 
 
 def test_us_cat1_rvr_floor_1800_ft():
@@ -100,13 +101,13 @@ def test_us_cat1_equipment_outage_flagged_not_penalised():
     fa = run(*_dest("USA", notam=notam), vref_kt=130)
     steps = _steps(_a(fa, "DEST"), "ILS 27")
     assert not any(s["layer"] == "EQUIPMENT" for s in steps)
-    assert any("10.1.5.2.4 penalties are not used" in s["text"] for s in steps if s["layer"] == "REVIEW")
+    assert any("no OM-A penalty" in s["text"] for s in steps if s["layer"] == "REVIEW")
 
 
 def test_without_sheet_rule_the_oma_calculation_is_kept():
     fa = run(*_dest("USA"), sheet=False)
     a = _a(fa, "DEST")
-    assert "OMA-10.1.5.2.4-01" in {s["ref"] for s in _steps(a, "ILS 27")}
+    assert region_rules.R_USCAN not in {s["ref"] for s in _steps(a, "ILS 27")}
     rem = a.check(CheckCategory.REMINDER)
     assert region_rules.R_USCAN not in rem.rule_refs
 

@@ -140,27 +140,6 @@ def oma_rules() -> list[Rule]:
              verification_status=V.DRAFT, severity=Sev.CRITICAL,
              notes="PDF p.326-328 (OM-A 10-38..40), tables verified on page images 2026-11-16. Applied as 'higher of "
                    "published and OM-A' (operator decision). Unknown facility class -> Basic (conservative)."),
-        Rule("OMA-10.1.5.2.4-01", "CAT I landing minima - lowest values and equipment penalties",
-             "Multi-engine airplanes CAT C: DH 200 ft; RVR 550 m (full) / 800 m (intermediate) / 1200 m (basic); "
-             "visibility 800 / 800 / 1200 m. DH not lower than OCH. Note 4: for each 50 ft increase in DH, RVR +135 m "
-             "and visibility +200 m. Note 5: OM or MM inoperative +50 ft HAT and up to 800 m. Note 6: ALS "
-             "inoperative +50 ft HAT and up to 1200 m. Note 7: HIRL or RCL or TDZL inoperative up to 800 m. Note 8: "
-             "RVR not available up to 800 m. USA: minimum 1/2 SM (800 m) or RVR 1800 ft (550 m).",
-             Src.OMA, "Weather", chapter="10.1.5 Aerodrome Operating Minima", section="10.1.5.2.4", **CH10,
-             logic_ref="landing_minima._cat1",
-             parameters={"table_categories": ["C"], "dh_min_ft": 200,
-                         "rvr_m": {"FULL": 550, "INTERMEDIATE": 800, "BASIC": 1200},
-                         "vis_m": {"FULL": 800, "INTERMEDIATE": 800, "BASIC": 1200},
-                         "note4_apply": True, "per_50ft": {"rvr_m": 135, "vis_m": 200},
-                         "penalties": {"OM_MM": {"ft": 50, "m": 800}, "ALS": {"ft": 50, "m": 1200},
-                                       "LIGHTS": {"m": 800}, "RVR_NA": {"m": 800}},
-                         "up_to": "full_amount"},
-             verification_status=V.DRAFT, severity=Sev.CRITICAL,
-             notes="PDF p.330-333 (OM-A 10-42..45), table verified on page image 2026-11-16. Operator decisions "
-                   "2026-11-16: 'up to' = full amount; higher of published and OM-A; note 4 counted in complete 50 ft "
-                   "steps; note 4 together with a +50 ft equipment penalty -> flagged for review, not added."),
-
-        # ------------------------------------------------------------------ planning period / TAF
         Rule("OMA-10.1.5.4-01", "Planning period at destination and alternates",
              "Take-off must not be commenced unless at the ETA at destination, and at ETA +/- 1 hour at the "
              "alternate, forecast conditions are at or above the applicable minima. For dispatch, alternate ETA "
@@ -598,8 +577,8 @@ def oma_rules() -> list[Rule]:
              "increment (OM-A 10.5.1.7.2) first, then the USA / Canada alternate increments; CAT II / CAT III "
              "alternate increments are added to the approach minimum. Approach category: Vref up to 140 kt CAT C, "
              "above 140 kt CAT D. Take-off minimum 600 ft RVR; Canada: LVO take-off only for captains with 100 hours "
-             "or more. CAT I: 1/2 SM or RVR 1800 ft (the OM-A 10.1.5.2.4 facility table, note 4 and its equipment "
-             "penalties are not used there). CAT II: USA 1000 ft / 1200 ft, all three RVRs controlling; Canada "
+             "or more. CAT I: 1/2 SM or RVR 1800 ft (OM-A 10.1.5.2.4 is not used anywhere, operator "
+             "2026-12-16). CAT II: USA 1000 ft / 1200 ft, all three RVRs controlling; Canada "
              "1200 ft (TDZ) and 600 ft (MID). CAT III: 700 ft TDZ, MID and stop-end 300 ft or above (rollout inop: "
              "MID 400 ft). CAT II/III crosswind: USA 15 kt, Canada 20 kt. Alternates USA: 2 navaids with straight-in "
              "approaches - add 200 ft and 1/2 SM to the HIGHER minima; 1 navaid with any approach - add 400 ft and "

@@ -218,7 +218,7 @@ class ApproachMinimaPage(QWidget):
         self.c_als = QComboBox()
         for code, text in APPROACH_LIGHTS:
             self.c_als.addItem(text, code)
-        self.c_als.setToolTip("Approach light facility class (OM-A 10.1.5.2.3 / 10.1.5.2.4) - selects the OM-A lowest "
+        self.c_als.setToolTip("Approach light facility class (OM-A 10.1.5.2.3) - selects the OM-A lowest non-precision "
                               "minima. Not entered = Basic facilities (highest floor) is assumed.")
         self.c_faf_mm = QCheckBox("LOC with FAF + MM")
         self.c_faf_mm.setToolTip("LOC approach with FAF and middle marker: OM-A lowest visibility 1200 m (10.1.5.2.3 "

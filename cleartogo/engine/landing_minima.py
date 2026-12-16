@@ -4,9 +4,9 @@ Calculation order (operator decision 2026-11-16, register Q23-Q26):
   1. published minimum (Jeppesen entry or airport database), with its own unit / VIS-RVR kind
   2. OM-A lowest minima ("higher of" published and OM-A, per element):
        NPA   - OMA-10.1.5.2.3-01: lowest MDH per navaid; lowest MDH / visibility / RVR per facility class
-       CAT I - OMA-10.1.5.2.4-01: DH 200 ft; RVR / visibility per facility class (+135 m RVR / +200 m VIS per
-               complete 50 ft of DH above 200 ft)
-  3. equipment penalties from the pasted NOTAMs (full amount of "up to" values, operator decision)
+       CAT I - the chart minima. OM-A 10.1.5.2.4 (facility table, note 4, equipment penalties) is NOT used
+               (operator 2026-12-16: 'irrelevant, remove it completely'); USA / Canada: the operator sheet floor
+  3. equipment penalties from the pasted NOTAMs (non-precision, 10.1.5.2.3; full amount of "up to" values)
   = adjusted LANDING minimum. Planning increments (alternate tables, EDTO) are added to it afterwards by minima.py.
 
 Every step is recorded with its rule reference. Where the OM-A does not define a case (combination of penalties,
@@ -24,7 +24,6 @@ from ..core.models import Approach
 from . import region_rules
 
 R_NPA = "OMA-10.1.5.2.3-01"
-R_CAT1 = "OMA-10.1.5.2.4-01"
 
 CLASS_NAMES = {"FULL": "full facilities (ALS 720 m or more)", "INTERMEDIATE": "intermediate facilities (ALS 420-719 m)",
                "BASIC": "basic facilities (ALS less than 420 m)", "NIL": "nil approach light facilities"}
@@ -84,15 +83,15 @@ def compute_landing_minima(ap: Approach, aircraft_cat: str, outages: dict[str, s
         return res
     cls = (ap.approach_lighting or "").upper()
     sheet_cat1 = ap.category == "CAT I" and region_rules.value(rules, region, "cat1") is not None
-    if ap.category in ("NPA", "CAT I") and cls not in CLASS_NAMES and not sheet_cat1:
+    if ap.category == "NPA" and cls not in CLASS_NAMES:
         # operator 2026-11-18 (OPR-LGT-001): lights present and serviceable unless a NOTAM says otherwise
         cls = str(rules.param("OPR-LGT-001", "unknown_facility_class", "BASIC") or "BASIC").upper()
         if cls not in CLASS_NAMES:
             cls = "BASIC"
         res.steps.append(CalcStep("NOTE", f"Approach lighting not entered - {CLASS_NAMES[cls]} assumed "
                                           "(lights serviceable unless NOTAM, OPR-LGT-001).", "OPR-LGT-001", h, v))
-    if ap.category in ("NPA", "CAT I") and not aircraft_cat and not sheet_cat1:
-        _flag(res, "Aircraft approach category not recorded - OM-A lowest minima (10.1.5.2.3 / 10.1.5.2.4) cannot be "
+    if ap.category == "NPA" and not aircraft_cat:
+        _flag(res, "Aircraft approach category not recorded - OM-A lowest minima (10.1.5.2.3) cannot be "
                    "selected. Enter the category in the aircraft type.", Status.UNKNOWN)
         return res
     if ap.category == "NPA":
@@ -100,7 +99,7 @@ def compute_landing_minima(ap: Approach, aircraft_cat: str, outages: dict[str, s
     elif sheet_cat1:
         h, v = _cat1_region(res, ap, region, kind, h, v, outages, rules)
     elif ap.category == "CAT I":
-        h, v = _cat1(res, ap, aircraft_cat, cls, kind, h, v, outages, rules)
+        h, v = _cat1_chart(res, h, v, outages)
     elif ap.category in ("CAT II", "CAT III"):
         h, v = _lvo_approval(res, ap, family, h, v, rules)
         h, v = _cat23_region(res, ap, region, h, v, rules)
@@ -205,101 +204,35 @@ def _npa(res, ap, cat, cls, kind, h, v, outages, rules):
     return h, v
 
 
-def _cat1(res, ap, cat, cls, kind, h, v, outages, rules):
-    p = lambda k, d=None: rules.param(R_CAT1, k, d)  # noqa: E731
-    rules.get(R_CAT1)
-    tbl_cats = p("table_categories") or ["C"]
-    if cat not in tbl_cats:
-        _flag(res, f"OM-A CAT I minimum values are given for category {', '.join(tbl_cats)} only (10.1.5.2.4) - "
-                   f"not defined for category {cat}.", Status.UNKNOWN)
-        return h, v
-    if cls == "NIL" or cls not in (p("rvr_m") or {}):
-        _flag(res, f"OM-A CAT I minimum values not defined for {CLASS_NAMES.get(cls, cls)} (10.1.5.2.4) - review.",
-              Status.UNKNOWN)
-        return h, v
-    dh_min = p("dh_min_ft", 200)
-    if dh_min is None:  # value left empty in the rules file: never guessed
-        _flag(res, "OM-A lowest CAT I DH is not in the OM-A rules (10.1.5.2.4) - review.", Status.UNKNOWN)
-        return h, v
-    h = _floor(res, "DH", h, dh_min, "lowest CAT I DH", R_CAT1, h, v, "ft")
-    per = p("per_50ft") or {}
-    steps50 = max(0, (h - dh_min) // 50)  # complete 50 ft increments (note 4)
-    base = (p("rvr_m") if kind == "RVR" else p("vis_m")) or {}
-    inc = per.get("rvr_m" if kind == "RVR" else "vis_m")
-    if inc is None:  # an OM-A without a per-50-ft increment (rules file value left empty)
-        if steps50 and p("note4_apply", True):
-            _flag(res, f"OM-A increase per 50 ft of DH above the lowest DH is applied but its value is not in the "
-                       f"OM-A rules (10.1.5.2.4) - DH {h} ft, review.", Status.UNKNOWN)
-        steps50, inc = 0, 0
-    if steps50 and not p("note4_apply", True):
-        # operator 2026-11-18 (register Q32 open): note 4 not applied until the partial-step question is decided -
-        # the result is below the OM-A text, so it is flagged for review on every approach it affects
-        _flag(res, f"OM-A note 4 (+{inc} m per 50 ft of DH above {dh_min} ft) not applied - operator decision pending "
-                   f"(register Q32). DH {h} ft: note 4 would add at least +{steps50 * inc} m.")
-        steps50 = 0
-    floor_v = base.get(cls)
-    txt = f"{CLASS_NAMES[cls]}" + (f", DH {h} ft = {steps50} x 50 ft above {dh_min} ft -> +{steps50 * inc} m (note 4)"
-                                   if steps50 else "")
-    v = _floor(res, _kind_label(kind), v, floor_v + steps50 * inc if floor_v is not None else None, txt, R_CAT1, h, v,
-               "m")
-    pen = p("penalties") or {}
-    up = p("up_to")  # the OM-A wording for 'up to' penalties: the full amount is applied (conservative)
-    up_to = ("'up to' applied in full" + (f" - OM-A: {up}" if up and str(up).lower() not in
-                                          ("full_amount", "full amount") else ""))
-    applied, dh_added = [], False
-    for eq, key, note in (("OM", "OM_MM", "note 5"), ("MM", "OM_MM", "note 5"), ("ALS", "ALS", "note 6"),
-                          ("HIRL", "LIGHTS", "note 7"), ("RCL", "LIGHTS", "note 7"), ("TDZL", "LIGHTS", "note 7"),
-                          ("RVR", "RVR_NA", "note 8")):
-        state = outages.get(eq)
-        if not state or key in [k for k, _ in applied]:
-            continue
-        row = pen.get(key) or {}
-        add_ft, add_m = row.get("ft", 0), row.get("m", 0)
-        if add_ft is None or add_m is None:  # value left empty in the rules file: never guessed
-            _flag(res, f"{eq} {'not available' if eq == 'RVR' else 'inoperative'}: the OM-A penalty ({note}) is not "
-                       "in the OM-A rules (10.1.5.2.4) - minima cannot be determined, review.", Status.UNKNOWN)
-            continue
-        applied.append((key, add_m))
-        h += add_ft
-        v += add_m
-        dh_added |= add_ft > 0
-        what = f"+{add_ft} ft HAT and +{add_m} m" if add_ft else f"+{add_m} m"
-        res.steps.append(CalcStep("EQUIPMENT", f"{eq} {'not available' if eq == 'RVR' else 'inoperative'}"
-                                               f"{' (possibly in force)' if state == 'possible' else ''}: {what} "
-                                               f"({note}; {up_to})", R_CAT1, h, v, eq=eq))
-        if state == "possible":
-            _flag(res, f"{eq} outage possibly in force - penalty applied, confirm the NOTAM.")
-    if dh_added:
-        incs = " / ".join(f"+{per[k]} m {n}" for k, n in (("rvr_m", "RVR"), ("vis_m", "visibility"))
-                          if per.get(k) is not None)
-        _flag(res, f"DH increased by an equipment penalty: whether note 4 ({incs or 'increase'} per 50 ft) "
-                   "also applies is not defined in the OM-A - not added, review.")
-    if len(applied) > 1:
-        _flag(res, "Several equipment penalties on one approach: combination not defined in the OM-A - added "
-                   "together (conservative), review.")
+def _cat1_outages(res, outages) -> None:
+    """A NOTAM equipment outage on a CAT I approach: no OM-A penalty (10.1.5.2.4 not used, operator 2026-12-16) - the
+    dispatcher uses the chart's minima for the inoperative equipment (flagged, never silently ignored)."""
+    out = sorted(k for k in outages if k in ("OM", "MM", "ALS", "HIRL", "RCL", "TDZL", "RVR"))
+    if out:
+        _flag(res, f"{', '.join(out)} {'not available' if out == ['RVR'] else 'inoperative'} (NOTAM): no OM-A "
+                   "penalty is applied - use the chart minima for the inoperative equipment (enter them as the "
+                   "approach minimum), review.")
+
+
+def _cat1_chart(res, h, v, outages):
+    """CAT I outside the USA / Canada: the chart minima (OM-A 10.1.5.2.4 not used, operator 2026-12-16)."""
+    _cat1_outages(res, outages)
     return h, v
 
 
 def _cat1_region(res, ap, region, kind, h, v, outages, rules):
-    """USA / Canada (operator sheet, OPR-USCAN-001): CAT I lowest values 1/2 SM or RVR 1800 ft. The OM-A 10.1.5.2.4
-    facility table, note 4 and its equipment penalties are not used there (operator 2026-12-16)."""
+    """USA / Canada (operator sheet, OPR-USCAN-001): CAT I lowest values 1/2 SM or RVR 1800 ft (OM-A 10.1.5.2.4 is
+    not used anywhere, operator 2026-12-16)."""
     rules.get(region_rules.R_USCAN)
     c1 = region_rules.value(rules, region, "cat1") or {}
     name = region_rules.label(region)
-    res.steps.append(CalcStep("NOTE", f"{region_rules.NAMES[region]} airport: CAT I per the operator sheet - OM-A "
-                                      "10.1.5.2.4 (facility table, note 4, equipment penalties) not used.",
-                              region_rules.R_USCAN, h, v))
     if kind == "RVR" and c1.get("rvr_ft") is not None:
         v = _floor(res, "RVR", v, region_rules.ft_m(c1["rvr_ft"]), f"CAT I RVR {c1['rvr_ft']} ft - {name}",
                    region_rules.R_USCAN, h, v, "m")
     elif c1.get("vis_sm") is not None:
         v = _floor(res, _kind_label(kind), v, region_rules.sm_m(c1["vis_sm"]),
                    f"CAT I visibility {c1['vis_sm']:g} SM - {name}", region_rules.R_USCAN, h, v, "m")
-    out = sorted(k for k in outages if k in ("OM", "MM", "ALS", "HIRL", "RCL", "TDZL", "RVR"))
-    if out:
-        _flag(res, f"{', '.join(out)} {'not available' if out == ['RVR'] else 'inoperative'} (NOTAM): the OM-A "
-                   "10.1.5.2.4 penalties are not used at USA / Canada airports - use the chart minima for the "
-                   "inoperative equipment (enter them as the approach minimum), review.")
+    _cat1_outages(res, outages)
     return h, v
 
 

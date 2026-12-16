@@ -222,8 +222,8 @@ def _phase1_rules() -> list[Rule]:
         Rule("OPR-LGT-001", "Airport lighting assumed serviceable unless NOTAM",
              "Operator decision 2026-11-18: all airport / approach lights are taken as present and working unless a "
              "NOTAM reports an outage for a runway. When the approach light facility class of an approach is not "
-             "entered, full facilities are assumed for the OM-A lowest minima (10.1.5.2.3 / 10.1.5.2.4). A NOTAM "
-             "outage (ALS, HIRL, REIL, RCL, TDZL, OM / MM, RVR) adds the OM-A penalty to that runway's approaches; "
+             "entered, full facilities are assumed for the OM-A lowest non-precision minima (10.1.5.2.3). A NOTAM "
+             "outage (ALS, HIRL, REIL) adds the OM-A penalty to that runway's non-precision approaches; "
              "the planning then uses another runway when the weather / wind allow and it is not closed. "
              "Operator decision 2026-11-21 (Q33): the same default applies to the VIS/RVR conversion (OM-A 10.1.5.2.8): "
              "lighting not entered -> 'HI approach + runway lighting' row, unless a NOTAM reports the approach or "

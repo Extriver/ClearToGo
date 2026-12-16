@@ -15,7 +15,7 @@ Hand calculations (OM-A Rev 41):
   10.1.5.4 Canada (p.346): one precision: greater of 600-2 and HAT + 300 / vis + 1 SM; two precision to separate
       runways: greater of 400-1 and HAT + 200 / vis + 1/2 SM.
   10.5.1.7.2 EDTO (p.707): precision DH + 200 ft, vis + 800 m; NPA MDH + 400 ft, vis + 1500 m.
-  10.1.5.2.4 (p.330-333) CAT I, approach lights out: + 50 ft, + 1200 m (operator: full amount).
+  10.1.5.2.4 (p.330-333): NOT used (operator 2026-12-16) - CAT I = chart minima, NOTAM outages for review.
 """
 
 from datetime import timedelta
@@ -158,12 +158,14 @@ def test_independent_expected_minima(cid, icao, apps, body, kw, status, ceiling,
     assert st == status, f"{cid}: {st.value}, expected {status.value}"
 
 
-def test_independent_als_penalty_cat1():
-    # RWY 27 approach lights out -> CAT I 550 + 1200 = 1750 m (p.330-333, full amount)
+def test_independent_als_outage_cat1_no_penalty():
+    # operator 2026-12-16: OM-A 10.1.5.2.4 removed - RWY 27 approach lights out: no penalty, the chart RVR 550 m
+    # stays and the outage is a review item (chart minima for the inoperative equipment)
     s, e = NOW - timedelta(hours=1), NOW + timedelta(days=2)
     n = f"A0001/26 NOTAMN\nQ) XXXX/QLAAS/IV/NBO/A/000/999/\nA) DEST B) {s:%y%m%d%H%M} C) {e:%y%m%d%H%M}\nE) RWY 27 ALS U/S"
-    st, c, v, _ = assess("DEST", [ILS], "27008KT 9999 BKN040", notam=n)
-    assert v == 1750 and st == V
+    st, c, v, a = assess("DEST", [ILS], "27008KT 9999 BKN040", notam=n)
+    assert v == 550 and st == V
+    assert a.check(CheckCategory.APPROACH).status == Status.CONDITIONAL
 
 
 @pytest.mark.parametrize("why,taf_raw", [

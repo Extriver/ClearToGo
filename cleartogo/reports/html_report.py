@@ -451,7 +451,7 @@ _TABLE_RULES = {"EDTO + Canada table": ["OMA-10.5.1.7-01", "OMA-10.1.5.4-05"],
                 "EDTO minima": ["OMA-10.5.1.7-01"], "standard alternate table": ["OMA-10.1.5.4-03"],
                 "landing minimum": ["OMA-10.1.5.4-02"]}
 # words that locate the table inside a rule's page range (the viewer opens on that page)
-_FIND = {"OMA-10.1.5.2.4-01": "MINIMUM VALUES", "OMA-10.5.1.7-01": "EDTO dispatch weather minima",
+_FIND = {"OMA-10.5.1.7-01": "EDTO dispatch weather minima",
          "OMA-10.1.5.4-05": "Canada Only", "OMA-10.1.5.4-04": "Alternate Airport Approach Facility"}
 
 
@@ -533,6 +533,11 @@ def minima_rows(a: AirportAssessment):
                          "&#9650; " + "; ".join(
                              escape(_clean(s["text"])) + (f" (NOTAM {escape(', '.join(s['notams']))})"
                                                           if s.get("notams") else "") for s in eq), "raised"))
+        elif any(s["layer"] == "REVIEW" and "(NOTAM): no OM-A penalty" in s["text"] for s in steps):
+            # CAT I: OM-A 10.1.5.2.4 not used (operator 2026-12-16) - the outage is shown, no penalty is added
+            txt = next(s["text"] for s in steps if s["layer"] == "REVIEW" and "(NOTAM): no OM-A penalty" in s["text"])
+            rows.append(("3. NOTAM equipment out", _ft(last.get("h")), _m(last.get("v")),
+                         "&#9888; " + escape(_clean(txt)), "raised"))
         else:  # always say whether a NOTAM penalty applies (operator 2026-11-18)
             provided = bool(a.notam_items) or "NIL" in (a.flags.get("notam_nil") or "")
             nil_ok = a.check(CheckCategory.NOTAM) is not None and a.check(CheckCategory.NOTAM).status != Status.UNKNOWN
