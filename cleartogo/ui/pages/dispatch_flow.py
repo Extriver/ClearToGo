@@ -862,7 +862,9 @@ class DispatchFlowPage(QWidget):
         self.edto_in.setMaxLength(4)
         self.edto_in.setPlaceholderText("ICAO")
         self.edto_kind = QComboBox()
+        self._kind_chosen = False  # the dispatcher picked the type by hand: kept (default 180 min, 2026-12-19)
         self._fill_kinds(self.edto_kind, "EDTO")
+        self.edto_kind.activated.connect(lambda _i: setattr(self, "_kind_chosen", True))
         self.edto_from, self.edto_to = QLineEdit(), QLineEdit()
         for w in (self.edto_from, self.edto_to):
             w.setPlaceholderText("HHMM")
@@ -1243,7 +1245,12 @@ class DispatchFlowPage(QWidget):
         combo.blockSignals(was)
 
     def _refresh_edto_choices(self) -> None:
-        self._fill_kinds(self.edto_kind, self.edto_kind.currentData() or "EDTO")
+        # default type: EDTO 180 min when the aircraft is approved for it (operator 2026-12-19), unless the
+        # dispatcher chose the type by hand
+        want = self.edto_kind.currentData() or "EDTO"
+        if not getattr(self, "_kind_chosen", False):
+            want = "EDTO 180" if any(d == "EDTO 180" for _l, d in self._kind_choices()) else "EDTO"
+        self._fill_kinds(self.edto_kind, want)
         for r in range(self.edto_table.rowCount()):
             c = self.edto_table.cellWidget(r, 1)
             if isinstance(c, QComboBox):
@@ -2460,6 +2467,8 @@ class DispatchFlowPage(QWidget):
         self.vref.clear()
         self.alt_list.clear()
         self.edto_table.setRowCount(0)
+        self._kind_chosen = False
+        self._refresh_edto_choices()
         self.rwycc_table.setRowCount(0)
         self.rwycc_table.hide()
         self.rwycc_icao.clear()

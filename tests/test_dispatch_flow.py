@@ -1807,3 +1807,25 @@ def test_enroute_airports_have_their_own_remove_button_and_clear_all(qapp, tmp_p
     p.clear_edto_btn.click()
     assert p._edto_rows() == [] and t.rowCount() == 0
     win.close()
+
+
+def test_edto_type_defaults_to_180_min_for_approved_aircraft(qapp, tmp_path):
+    """Operator 2026-12-19: the EDTO type of the New flight window defaults to 180 min when the aircraft is approved
+    for it (OPR-EDTO180-001); 120 min otherwise; a type picked by hand is kept; a new flight starts again at 180."""
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
+    win = MainWindow(Services(tmp_path / "k180.db"))
+    p = win.page("Dispatch Flow")
+    p.reg.setText("4X-ABI"); p._reg_entered()  # approved for 180 in the built-in rules
+    assert p.edto_kind.currentData() == "EDTO 180"
+    p.reg.setText("4X-ZZZ"); p._reg_entered()  # not approved: 120 min
+    assert p.edto_kind.currentData() == "EDTO"
+    p.reg.setText("4X-ABI"); p._reg_entered()
+    p.edto_kind.setCurrentIndex(p.edto_kind.findData("EDTO"))
+    p.edto_kind.activated.emit(p.edto_kind.currentIndex())  # dispatcher picks 120 by hand
+    p._reg_entered()
+    assert p.edto_kind.currentData() == "EDTO"
+    p.new_flight(confirm=False, open_drawer=False)
+    p.reg.setText("4X-ABI"); p._reg_entered()
+    assert p.edto_kind.currentData() == "EDTO 180"
+    win.close()
