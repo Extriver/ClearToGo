@@ -13,7 +13,7 @@ from cleartogo.data.demo import demo_aircraft, oma_aircraft
 from cleartogo.engine import assess_flight
 from cleartogo.engine.checks import classify_temporary
 from cleartogo.parsers.taf import parse_taf
-from cleartogo.rules import RuleSet, default_rules
+from cleartogo.rules import Rule, RuleSet, default_rules
 
 UTC = timezone.utc
 NOW = datetime(2026, 11, 16, 10, 0, tzinfo=UTC)
@@ -461,7 +461,13 @@ def test_edto_180_min_registrations():
     assert edto_minutes_options(rules, "4X-BAK") == [120, 180] and edto_minutes_options(rules, "4X-ABT") == [120]
     assert max_diversion_min(rules, "A320", "4X-ABI") == 180 and max_diversion_min(rules, "A320", "4X-ABS") == 120
     assert diversion_distance(rules, "A320", 180)[0] == 1246  # OM-A 10.5.2 Table 3
-    d, why = diversion_distance(rules, "A330", 180)  # not in the OM-A, no operator value -> unknown, never derived
+    # A330 180 min: not in the OM-A - operator value 1246 NM (same as the A320, operator 2026-12-19, Q53)
+    assert diversion_distance(rules, "A330", 180) == (1246.0, "operator value (OPR-EDTO180-001, 180 min)")
+    # an empty operator value stays unknown, never derived from the 120 min distance
+    empty = RuleSet([r if r.rule_id != "OPR-EDTO180-001" else
+                     Rule(**{**r.__dict__, "parameters": {**r.parameters, "max_diversion_distance_nm": {"A330": None}}})
+                     for r in default_rules()])
+    d, why = diversion_distance(empty, "A330", 180)
     assert d is None and "OPR-EDTO180-001" in why
     assert diversion_distance(rules, "A330", 120)[0] == 820
     e = _edto_check(_edto_run(reg="4X-ABI", div=150))

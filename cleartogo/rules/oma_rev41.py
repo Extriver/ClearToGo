@@ -555,8 +555,10 @@ def oma_rules() -> list[Rule]:
              Src.DISPATCHER, "EDTO", source_document="Operator statement (dispatcher, 2026-12-06)",
              logic_ref="engine.edto_approval",
              parameters={"registrations": ["4X-ABI", "4X-BAK", "4X-BAL"], "max_diversion_min": 180,
-                         "max_diversion_distance_nm": {"A320": None, "A330": None}},
-             verification_status=V.DRAFT, severity=Sev.CRITICAL),
+                         "max_diversion_distance_nm": {"A320": None, "A330": 1246}},
+             verification_status=V.DRAFT, severity=Sev.CRITICAL,
+             notes="A330 180 min distance 1246 NM: operator decision 2026-12-19 - the same value as the A320 180 min "
+                   "distance of OM-A 10.5.2 Table 3 (the OM-A gives no A330 180 min value)."),
         # operator rule kept with the OM-A rules (fleet values are company data, never in the installer)
         Rule("OPR-RFF-001", "RFF in Dispatch Flow - A330 below category 8 is red",
              "Operator decision 2026-11-29: in Dispatch Flow, an airport whose available RFFS category (published, or "
