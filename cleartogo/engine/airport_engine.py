@@ -285,7 +285,9 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
                                                  if ctx.wind_ok_runways is not None else None),
                # country / OM-A region (USA / CANADA / ''): shown in the calculation (operator 2026-11-28)
                "country": ctx.airport.country if ctx.airport else "",
-               "region": ctx.airport.region if ctx.airport else ""},
+               "region": ctx.airport.region if ctx.airport else "",
+               # the operator's USA / Canada sheet (OPR-USCAN-001) is in this computer's rules (2026-12-19)
+               "region_sheet": bool(ctx.airport and region_rules.sheet(rules, ctx.airport.region))},
     )
 
 

@@ -693,6 +693,11 @@ def _country_box(a: AirportAssessment, chosen: Optional[dict], pm: dict) -> str:
         return ""
     name = "USA" if region == "USA" else "Canada"
     lines = []
+    if a.flags.get("region_sheet") is False:
+        # operator 2026-12-19: a USA / Canada airport calculated WITHOUT the sheet must say so plainly
+        lines.append(f"&#9888; The operator's USA / Canada sheet (rule OPR-USCAN-001) is NOT in the OM-A rules on this "
+                     f"computer - the {name} penalties of the sheet are NOT added. Import the latest OM-A rules pack "
+                     "(Settings > OM-A rules > Import) and restart ClearToGo.")
     pub = next((s for s in (chosen or {}).get("steps", []) if s["layer"] == "PUBLISHED"), None)
     conv = []
     if pub:

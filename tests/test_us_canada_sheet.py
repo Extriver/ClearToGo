@@ -231,3 +231,16 @@ def test_sheet_link_opens_the_rule_text(qapp, tmp_path, monkeypatch):
     html = d.rule_text_html(services.repo.load_ruleset().get(region_rules.R_USCAN))
     assert region_rules.R_USCAN in html and "Main differences" in html
     dlg.close()
+
+
+def test_calculation_says_when_the_sheet_is_not_loaded():
+    """Operator 2026-12-19: a computer without the sheet rule (old OM-A pack) must say so on USA / Canada airports,
+    never silently calculate without the penalties."""
+    import re
+    from cleartogo.reports.html_report import minima_summary
+    for sheet, shown in ((False, True), (True, False)):
+        fa = run(*_dest("Canada"), sheet=sheet, vref_kt=130)
+        t = re.sub(r"\s+", " ", re.sub(r"<[^>]+>", " ", minima_summary(_a(fa, "DEST"))))
+        assert ("is NOT in the OM-A rules on this computer" in t) is shown, t
+    fa = run(*_dest("Testland"), sheet=False)
+    assert "OPR-USCAN-001" not in minima_summary(_a(fa, "DEST"))
