@@ -622,6 +622,8 @@ def minima_rows(a: AirportAssessment):
         if "inexperienced captain" in desc:
             hints.append("Inexperienced captain: the forecast visibility is compared as visibility (no VIS/RVR "
                          "conversion).")
+    # number the steps in order (a step that does not apply, e.g. no company minimum, leaves no gap: 1, 2, 3...)
+    rows = [(f"{i}. " + re.sub(r"^\d+\.\s*", "", r[0]),) + tuple(r[1:]) for i, r in enumerate(rows, 1)]
     return chosen, pm, rows, checks, hints, calc, wx
 
 

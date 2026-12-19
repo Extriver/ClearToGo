@@ -120,3 +120,12 @@ def test_report_lines_of_the_screenshot_case():
                  "+200 ft / +805 m: Canada sheet on top"):
         assert line in t, (line, t)
     assert "10.1.5.2.4" not in t
+
+
+def test_steps_are_numbered_without_gaps():
+    # screenshot 2026-12-19 (BIKF): no company-minimum line -> steps were 1, 3, 3
+    import re
+    from cleartogo.reports.html_report import minima_rows
+    _, _, _, a = assess("ALT1", [A27], "27005KT 9999 BKN050", edto=True)
+    labels = [r[0] for r in minima_rows(a)[2]]
+    assert [int(re.match(r"(\d+)\.", x)[1]) for x in labels] == list(range(1, len(labels) + 1)), labels
