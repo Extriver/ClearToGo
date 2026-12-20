@@ -909,6 +909,10 @@ See git history and `docs/ARCHITECTURE.md`.
   forecasts (1 SM = 1609 m, 1/2 SM = 805 m). Without the rule (older pack) the OM-A calculation is unchanged. **The
   operator must export a new OM-A rules pack for the work computers.**
   EDTO alternates in the USA / Canada (operator 2026-12-16): EDTO increment first, then the sheet's alternate increments ON TOP (report: separate 'EDTO increment' line, then 'USA / Canada sheet on top'); blank country at an EDTO alternate = UNKNOWN. At every alternate the forecast wind no longer removes a runway from the planning minima (a runway unusable only because of the wind still counts as a precision approach / NAVAID, operator 2026-12-16, Q51 (h)); only when no approach runway suits the wind is the airport still not usable. OM-A 10.1.5.2.4 removed completely (operator 2026-12-16, Q52): CAT I = chart minima in every country (USA / Canada: sheet floor); a NOTAM outage on a CAT I approach is a review item, no penalty.
+- **Calculate updates the TAFs first (operator 2026-12-20).** Calculate (header button, 'Calculate now', last
+  step) downloads the latest TAF of every flight airport (as 'Generate TAFs', rule OPR-WXN-001) and adds only TAFs
+  not already in the box; the newest TAF per airport is used. A failed download: calculated with the box, status
+  line 'TAFs NOT updated'. Reopening a saved flight does not download.
 - **Fuel tankering - destination temperature at landing (operator 2026-12-20, register Q54).** New Dispatch Flow tab
   'Temperature' (`engine/tankering.py`, `ui/temp_timeline.py`): OAT at landing (STA) from the dispatcher's entry, else
   the hourly MET Norway Locationforecast for the destination position (`online/temp_fetch.py`, rule OPR-TMP-001 - 7th

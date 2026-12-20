@@ -145,7 +145,10 @@ def _phase1_rules() -> list[Rule]:
              "latest TAFs may be downloaded from the source below. A suggested airport is added to the flight only "
              "when the dispatcher chooses it; its TAF is then put in the TAF box with its source line. A downloaded "
              "TAF is acceptable for the dispatch (operator, Q45a). 'Generate TAFs' (operator 2026-11-30) downloads the latest "
-             "TAF of every flight airport into the TAF box with its source line; the newest TAF of an airport is used. A chosen airport replaces the failed one (EDTO: its step 3 row and WX window; alternate: its place). NOTAMs are not downloaded - without "
+             "TAF of every flight airport into the TAF box with its source line; the newest TAF of an airport is used. Pressing "
+             "Calculate in the Dispatch Flow does the same first (operator 2026-12-20): only TAFs not already in the box are "
+             "added; if the download fails the flight is calculated with the TAFs in the box and the status line says the "
+             "TAFs were NOT updated; reopening a saved flight does not download. A chosen airport replaces the failed one (EDTO: its step 3 row and WX window; alternate: its place). NOTAMs are not downloaded - without "
              "pasted NOTAMs a suggestion is never better than CONDITIONAL. A failed or partial download gives UNKNOWN "
              "(SYS-001). A replacement EDTO airport is checked in the WX window of the airport it replaces; otherwise "
              "the whole flight (STD-STA).",

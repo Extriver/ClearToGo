@@ -23,7 +23,7 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   Tests draw fictional charts.
 - **No live data feeds** (operator decision), with SEVEN exceptions. (1) NAT track messages downloaded from the FAA
   NMS (`online/nat_fetch.py`, rule OPR-NAT-001, operator 2026-11-30) for the 'NAT tracks' window and the EDTO Map track overlay (2026-12-04) - information only.
-  (2) TAFs downloaded from aviationweather.gov for 'Generate TAFs' (TAF box, operator 2026-11-30) and the
+  (2) TAFs downloaded from aviationweather.gov for 'Generate TAFs' (TAF box, operator 2026-11-30; also automatically when Calculate is pressed, operator 2026-12-20) and the
   'Suggest EDTO airports / alternates' window (operator decision 2026-11-29, rule OPR-WXN-001, `online/taf_fetch.py`),
   and TAFs + METARs on the Weather tab for decoding only - never passed to a flight (operator 2026-12-04, rule
   OPR-WXD-001, `fetch_metars`).

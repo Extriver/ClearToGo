@@ -404,3 +404,55 @@ def test_generate_tafs_loads_latest_for_flight_airports(tmp_path, monkeypatch):
     assert text.startswith("TAF KJFK") and "-- TAF downloaded online (aviationweather.gov)" in text
     assert "SCT040" in split_briefing(text, ["KJFK"], now).per_airport["KJFK"]["taf"]  # the newest one is used
     win.close()
+
+
+def test_calculate_downloads_the_latest_tafs_first(tmp_path, monkeypatch):
+    """Operator 2026-12-20: pressing Calculate brings the TAFs up to date (newest TAF of every flight airport), then
+    calculates. A TAF already in the box is not added again; a failed download leaves the box as it is and says so;
+    reopening a saved flight does not download."""
+    from datetime import datetime, timedelta, timezone
+    import pytest
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from cleartogo.online.taf_fetch import TafFetch
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.services import Services
+    warned = []
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: warned.append(a[-1]))
+    win = MainWindow(Services(tmp_path / "c.db"))
+    p = win.page("Dispatch Flow")
+    p.dep.setText("LLBG"); p.dest.setText("LCLK")
+    p.captain.setCurrentIndex(p.captain.findData("EXPERIENCED")); p.dispatcher.setText("Test")
+    now = datetime.now(timezone.utc).replace(minute=0, second=0, microsecond=0)
+    std = now + timedelta(hours=2)
+    from PySide6.QtCore import QDate, QDateTime, QTime
+    p.std.setDateTime(QDateTime(QDate(std.year, std.month, std.day), QTime(std.hour, std.minute)))
+    sta = std + timedelta(hours=1)
+    p.sta.setDateTime(QDateTime(QDate(sta.year, sta.month, sta.day), QTime(sta.hour, sta.minute)))
+    old, new = now - timedelta(hours=6), now - timedelta(hours=1)
+    p.wx.setPlainText(f"TAF LCLK {old:%d%H%M}Z {old:%d%H}/{old + timedelta(hours=24):%d%H} 04010KT 9999 BKN008=")
+    calls = []
+
+    def fake(codes, url, timeout):
+        calls.append(list(codes))
+        t = {c: f"TAF {c} {new:%d%H%M}Z {new:%d%H}/{new + timedelta(hours=24):%d%H} 27010KT 9999 SCT040="
+             for c in codes}
+        return TafFetch(t, now, url, [], [])
+    p.calculate_latest(fetcher=fake)
+    assert calls == [["LLBG", "LCLK"]] and not warned
+    dest = next(r for r in p.rows if r.role == "DEST")
+    assert "SCT040" in dest.assessment.taf_raw  # the calculation used the downloaded (newest) TAF
+    box = p.wx.toPlainText()
+    p.calculate_latest(fetcher=fake)  # same TAFs online -> nothing added
+    assert p.wx.toPlainText() == box and len(calls) == 2
+
+    def down(codes, url, timeout):
+        return TafFetch({}, now, url, ["no connection"], list(codes))
+    p.calculate_latest(fetcher=down)
+    assert p.wx.toPlainText() == box and not warned and p.rows  # still calculated, no popup
+    assert "TAFs NOT updated" in win.statusBar().currentMessage()
+    # the header button goes through the same path (offline in tests -> box unchanged)
+    p.calc_btn.click()
+    assert p.wx.toPlainText() == box
+    win.close()

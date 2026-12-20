@@ -484,8 +484,9 @@ class DispatchFlowPage(QWidget):
         self.nat_btn.clicked.connect(self.show_nat)
         self.calc_btn = QPushButton("Calculate")
         self.calc_btn.setObjectName("Primary")
-        self.calc_btn.setToolTip("Calculate the flight with the data entered (opens the flight entry if empty).")
-        self.calc_btn.clicked.connect(lambda: self.run() if self._has_flight() else self.open_drawer())
+        self.calc_btn.setToolTip("Download the latest TAFs of the flight airports into the TAF box, then calculate "
+                                 "(opens the flight entry if empty).")
+        self.calc_btn.clicked.connect(lambda: self.calculate_latest() if self._has_flight() else self.open_drawer())
         # operator 2026-12-14: re-check with the latest TAFs / NOTAMs, and the airports on one time axis
         self.recheck_btn = QPushButton("Re-check...")
         self.recheck_btn.setToolTip("Paste the latest TAFs / NOTAMs / SNOWTAMs and see what changes for this flight "
@@ -1117,7 +1118,7 @@ class DispatchFlowPage(QWidget):
         cancel.clicked.connect(self.close_drawer)
         self.calc_now = QPushButton("Calculate now")
         self.calc_now.setToolTip("Calculate with what is entered so far.")
-        self.calc_now.clicked.connect(self.run)
+        self.calc_now.clicked.connect(self.calculate_latest)
         self.back_btn = QPushButton("Back")
         self.back_btn.clicked.connect(lambda: self.go_step(self.step_stack.currentIndex() - 1))
         self.next_btn = QPushButton("Next")
@@ -1298,7 +1299,15 @@ class DispatchFlowPage(QWidget):
         self.wx.setPlainText(f"{cur}\n\n{text}" if cur else text)
         return sum(1 for k, _ in _blocks(normalize_briefing(text)) if k == "TAF")
 
-    def generate_tafs(self, fetcher=None) -> tuple[list[str], list[str]]:
+    def calculate_latest(self, fetcher=None) -> None:
+        """Calculate pressed (operator 2026-12-20): bring the TAFs up to date first, then calculate."""
+        self._taf_msg = ""
+        self.generate_tafs(fetcher, quiet=True)
+        self.run()
+        if self._taf_msg.startswith("TAFs NOT updated"):
+            self.main.status(self._taf_msg)  # after the calculation's own messages: the dispatcher must see it
+
+    def generate_tafs(self, fetcher=None, quiet: bool = False) -> tuple[list[str], list[str]]:
         """Download the latest TAF of every flight airport into the TAF box (operator 2026-11-30, OPR-WXN-001).
         The newest TAF of an airport is the one used, wherever it is in the box. Returns (loaded, missing).
         ``fetcher(codes, url, timeout_s)`` replaces the download in tests."""
@@ -1306,7 +1315,8 @@ class DispatchFlowPage(QWidget):
         codes = list(dict.fromkeys(c for c in [self.dep.text().strip().upper()]
                                    + [a for a, _r in self._flight_airports()] if len(c) == 4))
         if not codes:
-            QMessageBox.information(self, "Generate TAFs", "Enter the departure and destination first.")
+            if not quiet:
+                QMessageBox.information(self, "Generate TAFs", "Enter the departure and destination first.")
             return [], []
         rules = self.services.repo.load_ruleset()
         url = rules.param("OPR-WXN-001", "source_url", "https://aviationweather.gov/api/data/taf")
@@ -1320,16 +1330,25 @@ class DispatchFlowPage(QWidget):
         finally:
             QApplication.restoreOverrideCursor()
         loaded = [c for c in codes if c in res.tafs]
-        if loaded:
+        text = self.wx.toPlainText().rstrip()
+        in_box = " ".join(text.replace("=", " ").split())
+        # only TAFs not already in the box (Calculate downloads every time - no copies; operator 2026-12-20)
+        new = [c for c in loaded if " ".join(res.tafs[c].replace("=", " ").split()) not in in_box]
+        if new:
             host = url.split("//")[-1].split("/")[0]
-            text = self.wx.toPlainText().rstrip()
-            block = DOWNLOAD_MARK.format(src=host, at=res.fetched_at) + "\n" + "\n".join(res.tafs[c] for c in loaded)
+            block = DOWNLOAD_MARK.format(src=host, at=res.fetched_at) + "\n" + "\n".join(res.tafs[c] for c in new)
             self.wx.setPlainText((text + "\n\n" if text else "") + block)
-        msg = (f"TAFs downloaded ({res.fetched_at:%d %H%MZ}): {', '.join(loaded) or 'none'}."
-               + (f" No TAF online for: {', '.join(res.missing)}." if res.missing else "")
-               + (" " + " ".join(res.errors) if res.errors else ""))
+        same = [c for c in loaded if c not in new]
+        if res.errors and not loaded:
+            msg = "TAFs NOT updated - calculated with the TAFs in the box. " + " ".join(res.errors)
+        else:
+            msg = (f"TAFs downloaded ({res.fetched_at:%d %H%MZ}): {', '.join(new) or 'none new'}."
+                   + (f" Already the latest: {', '.join(same)}." if same else "")
+                   + (f" No TAF online for: {', '.join(res.missing)}." if res.missing else "")
+                   + (" " + " ".join(res.errors) if res.errors else ""))
         self.main.status(msg)
-        if res.errors or not loaded:
+        self._taf_msg = msg
+        if not quiet and (res.errors or not loaded):
             QMessageBox.warning(self, "Generate TAFs", msg)
         return loaded, list(res.missing)
 
@@ -2252,7 +2271,7 @@ class DispatchFlowPage(QWidget):
     def _next_step(self) -> None:
         k = self.step_stack.currentIndex()
         if k == len(self.steps) - 1:
-            self.run()
+            self.calculate_latest()
         else:
             self.go_step(k + 1)
 
