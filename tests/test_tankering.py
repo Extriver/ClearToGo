@@ -220,7 +220,7 @@ def test_temperature_tab_in_dispatch_flow(tmp_path, monkeypatch):
     assert "NOT RECOMMENDED" in p.temp_verdict.text() and "6 °C" in p.temp_verdict.text()
     assert "MET Norway" in p.temp_view.toPlainText()
     assert p.temp_chart.result.oat_c == 6.0
-    assert not p.tank_badge.isHidden() and "TANKERING: NOT RECOMMENDED · 6 °C" in p.tank_badge.text()
+    assert not p.tank_badge.isHidden() and p.tank_badge.text().startswith("NOT RECOMMENDED · 6 °C") and not p.tank_key.isHidden()
     dest_card = next(c for c in p.cards if c.row.role == "DEST")
     assert not dest_card.note.isHidden() and "NOT RECOMMENDED" in dest_card.note.text()
     p.tank_badge.click()

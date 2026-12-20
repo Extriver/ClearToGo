@@ -60,6 +60,7 @@ from ...core.models import AirportDataInput, AirportInfo, ApproachChart, ChartMi
 from ..route_board import (ROLE_LONG, STEP_DONE, STEP_NO, STEP_SUB, AirportCard, CheckRow, FlightItem, LadderStep,
                            RouteHeader, RouteTimeline, Shade,
                            StepDelegate, VerdictBar, gauges_for, route_order, verdict)
+from ..theme import MONO
 from ..widgets import FormScrollArea, page_header
 
 UTC = timezone.utc
@@ -463,16 +464,21 @@ class DispatchFlowPage(QWidget):
             kv_row.addSpacing(10)
             self.kv[key] = v
         # tankering at the destination, always visible after Calculate (operator 2026-12-20); click = Temperature tab
+        # same line and style as AIRCRAFT / STD / STA (operator 2026-12-20: aligned with the header values)
+        self.tank_key = QLabel("TANKERING")
+        self.tank_key.setObjectName("KvLabel")
         self.tank_badge = QPushButton()
         self.tank_badge.setObjectName("TankBadge")
+        self.tank_badge.setFlat(True)
         self.tank_badge.setCursor(Qt.CursorShape.PointingHandCursor)
         self.tank_badge.clicked.connect(lambda: self.info_tabs.setCurrentIndex(self._temp_tab_index))
-        self.tank_badge.hide()
+        for w_ in (self.tank_key, self.tank_badge):
+            w_.hide()
+            kv_row.addWidget(w_, 0, Qt.AlignmentFlag.AlignVCenter)
         kv_row.addStretch(1)
         tv.addWidget(self.sub_lbl)
         tv.addWidget(self.route_lbl)
         tv.addLayout(kv_row)
-        tv.addWidget(self.tank_badge, 0, Qt.AlignmentFlag.AlignLeft)
         hl.addLayout(tv, 1)
         self.edit_btn = QPushButton("Edit flight")
         self.edit_btn.clicked.connect(lambda: self.open_drawer())
@@ -2490,6 +2496,7 @@ class DispatchFlowPage(QWidget):
         if hasattr(self, "temp_oat"):
             self.temp_oat.clear()
             self.tank_badge.hide()
+            self.tank_key.hide()
         self._suggested_for = None  # a new flight gets its own EDTO suggestions
         self.set_nat_status(None)
         self.wx.clear()
@@ -3203,6 +3210,7 @@ class DispatchFlowPage(QWidget):
             self.temp_chart.set_result(None)
             self.temp_view.setHtml("")
             self.tank_badge.hide()
+            self.tank_key.hide()
             self.info_tabs.setTabText(self._temp_tab_index, "Temperature")
             return
         a, fl = row.assessment, self.last.flight
@@ -3250,11 +3258,14 @@ class DispatchFlowPage(QWidget):
         oat = f" · {res.oat_c:g} °C" if res.oat_c is not None else ""
         at = f" at {res.landing_time:%H%MZ}" if res.landing_time and res.oat_c is not None else ""
         wet = "  ☂ visible moisture" if res.moisture else ""
-        self.tank_badge.setText(f"⛽ TANKERING: {word}{oat}{at}{wet}")
+        self.tank_badge.setText(f"{word}{oat}{at}{wet}")
         self.tank_badge.setToolTip(res.verdict + "\nClick for the temperature timeline.")
         col, bg = status_color(res.status), status_bg(res.status)
-        self.tank_badge.setStyleSheet(f"QPushButton#TankBadge {{ color:{col}; background:{bg}; border:1px solid {col}; "
-                                      "border-radius:9px; padding:2px 10px; font-weight:600; }}")
+        self.tank_badge.setStyleSheet(f"QPushButton#TankBadge {{ color:{col}; background:{bg}; border:none; "
+                                      f"border-radius:4px; padding:0px 6px; margin:0px; font-family:'{MONO}'; "
+                                      "font-size:10pt; font-weight:600; min-height:0px; }"
+                                      f"QPushButton#TankBadge:hover {{ text-decoration: underline; }}")
+        self.tank_key.show()
         self.tank_badge.show()
         card = next((c for c in self.cards if c.row is row), None)
         if card is not None:
