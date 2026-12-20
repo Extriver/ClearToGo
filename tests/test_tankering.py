@@ -220,6 +220,11 @@ def test_temperature_tab_in_dispatch_flow(tmp_path, monkeypatch):
     assert "NOT RECOMMENDED" in p.temp_verdict.text() and "6 °C" in p.temp_verdict.text()
     assert "MET Norway" in p.temp_view.toPlainText()
     assert p.temp_chart.result.oat_c == 6.0
+    assert not p.tank_badge.isHidden() and "TANKERING: NOT RECOMMENDED · 6 °C" in p.tank_badge.text()
+    dest_card = next(c for c in p.cards if c.row.role == "DEST")
+    assert not dest_card.note.isHidden() and "NOT RECOMMENDED" in dest_card.note.text()
+    p.tank_badge.click()
+    assert p.info_tabs.currentIndex() == p._temp_tab_index
     p.temp_chart.grab()  # paints without error
     p.temp_oat.setText("2")
     p._temp_oat_changed()
@@ -228,4 +233,33 @@ def test_temperature_tab_in_dispatch_flow(tmp_path, monkeypatch):
     assert calls == [True, False] and "NOT PERMITTED" in p.temp_verdict.text()
     p.new_flight(confirm=False, open_drawer=False)
     assert p._temp_manual is None and p._temp_fc == {} and p.temp_oat.text() == ""
+    assert p.tank_badge.isHidden()
     win.close()
+
+
+def test_report_has_a_short_tankering_section():
+    from cleartogo.reports.html_report import tankering_section
+    res = _assess(taf=TAF_RAIN, forecast=_series(12.0, 10.0))
+    html = tankering_section(res)
+    assert "Fuel tankering (destination)" in html and "11 &deg;C" in html
+    assert "visible moisture" in html and "MET Norway" in html and "Advice only" in html
+    html = tankering_section(_assess())
+    assert "unknown" in html.lower()
+
+
+def test_flight_assessment_report_includes_tankering(tmp_path, monkeypatch):
+    import os
+    os.environ.setdefault("QT_QPA_PLATFORM", "offscreen")
+    from PySide6.QtWidgets import QApplication
+    QApplication.instance() or QApplication([])
+    from cleartogo.engine.tankering import assess_for_flight
+    from cleartogo.reports.html_report import render_html
+    from test_oma_rules import base, NOW  # noqa: F401
+    from cleartogo.engine import assess_flight
+    from test_field_values import _run
+    airports, data = base()
+    fa = _run(airports, data, rules_for_tests())
+    res = assess_for_flight(fa, rules_for_tests(), "A320", manual_oat=12)
+    assert res is not None and res.status is Status.VALID
+    assert "Fuel tankering (destination)" in render_html(fa, res)
+    assert "Fuel tankering" not in render_html(fa)

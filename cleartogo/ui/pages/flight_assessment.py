@@ -1106,7 +1106,8 @@ class FlightAssessmentPage(QWidget):
         aircraft = repo.get_aircraft(flight.aircraft_type)
         rules = repo.load_ruleset()
         fa = assess_flight(flight, repo.get_airport, aircraft, inputs, rules)
-        html = render_html(fa)
+        self._tank = self._tankering(fa, rules, aircraft)
+        html = render_html(fa, self._tank)
         try:
             aid = repo.save_assessment(fa, inputs, html)
             self.main.status(f"Assessment #{aid} saved to history.")
@@ -1121,7 +1122,16 @@ class FlightAssessmentPage(QWidget):
                 b.restyle()
         fa = getattr(self, "_shown", None)
         if fa is not None:
-            self.show_assessment(fa, render_html(fa))
+            self.show_assessment(fa, render_html(fa, getattr(self, "_tank", None)))
+
+    def _tankering(self, fa, rules, aircraft, fetcher=None):
+        """Tankering at the destination for the report (operator 2026-12-20): forecast downloaded (OPR-TMP-001)."""
+        from ...engine.tankering import assess_for_flight, download_forecast
+        fc, msg = download_forecast(rules, fa.flight.destination, self.services.repo, fetcher)
+        res = assess_for_flight(fa, rules, aircraft.oma_family if aircraft else "", fc)
+        if res is not None and fc is None:
+            res.reasons.append(f"Temperature forecast: {msg}")
+        return res
 
     def show_assessment(self, fa: FlightAssessment, html: str) -> None:
         self._shown = fa

@@ -215,3 +215,45 @@ def assess_tankering(rules, family: str, landing_time: Optional[datetime], windo
         res.reasons.append("The landing OAT is a weather-model forecast, not an official aviation forecast - "
                            "confirm it before deciding.")
     return res
+
+
+def short_verdict(res: TankeringResult) -> str:
+    """One or two words for badges: MAY BE CONSIDERED / NOT RECOMMENDED / NOT PERMITTED / UNKNOWN."""
+    if res.status is Status.VALID:
+        return "MAY BE CONSIDERED"
+    if res.status is Status.INVALID:
+        return "NOT PERMITTED"
+    if res.status is Status.CONDITIONAL:
+        return "NOT RECOMMENDED" if "NOT RECOMMENDED" in res.verdict else "MAY BE CONSIDERED - CHECK"
+    return "UNKNOWN"
+
+
+def assess_for_flight(fa, rules, family: str, forecast: Optional[ModelForecast] = None,
+                      manual_oat: Optional[float] = None) -> Optional[TankeringResult]:
+    """Tankering at the destination of a calculated flight (None when the flight has no destination result)."""
+    from ..core.enums import AirportRole
+    dest = next((a for a in fa.airports if a.role == AirportRole.DESTINATION), None)
+    if dest is None:
+        return None
+    return assess_tankering(rules, family, fa.flight.eta, (dest.window_start, dest.window_end), dest.taf_raw or "",
+                            dest.metar_raw or "", forecast, manual_oat, reference=fa.generated_at)
+
+
+def download_forecast(rules, icao: str, repo=None, fetcher=None) -> tuple[Optional[ModelForecast], str]:
+    """Forecast for the airport position (rule OPR-TMP-001): (forecast or None, message). Never raises."""
+    from ..data.geodata import airport_position
+    pos = airport_position(icao, repo)
+    if pos is None:
+        return None, f"No position for {icao} - the temperature forecast cannot be downloaded."
+    url = rules.param(R_TMP, "source_url", None) if rules is not None else None
+    if not url:
+        return None, "Rule OPR-TMP-001 (temperature forecast source) has no URL - not downloaded."
+    timeout = float(rules.param(R_TMP, "timeout_s", 15) or 15)
+    if fetcher is None:
+        from ..online import temp_fetch
+        fetcher = temp_fetch.fetch_temperature
+    res = fetcher(pos[0], pos[1], url=url, timeout_s=timeout)
+    if res.series:
+        return ModelForecast(res.series, "MET Norway", res.updated_at), \
+            f"Temperature forecast downloaded for {icao} ({len(res.series)} hours)."
+    return None, " ".join(res.errors) or "No temperature forecast received."

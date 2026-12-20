@@ -918,7 +918,9 @@ See git history and `docs/ARCHITECTURE.md`.
   every flight: above 10 C may be considered, 10-5 not recommended, below 5 not permitted (minimum-refuel exception).
   Visible moisture (rule codes RA SN DZ SG PL GR GS IC UP BR FG) in the TAF groups in force around landing / the METAR
   is warned and makes 'may be considered' CONDITIONAL. Timeline: model line, METAR, TAF TX / TN, landing marker,
-  limit lines. The other OM-A tankering conditions are listed to confirm. Advice only (does not change the dispatch
+  limit lines. Shown in three places (operator 2026-12-20, preview option 4): a coloured badge under the flight header
+  (click = Temperature tab), a line on the destination row of the airport table, and the tab. The Flight Assessment
+  report has a short "Fuel tankering (destination)" section (forecast downloaded there too). The other OM-A tankering conditions are listed to confirm. Advice only (does not change the dispatch
   result). **The operator must export a new OM-A rules pack** (new parameters of OMA-10.1.8.2-02); without them the
   moisture warning says it is not configured.
 - **Dispatch aids (operator 2026-12-14, mock-ups approved).** Every answer is the SAME engine run again; nothing

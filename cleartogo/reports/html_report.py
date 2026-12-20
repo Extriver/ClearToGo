@@ -331,7 +331,7 @@ def _airport_section(a: AirportAssessment) -> str:
     return "\n".join(h)
 
 
-def _render_html_raw(fa: FlightAssessment) -> str:
+def _render_html_raw(fa: FlightAssessment, tankering=None) -> str:
     f = fa.flight
     parts = [
         "<html><head><meta charset='utf-8'><title>Assessment "
@@ -366,6 +366,8 @@ def _render_html_raw(fa: FlightAssessment) -> str:
                  "'Implemented checks only' shows the result of the checks currently implemented "
                  "(DEMO parameters) and is NOT an operational approval.</p>")
 
+    if tankering is not None:
+        parts.append(tankering_section(tankering))
     edto = [a for a in fa.airports if a.role == AirportRole.EDTO_ALTERNATE]
     if edto:
         parts.append(_edto_table(fa, edto))
@@ -414,9 +416,27 @@ def _minima_section(a: AirportAssessment) -> str:
     return resolve(_minima_section_raw(a))
 
 
-def render_html(fa: FlightAssessment) -> str:
-    """Full assessment report (HTML, colours of the current theme)."""
-    return resolve(_render_html_raw(fa))
+def render_html(fa: FlightAssessment, tankering=None) -> str:
+    """Full assessment report (HTML, colours of the current theme). ``tankering``: TankeringResult or None."""
+    return resolve(_render_html_raw(fa, tankering))
+
+
+def tankering_section(res) -> str:
+    """Short 'Fuel tankering' section (operator 2026-12-20): landing OAT, source, verdict, moisture. Advice only."""
+    color = {"VALID": "var(--valid)", "CONDITIONAL": "var(--cond)", "INVALID": "var(--invalid)"}.get(
+        res.status.value, "var(--muted)")
+    when = f" &middot; landing {res.landing_time:%d %H%MZ}" if res.landing_time else ""
+    oat = (f"<b>{res.oat_c:g} &deg;C</b> ({escape(res.oat_source)})" if res.oat_c is not None
+           else (escape(res.oat_source) if res.oat_source else "unknown"))
+    out = [f"<h2>Fuel tankering (destination)</h2><p>Temperature at landing: {oat}{when}<br>"
+           f"<b style='color:{color};'>{escape(res.verdict)}</b></p>"]
+    if res.reasons:
+        out.append(_ul(res.reasons))
+    out.append(f"<p style='color:var(--muted);'>Advice only - it does not change the assessment result. Rules: "
+               f"{escape(', '.join(res.rule_refs))}"
+               + (". Weather data from MET Norway (CC BY 4.0)" if "OPR-TMP-001" in res.rule_refs else "")
+               + ".</p>")
+    return "".join(out)
 
 
 # ------------------------------------------------------------------ plain-language minima summary

@@ -172,6 +172,11 @@ class AirportCard(QFrame):
         win.setObjectName("StopWin")
         av.addWidget(a1)
         av.addWidget(win)
+        self.note = QLabel()  # e.g. the tankering temperature at the destination (operator 2026-12-20)
+        self.note.setObjectName("StopWin")
+        self.note.setTextFormat(Qt.TextFormat.RichText)
+        self.note.hide()
+        av.addWidget(self.note)
         req, fc = card_values(row)
         req_l, fc_l = QLabel(("T/O " if row.role == "DEP" else "") + req), QLabel(fc)
         for v in (req_l, fc_l):
@@ -193,6 +198,12 @@ class AirportCard(QFrame):
             _cell(lay, w, width)
         self.setToolTip(row.result + (f" - {row.final_minima}" if row.final_minima else ""))
         self.restyle()
+
+    def set_note(self, html: str, tip: str = "") -> None:
+        """Extra line under the window (rich text); empty = hidden."""
+        self.note.setText(html)
+        self.note.setToolTip(tip)
+        self.note.setVisible(bool(html))
 
     def set_selected(self, on: bool) -> None:
         self.selected = on
