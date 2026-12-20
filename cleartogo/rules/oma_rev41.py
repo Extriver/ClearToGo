@@ -530,7 +530,8 @@ def oma_rules() -> list[Rule]:
                              "Avoid tankering when de-icing is expected at the destination."]},
              verification_status=V.DRAFT,
              notes="PDF p.359-360 (OM-A 10-71/72). OAT: 'higher than 10' -> above 10 may be considered; 10 to 5 "
-                   "inclusive not recommended; below 5 not permitted. Operator decisions 2026-12-20 (register Q54): "
+                   "inclusive not recommended; below 5 not permitted (boundaries and moisture list confirmed by the operator "
+                   "2026-12-20). Operator decisions 2026-12-20 (register Q54): "
                    "limits on every flight; visible-moisture warning; landing OAT from the dispatcher's entry or the "
                    "model forecast (OPR-TMP-001)."),
         Rule("OMA-10.1.8.3-01", "PDP procedure and isolated destination",
