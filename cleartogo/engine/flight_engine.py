@@ -628,11 +628,11 @@ def _check_fuel(flight: Flight, aircraft: Optional[AircraftType], rules: RuleSet
         st.append(Status.CONDITIONAL)
         r.reasons.append(
             "Fuel tankering (OM-A 10.1.8.2): check the OM-A tankering policy; limited to "
-            f"{tp('landing_weight_margin_kg').get(fam, '?')} kg below the restricted landing weight; with ice "
-            f"accretion: destination OAT below {tv('oat_not_recommended_c')} degC not recommended, below "
+            f"{tp('landing_weight_margin_kg').get(fam, '?')} kg below the restricted landing weight; on every "
+            f"flight (operator 2026-12-20): destination OAT below {tv('oat_not_recommended_c')} degC not recommended, below "
             f"{tv('oat_not_permitted_c')} degC not permitted unless a minimum refuel of "
             f"{tp('min_refuel_t').get(fam, '?')} t is expected. Approx. {tp('burn_pct_per_hour').get(fam, '?')}% per "
-            "hour of the tankered fuel is burned.")
+            "hour of the tankered fuel is burned. See the destination Temperature tab for the landing OAT.")
         tank_rule = rules.get(R_TANKER)
         if tank_rule and tank_rule.description:
             r.details.append(f"OM-A 10.1.8.2 tankering policy (rules file): {tank_rule.description}")

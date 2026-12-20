@@ -21,7 +21,7 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   copy into the repo or send externally. The app only READS them (`data/jeppesen_tripkit.py`, `data/tripkit_import.py`; runways from the 10-9
   airport charts: `data/jeppesen_runways.py`, `data/runway_import.py`); imported minima and runways are NOT VERIFIED. The trip kit link (access token) is a credential: never store it in the project.
   Tests draw fictional charts.
-- **No live data feeds** (operator decision), with SIX exceptions. (1) NAT track messages downloaded from the FAA
+- **No live data feeds** (operator decision), with SEVEN exceptions. (1) NAT track messages downloaded from the FAA
   NMS (`online/nat_fetch.py`, rule OPR-NAT-001, operator 2026-11-30) for the 'NAT tracks' window and the EDTO Map track overlay (2026-12-04) - information only.
   (2) TAFs downloaded from aviationweather.gov for 'Generate TAFs' (TAF box, operator 2026-11-30) and the
   'Suggest EDTO airports / alternates' window (operator decision 2026-11-29, rule OPR-WXN-001, `online/taf_fetch.py`),
@@ -37,7 +37,7 @@ Status / roadmap / information still needed: `docs/PROJECT_STATUS.md`. Keep it u
   OurAirports runway list (`online/runway_fetch.py`, rule OPR-RWY-001, operator 2026-12-05) on Settings > 'Import
   Runway Records' (or from a file). Reference runways (bundled `resources/runways.csv` or the imported
   `<data>/runways.csv`) are used only where no runways are entered, NOT VERIFIED, never stored, and wind on them is at
-  most CONDITIONAL. (6) The license key list (`online/keylist.py`, rule OPR-LIC-001, operator 2026-12-07): the signed list of valid key fingerprints (padded with dummies) from the PUBLIC repo Extriver/license-lists-public (`cleartogo/keylist.txt`, raw.githubusercontent.com), read at start and every hour with no access code (operator 2026-12-07: nothing secret in the program to extract; the signature protects the list). A revoked or deleted key stops ClearToGo; offline, the last list for 7 days (sealed state, GitHub server time - no clock rollback). Do not add any other network data retrieval.
+  most CONDITIONAL. (6) The license key list (`online/keylist.py`, rule OPR-LIC-001, operator 2026-12-07): the signed list of valid key fingerprints (padded with dummies) from the PUBLIC repo Extriver/license-lists-public (`cleartogo/keylist.txt`, raw.githubusercontent.com), read at start and every hour with no access code (operator 2026-12-07: nothing secret in the program to extract; the signature protects the list). A revoked or deleted key stops ClearToGo; offline, the last list for 7 days (sealed state, GitHub server time - no clock rollback). (7) The destination temperature forecast from MET Norway Locationforecast (`online/temp_fetch.py`, rule OPR-TMP-001, operator 2026-12-20) for the fuel tankering advice (`engine/tankering.py`, Dispatch Flow 'Temperature' tab): only lat/lon (4 decimals) and a generic User-Agent are sent; attribution 'MET Norway' shown; advice only, never minima. Do not add any other network data retrieval.
 - **Installed application / public releases (operator 2026-12-04).** Every push to main runs
   `.github/workflows/release.yml` -> PUBLIC repo Extriver/ClearToGo-releases. The installer must carry NO OM-A content:
   `rules/oma_rev41.py` is excluded from the build (Nuitka-compiled since 2026-12-06: `--nofollow-import-to`; the build

@@ -58,6 +58,9 @@ def _no_network(monkeypatch):
     def keylist_offline():
         raise OSError("network disabled in tests")
     monkeypatch.setattr(keylist, "download", keylist_offline)
+    from cleartogo.online import temp_fetch
+    monkeypatch.setattr(temp_fetch, "fetch_temperature",
+                        lambda *a, **k: temp_fetch.TempFetch(source="offline", errors=["network disabled in tests"]))
 
 
 @pytest.fixture(autouse=True)

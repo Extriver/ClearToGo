@@ -909,6 +909,18 @@ See git history and `docs/ARCHITECTURE.md`.
   forecasts (1 SM = 1609 m, 1/2 SM = 805 m). Without the rule (older pack) the OM-A calculation is unchanged. **The
   operator must export a new OM-A rules pack for the work computers.**
   EDTO alternates in the USA / Canada (operator 2026-12-16): EDTO increment first, then the sheet's alternate increments ON TOP (report: separate 'EDTO increment' line, then 'USA / Canada sheet on top'); blank country at an EDTO alternate = UNKNOWN. At every alternate the forecast wind no longer removes a runway from the planning minima (a runway unusable only because of the wind still counts as a precision approach / NAVAID, operator 2026-12-16, Q51 (h)); only when no approach runway suits the wind is the airport still not usable. OM-A 10.1.5.2.4 removed completely (operator 2026-12-16, Q52): CAT I = chart minima in every country (USA / Canada: sheet floor); a NOTAM outage on a CAT I approach is a review item, no penalty.
+- **Fuel tankering - destination temperature at landing (operator 2026-12-20, register Q54).** New Dispatch Flow tab
+  'Temperature' (`engine/tankering.py`, `ui/temp_timeline.py`): OAT at landing (STA) from the dispatcher's entry, else
+  the hourly MET Norway Locationforecast for the destination position (`online/temp_fetch.py`, rule OPR-TMP-001 - 7th
+  network exception: only lat/lon sent; downloaded once per destination after Calculate, or with the button),
+  interpolated, never extrapolated; none -> UNKNOWN. TAF TX / TN decide alone when the whole TAF period is above
+  the 'not recommended' limit / below the 'not permitted' limit. OM-A 10.1.8.2 limits (rule OMA-10.1.8.2-02) on
+  every flight: above 10 C may be considered, 10-5 not recommended, below 5 not permitted (minimum-refuel exception).
+  Visible moisture (rule codes RA SN DZ SG PL GR GS IC UP BR FG) in the TAF groups in force around landing / the METAR
+  is warned and makes 'may be considered' CONDITIONAL. Timeline: model line, METAR, TAF TX / TN, landing marker,
+  limit lines. The other OM-A tankering conditions are listed to confirm. Advice only (does not change the dispatch
+  result). **The operator must export a new OM-A rules pack** (new parameters of OMA-10.1.8.2-02); without them the
+  moisture warning says it is not configured.
 - **Dispatch aids (operator 2026-12-14, mock-ups approved).** Every answer is the SAME engine run again; nothing
   changes the flight until the dispatcher applies it.
   - *Re-check before departure* (`engine/recheck.py`, `ui/recheck_dialog.py`; 'Re-check...' in the Dispatch Flow

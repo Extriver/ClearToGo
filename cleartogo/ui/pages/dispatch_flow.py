@@ -691,6 +691,7 @@ class DispatchFlowPage(QWidget):
                          (self.approaches_view, "Approaches"), (self.detail, "Calculation")):
             w.setObjectName("DetailCalc")
             self.info_tabs.addTab(w, title)
+        self.info_tabs.addTab(self._build_temp_tab(), "Temperature")
         # 'Larger view': hide the timeline / table so the tabs get the full height (operator 2026-12-04)
         self.expand_btn = QPushButton("Larger view")
         self.expand_btn.setObjectName("RowButton")
@@ -2060,6 +2061,9 @@ class DispatchFlowPage(QWidget):
         self._last_inputs = inputs  # the data of this result (What would make it valid / Re-check)
         self.rows = flow_summary(fa, self._ack_sets())
         self._show_rows()
+        dest = self._temp_dest_row()
+        if dest is not None and dest.icao not in self._temp_fc:
+            self.download_temperature(quiet=True)  # once per destination (operator 2026-12-20: every flight)
         self.close_drawer()
         self._save_flow()
         self.auto_check_nat()
@@ -2456,6 +2460,9 @@ class DispatchFlowPage(QWidget):
             w.clear()
         self.flow_id = None  # the previous flight stays saved; Calculate will save this one as a new flight
         self.acks = {}
+        self._temp_manual, self._temp_fc = None, {}
+        if hasattr(self, "temp_oat"):
+            self.temp_oat.clear()
         self._suggested_for = None  # a new flight gets its own EDTO suggestions
         self.set_nat_status(None)
         self.wx.clear()
@@ -2625,6 +2632,7 @@ class DispatchFlowPage(QWidget):
             worst = next((i for st in (Status.INVALID, Status.UNKNOWN)
                           for i, r in enumerate(self.rows) if r.status == st), 0)
             self.select_airport(worst)
+        self.fill_temperature()
 
     def _toggle_large(self, on: bool) -> None:
         self.route_box.setVisible(not on)
@@ -3087,6 +3095,145 @@ class DispatchFlowPage(QWidget):
         self._recheck_dialog = dlg
         dlg.show()
         return dlg
+
+    # ------------------------------------------------------------------ tankering temperature (operator 2026-12-20)
+    def _build_temp_tab(self) -> QWidget:
+        """Destination temperature at landing for the tankering check (OM-A 10.1.8.2, OPR-TMP-001)."""
+        from ..temp_timeline import TempTimeline
+        self._temp_manual: Optional[float] = None
+        self._temp_fc: dict = {}  # ICAO -> ModelForecast downloaded for this flight
+        w = QWidget()
+        v = QVBoxLayout(w)
+        v.setContentsMargins(6, 6, 6, 6)
+        self.temp_verdict = QLabel("Calculate the flight to see the destination temperature at landing.")
+        self.temp_verdict.setWordWrap(True)
+        self.temp_verdict.setTextFormat(Qt.TextFormat.RichText)
+        v.addWidget(self.temp_verdict)
+        bar = QHBoxLayout()
+        bar.addWidget(QLabel("Landing OAT (°C):"))
+        self.temp_oat = QLineEdit()
+        self.temp_oat.setMaximumWidth(70)
+        self.temp_oat.setPlaceholderText("auto")
+        self.temp_oat.setToolTip("Expected OAT at the destination at landing (e.g. from the OFP). Empty = use the "
+                                 "downloaded forecast.")
+        self.temp_oat.editingFinished.connect(self._temp_oat_changed)
+        bar.addWidget(self.temp_oat)
+        self.temp_dl = QPushButton("Download temperature forecast (MET Norway)")
+        self.temp_dl.setObjectName("RowButton")
+        self.temp_dl.setToolTip("Hourly air-temperature forecast for the destination position from MET Norway "
+                                "(api.met.no). Only the latitude / longitude is sent (rule OPR-TMP-001).")
+        self.temp_dl.clicked.connect(lambda: self.download_temperature(quiet=False))
+        bar.addWidget(self.temp_dl)
+        bar.addStretch(1)
+        v.addLayout(bar)
+        self.temp_chart = TempTimeline()
+        v.addWidget(self.temp_chart, 2)
+        self.temp_view = QTextBrowser()
+        self.temp_view.setObjectName("DetailCalc")
+        v.addWidget(self.temp_view, 1)
+        return w
+
+    def _temp_dest_row(self):
+        return next((r for r in self.rows if r.role == "DEST" and r.assessment is not None), None)
+
+    def _temp_oat_changed(self) -> None:
+        t = self.temp_oat.text().strip().replace(",", ".")
+        try:
+            self._temp_manual = float(t) if t else None
+        except ValueError:
+            self._temp_manual = None
+            self.temp_oat.clear()
+            self.main.status("Landing OAT: enter a number in °C (e.g. 7 or -3).")
+        self.fill_temperature()
+
+    def download_temperature(self, quiet: bool = True, fetcher=None) -> None:
+        """Download the destination forecast (OPR-TMP-001). quiet = after Calculate (no popup on failure)."""
+        from ...data.geodata import airport_position
+        from ...engine.tankering import ModelForecast
+        row = self._temp_dest_row()
+        if row is None:
+            if not quiet:
+                QMessageBox.information(self, "Temperature", "Calculate the flight first.")
+            return
+        pos = airport_position(row.icao, self.services.repo)
+        if pos is None:
+            msg = f"No position for {row.icao} - the temperature forecast cannot be downloaded."
+            self.main.status(msg)
+            if not quiet:
+                QMessageBox.warning(self, "Temperature", msg)
+            return
+        rules = self.services.repo.load_ruleset()
+        url = rules.param("OPR-TMP-001", "source_url", None)
+        if not url:
+            msg = "Rule OPR-TMP-001 (temperature forecast source) has no URL - not downloaded."
+            self.main.status(msg)
+            if not quiet:
+                QMessageBox.warning(self, "Temperature", msg)
+            return
+        timeout = float(rules.param("OPR-TMP-001", "timeout_s", 15) or 15)
+        if fetcher is None:
+            from ...online.temp_fetch import fetch_temperature
+            fetcher = fetch_temperature
+        QApplication.setOverrideCursor(Qt.CursorShape.WaitCursor)
+        try:
+            res = fetcher(pos[0], pos[1], url=url, timeout_s=timeout)
+        finally:
+            QApplication.restoreOverrideCursor()
+        if res.series:
+            self._temp_fc[row.icao] = ModelForecast(res.series, "MET Norway", res.updated_at)
+            self.main.status(f"Temperature forecast downloaded for {row.icao} ({len(res.series)} hours).")
+        else:
+            msg = " ".join(res.errors) or "No temperature forecast received."
+            self._temp_err = msg
+            self.main.status(msg)
+            if not quiet:
+                QMessageBox.warning(self, "Temperature", msg)
+        self.fill_temperature()
+
+    def fill_temperature(self) -> None:
+        from ...engine.tankering import assess_tankering
+        row = self._temp_dest_row()
+        if row is None or self.last is None:
+            self.temp_verdict.setText("Calculate the flight to see the destination temperature at landing.")
+            self.temp_chart.set_result(None)
+            self.temp_view.setHtml("")
+            return
+        a, fl = row.assessment, self.last.flight
+        repo = self.services.repo
+        ac = repo.get_aircraft(fl.aircraft_type)
+        fam = ac.oma_family if ac else ""
+        rules = repo.load_ruleset()
+        landing = fl.eta
+        res = assess_tankering(rules, fam, landing, (a.window_start, a.window_end), a.taf_raw or "",
+                               a.metar_raw or "", self._temp_fc.get(row.icao), self._temp_manual,
+                               reference=self.last.generated_at)
+        col = status_color(res.status)
+        when = f" &middot; landing {landing:%d %H%MZ}" if landing else ""
+        oat = f" &middot; OAT {res.oat_c:g} °C" if res.oat_c is not None else ""
+        self.temp_verdict.setText(f"<b>{escape(row.icao)} fuel tankering</b>{when}{oat}<br>"
+                                  f"<span style='color:{col}; font-weight:600'>{escape(res.verdict)}</span>")
+        self.temp_chart.set_result(res)
+        self.info_tabs.setTabText(self.info_tabs.indexOf(self.temp_chart.parentWidget()),
+                                  f"Temperature ({res.oat_c:g}°)" if res.oat_c is not None else "Temperature")
+        muted = pal("muted")
+        h = []
+        if res.oat_c is not None:
+            h.append(f"<p>Temperature at landing: <b>{res.oat_c:g} °C</b> - {escape(res.oat_source)}</p>")
+        if res.reasons:
+            h.append("<ul>" + "".join(f"<li>{escape(x)}</li>" for x in res.reasons) + "</ul>")
+        err = getattr(self, "_temp_err", "")
+        if row.icao not in self._temp_fc and err:
+            h.append(f"<p style='color:{muted}'>Forecast download: {escape(err)}</p>")
+        if res.items:
+            h.append("<p><b>Also confirm (OM-A 10.1.8.2):</b></p><ul>"
+                     + "".join(f"<li>{escape(x)}</li>" for x in res.items) + "</ul>")
+        src = ""
+        if row.icao in self._temp_fc:
+            from ...online.temp_fetch import ATTRIBUTION
+            src = escape(ATTRIBUTION) + ". "
+        h.append(f"<p style='color:{muted}'>{src}Advice only - it does not change the dispatch result. Rules: "
+                 f"{escape(', '.join(res.rule_refs))}.</p>")
+        self.temp_view.setHtml(resolve("".join(h)))
 
     def _fill_info_tabs(self, row) -> None:
         from ...engine.notam_view import relevant_notams

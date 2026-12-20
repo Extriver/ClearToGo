@@ -326,10 +326,13 @@ TEMPLATE: list[dict] = [
                    "min", REF_ONLY + " ClearToGo takes the additional fuel from the OFP")}),
     dict(id="OMA-10.1.8.2-02", title="Economical fuel tankering", cat="Fuel", sev="RESTRICTIVE",
          find=["tankering"],
-         guide="Extra burn per hour, landing weight margin and minimum refuel per family, and the destination "
-               "temperatures (with ice accretion) below which tankering is not recommended / not permitted.",
+         guide="Extra burn per hour, landing weight margin and minimum refuel per family, the destination "
+               "temperatures below which tankering is not recommended / not permitted, the weather codes that count "
+               "as visible moisture (warned at the destination) and the other tankering conditions to confirm.",
          spec={"burn_pct_per_hour": {"{FAM}": F("%")}, "landing_weight_margin_kg": {"{FAM}": I("kg")},
-               "oat_not_recommended_c": I("°C"), "oat_not_permitted_c": I("°C"), "min_refuel_t": {"{FAM}": F("t")}}),
+               "oat_not_recommended_c": I("°C"), "oat_not_permitted_c": I("°C"), "min_refuel_t": {"{FAM}": F("t")},
+               "visible_moisture_codes": TS("weather codes warned as visible moisture, e.g. RA, SN, DZ, BR, FG"),
+               "other_conditions": TS("other tankering conditions, shown as items to confirm")}),
     dict(id="OMA-10.1.8.3-01", title="Pre-determined point procedure and isolated destination", cat="Fuel",
          sev="CRITICAL", find=["isolated", "pre-determined point", "PDP"],
          guide="Reserve required for an isolated destination and the weather window there.",

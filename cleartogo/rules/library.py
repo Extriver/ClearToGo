@@ -125,6 +125,18 @@ def _phase1_rules() -> list[Rule]:
                          "metar_url": "https://aviationweather.gov/api/data/metar", "timeout_s": 15,
                          "max_airports": 40},
              verification_status=V.DRAFT, severity=Sev.INFO),
+        Rule("OPR-TMP-001", "Online temperature forecast at the destination (fuel tankering)",
+             "Operator decision 2026-12-20: for the fuel tankering check the hourly air-temperature forecast for the "
+             "destination position may be downloaded from MET Norway Locationforecast (public, free, commercial use "
+             "allowed with attribution: 'Weather data from MET Norway'). The request carries only the latitude / "
+             "longitude (4 decimals) and a generic program name. It is a weather-model forecast, not an official "
+             "aviation forecast: shown with its source and time, used only for the tankering advice (never for "
+             "minima), and the dispatcher may overwrite it. A failed download leaves the landing OAT unknown.",
+             Src.DISPATCHER, "Weather", source_document="Operator decision (dispatcher, 2026-12-20)",
+             logic_ref="online.temp_fetch / engine.tankering",
+             parameters={"source_url": "https://api.met.no/weatherapi/locationforecast/2.0/compact",
+                         "timeout_s": 15},
+             verification_status=V.DRAFT, severity=Sev.INFO),
         Rule("OPR-WXN-001", "Online TAFs - 'Generate TAFs' and EDTO / alternate suggestions",
              "Operator decision 2026-11-29: to suggest replacement EDTO airports (authorised airports whose 120 min "
              "circle covers the EDTO part of the route the failed airport leaves; EDTO part = beyond 60 min of every "

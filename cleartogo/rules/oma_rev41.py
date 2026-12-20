@@ -509,14 +509,30 @@ def oma_rules() -> list[Rule]:
              "2000 kg (A330) below the restricted landing weight; not permitted from contaminated runways or in "
              "severe adverse weather; ReFuel EU takes precedence; avoid when de-icing is expected at destination. "
              "With ice accretion expected: destination OAT below 10 degC not recommended, below 5 degC not permitted "
-             "(unless a minimum refuel of 5 t A320 / 25 t A330 is expected for the next flight).",
+             "(unless a minimum refuel of 5 t A320 / 25 t A330 is expected for the next flight). Operator decision "
+             "2026-12-20: the destination OAT limits apply on EVERY flight (not only with ice accretion), and visible "
+             "moisture at the destination around landing (rain, snow, drizzle, mist, fog...) is warned.",
              Src.OMA, "Fuel", chapter="10.1.8 Determination of the Quantities of Fuel and Oil",
-             section="10.1.8.2 (Economical fuel tankering)", **CH10, logic_ref="flight_engine._check_fuel",
+             section="10.1.8.2 (Economical fuel tankering)", **CH10,
+             logic_ref="flight_engine._check_fuel / engine.tankering",
              parameters={"burn_pct_per_hour": {"A320": 2, "A330": 3},
                          "landing_weight_margin_kg": {"A320": 500, "A330": 2000},
                          "oat_not_recommended_c": 10, "oat_not_permitted_c": 5,
-                         "min_refuel_t": {"A320": 5, "A330": 25}},
-             verification_status=V.DRAFT, notes="PDF p.359-360 (OM-A 10-71/72)."),
+                         "min_refuel_t": {"A320": 5, "A330": 25},
+                         "visible_moisture_codes": ["RA", "SN", "DZ", "SG", "PL", "GR", "GS", "IC", "UP", "BR",
+                                                    "FG"],
+                         "other_conditions": [
+                             "Tankering is a Management decision.",
+                             "No delays may arise from tankering; payload may be restricted.",
+                             "Limited to 500 kg (A320) / 2000 kg (A330) below the restricted landing weight.",
+                             "Not permitted when operating from contaminated runways or in severe adverse weather.",
+                             "ReFuel EU takes precedence over economic tankering.",
+                             "Avoid tankering when de-icing is expected at the destination."]},
+             verification_status=V.DRAFT,
+             notes="PDF p.359-360 (OM-A 10-71/72). OAT: 'higher than 10' -> above 10 may be considered; 10 to 5 "
+                   "inclusive not recommended; below 5 not permitted. Operator decisions 2026-12-20 (register Q54): "
+                   "limits on every flight; visible-moisture warning; landing OAT from the dispatcher's entry or the "
+                   "model forecast (OPR-TMP-001)."),
         Rule("OMA-10.1.8.3-01", "PDP procedure and isolated destination",
              "Pre-determined point (PDP) re-dispatch: the flight is not continued beyond the PDP unless destination "
              "weather is at or above landing minima and all destination alternates at or above alternate planning "
