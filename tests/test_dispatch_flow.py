@@ -152,7 +152,27 @@ def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
         for noise in ("Commander", "Regulatory", "authorised airports list", "not in the airport database",
                       "Operating hours"):
             assert noise not in text, (r.icao, text)
-    assert p.verdict_lbl.text() == "EDTO: GO" and "1 not suitable" in p.summary.text()
+    # headline = worst airport result (redesign 2026-12-24); the EDTO verdict stays next to it
+    assert p.verdict_lbl.text() == "NO-GO" and "EDTO: GO" in p.summary.text() and "1 not suitable" in p.summary.text()
+    assert p.verdict_bar.todo_box.count() >= 1 and p.flight_tl.tl.lanes
+    # NO-GO: only the NOT SUITABLE cards are open; the CHECK items are folded under 'Also: ...' (operator 2026-12-25)
+    from PySide6.QtWidgets import QFrame, QLabel
+    box = p.verdict_bar.todo_box
+    open_cards = [box.itemAt(i).widget() for i in range(box.count())
+                  if isinstance(box.itemAt(i).widget(), QFrame) and box.itemAt(i).widget().objectName() == "TodoCard"]
+    assert open_cards and all("NOT SUITABLE" in " ".join(lb.text() for lb in c.findChildren(QLabel))
+                              for c in open_cards)
+    # the other airports: the 'To review before dispatch' checklist under the box; 'Reviewed' = 'Checked' on all
+    assert not p.review_frame.isHidden() and p.review_ticks
+    key, cb = next(iter(p.review_ticks.items()))
+    cb.setChecked(True)
+    icao, role = key.split("|")
+    r = next(x for x in p.rows if (x.icao, x.role) == (icao, role))
+    assert r.acknowledged and not [c for c in r.conditions if c not in r.acknowledged], r.conditions
+    assert p.review_ticks[key].isChecked()                    # the redrawn line stays ticked
+    p.review_ticks[key].setChecked(False)
+    r = next(x for x in p.rows if (x.icao, x.role) == (icao, role))
+    assert not r.acknowledged
     p.select_airport(next(i for i, r in enumerate(p.rows) if r.icao == "CYYR"))
     assert "How the minimum was built" in p.detail.toPlainText() and p.cards[p.sel].selected
     win.close()
@@ -421,8 +441,14 @@ def test_flights_are_saved_and_reopened_from_dashboard(qapp, tmp_path, monkeypat
     cid = services.repo.save_chart(_chart("KBOS", "04R", "ILS", "CAT I", 200, vis_value="1/2", vis_unit="SM"))
     win = MainWindow(services)
     p = win.page("Dispatch Flow")
+    from PySide6.QtCore import QDateTime
+
+    def tomorrow():  # active list: flights go to the archive once their STA has passed (operator 2026-12-24)
+        p.std.setDateTime(QDateTime.currentDateTimeUtc().addDays(1))
+        p.sta.setDateTime(QDateTime.currentDateTimeUtc().addDays(1).addSecs(3 * 3600))
 
     # flight 1
+    tomorrow()
     p.flight_no.setText("6H101")
     p.dep.setText("LLBG")
     p.dest.setText("KJFK")
@@ -438,6 +464,7 @@ def test_flights_are_saved_and_reopened_from_dashboard(qapp, tmp_path, monkeypat
     # new flight: flight 1 stays saved, flight 2 saved separately
     p.new_flight()
     assert p.flow_id is None and p.dep.text() == ""
+    tomorrow()
     p.flight_no.setText("6H202")
     p.dep.setText("LLBG")
     p.dest.setText("LCLK")
@@ -625,6 +652,7 @@ def test_import_pilot_briefing_file(qapp, tmp_path):
 
 
 def test_uninterpreted_notams_listed_for_review(qapp, tmp_path, monkeypatch):
+    from PySide6.QtCore import QUrl
     from datetime import datetime, timedelta, timezone
     from cleartogo.ui.main_window import MainWindow
     from cleartogo.ui.pages import dispatch_flow as df
@@ -642,12 +670,16 @@ def test_uninterpreted_notams_listed_for_review(qapp, tmp_path, monkeypatch):
     assert any(c.startswith("NOTAM A0777/26 to review: SOMETHING UNUSUAL ABOUT THE APRON SIGNS")
                for c in lclk.other_conditions)  # one item per NOTAM (can be ticked 'Checked')
     p.select_airport(p.rows.index(lclk))
-    text = p.notam_view.toPlainText()  # NOTAMs tab: full list with the text, not just the number
-    assert "NOTAMs to review (1)" in text and "A0777/26" in text and "SOMETHING UNUSUAL ABOUT THE APRON SIGNS" in text
+    text = p.notam_view.toPlainText()  # NOTAMs tab: CAUTION first; the other NOTAMs are named, never hidden
+    assert "CAUTION (0)" in text and "A0777/26" in text and "1 with no automatic check" in text
+    p._notam_link(QUrl("notams:all"))  # 'Show all': every NOTAM with its full text
+    text = p.notam_view.toPlainText()
+    assert "A0777/26" in text and "SOMETHING UNUSUAL ABOUT THE APRON SIGNS" in text
     win.close()
 
 
 def test_relevant_notams_under_taf(qapp, tmp_path, monkeypatch):
+    from PySide6.QtCore import QUrl
     from datetime import datetime, timedelta, timezone
     from cleartogo.ui.main_window import MainWindow
     from cleartogo.ui.pages import dispatch_flow as df
@@ -681,9 +713,14 @@ def test_relevant_notams_under_taf(qapp, tmp_path, monkeypatch):
     assert list(review)[0] == "A0003/26" and all(it.get("why") for it in v["review"])
     assert v["hidden"] == 1
     p.select_airport(p.rows.index(lclk))
+    text = p.notam_view.toPlainText()  # default: CAUTION NOTAMs (closure, declared distances...) with text
+    assert "CAUTION (2)" in text and "RWY 04/22 CLSD" in text and "RWY 22 TORA 2500M LDA 2300M" in text
+    assert "SOMETHING UNUSUAL ABOUT SIGNS" not in text and "TWY B CLSD" not in text
+    assert "4 other NOTAM(s) not marked CAUTION" in text and "A0005/26" in text  # named, never hidden (SYS-002)
+    p._notam_link(QUrl("notams:all"))  # 'Show all': every NOTAM, the expired one marked as not in force
     text = p.notam_view.toPlainText()
-    assert "NOTAMs relevant for dispatch" in text and "RWY 04/22 CLSD" in text and "TWY B CLSD" not in text
-    assert "NOTAMs to review (3)" in text and "SOMETHING UNUSUAL ABOUT SIGNS" in text and "why flagged" in text
+    assert all(s in text for s in ("SOMETHING UNUSUAL ABOUT SIGNS", "TWY B CLSD", "AD CLSD", "not in force"))
+    assert "Show CAUTION only" in text or "CAUTION only" in text
     win.close()
 
 
@@ -793,6 +830,7 @@ def test_full_notam_link_opens_complete_text(qapp, tmp_path, monkeypatch):
     p.notam_box.setPlainText(notam)
     p.run()
     p.select_airport(next(i for i, r in enumerate(p.rows) if r.icao == "KBOS"))
+    p._notam_link(QUrl("notams:all"))  # not a CAUTION NOTAM -> its text is under 'Show all'
     html = p.notam_view.toHtml()  # NOTAMs tab
     assert "A9999/26" in html and "Read more - full NOTAM" in html
     p._notam_link(QUrl("notam:A9999%2F26"))
@@ -1237,7 +1275,7 @@ def test_mouse_wheel_never_changes_a_time(qapp, tmp_path):
     win.resize(1200, 700)
     win.show()
     p = win.page("Dispatch Flow")
-    win.nav.setCurrentRow(next(i for i in range(win.nav.count()) if win.nav.item(i).text() == "Dispatch Flow"))
+    win.navigate("Dispatch Flow")  # reached from the flights board (redesign 2026-12-24)
     p.open_drawer()
     qapp.processEvents()
 
@@ -1725,20 +1763,19 @@ def STEP_DONE_ROLE():  # noqa: N802
     return STEP_DONE
 
 
-def test_flights_panel_can_be_hidden(qapp, tmp_path):
-    """Operator 2026-12-04: the saved flights list can be hidden to give the result panel more room."""
+def test_flight_screen_goes_back_to_the_flights_board(qapp, tmp_path):
+    """Redesign 2026-12-24: the flights board replaces the saved flights list beside the flight."""
     from cleartogo.ui.main_window import MainWindow
     from cleartogo.ui.services import Services
     win = MainWindow(Services(tmp_path / "panel.db"))
     win.resize(1400, 900)
     win.show()
     p = win.page("Dispatch Flow")
-    p._toggle_flights(True, save=False)
-    assert not p.flights_panel.isHidden() and p.show_flights_btn.isHidden()
-    p._toggle_flights(False, save=False)
-    assert p.flights_panel.isHidden() and not p.show_flights_btn.isHidden()
-    p._toggle_flights(True, save=False)
-    assert not p.flights_panel.isHidden()
+    win.navigate("Dispatch Flow")
+    p.refresh()
+    assert p.flights_panel.isHidden() and win.nav.item(win.nav.currentRow()).text() == "Dashboard"
+    p.board_btn.click()
+    assert win.current_page_name() == "Dashboard"
     win.close()
 
 

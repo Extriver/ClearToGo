@@ -11,6 +11,8 @@ import json
 import re
 import urllib.parse
 import urllib.request
+
+from . import https
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Callable, Optional
@@ -36,7 +38,7 @@ def fetch_tafs(codes: list[str], url: str = DEFAULT_URL, timeout_s: float = 15.0
     """Latest TAF of each airport. Never raises: problems are returned in ``errors``."""
     want = list(dict.fromkeys(c.strip().upper() for c in codes if _ICAO.match(c.strip().upper())))
     out = TafFetch(source=url, fetched_at=datetime.now(UTC))
-    open_ = opener or (lambda req, timeout: urllib.request.urlopen(req, timeout=timeout))
+    open_ = opener or (lambda req, timeout: https.urlopen(req, timeout))
     for i in range(0, len(want), batch):
         part = want[i:i + batch]
         q = urllib.parse.urlencode({"ids": ",".join(part), "format": "json"})
@@ -81,7 +83,7 @@ def fetch_metars(codes: list[str], url: str = METAR_URL, timeout_s: float = 15.0
     """Latest METAR of each airport (Weather tab, OPR-WXD-001). Never raises: problems are returned in ``errors``."""
     want = list(dict.fromkeys(c.strip().upper() for c in codes if _ICAO.match(c.strip().upper())))
     out = MetarFetch(source=url, fetched_at=datetime.now(UTC))
-    open_ = opener or (lambda req, timeout: urllib.request.urlopen(req, timeout=timeout))
+    open_ = opener or (lambda req, timeout: https.urlopen(req, timeout))
     newest: dict[str, str] = {}
     for i in range(0, len(want), batch):
         part = want[i:i + batch]

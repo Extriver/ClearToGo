@@ -236,3 +236,22 @@ def test_runway_named_after_the_equipment_without_rwy():
     assert runways_in("RVR 2008") == [] and runways_in("RVR 40 U/S") == [] and runways_in("RVR NOT AVBL") == []
     _, eff2, _ = _one("RVR NOT AVBL")  # no runway: still every runway, 'possibly' (conservative)
     assert eff2.outages_for("03R") == {"RVR": "possible"}
+
+
+def test_caution_marks_only_the_operator_categories():
+    """Operator 2026-12-24: CAUTION only for runway closure, TORA/TODA/LDA change, airport closure, curfew, ILS INOP."""
+    from cleartogo.parsers.notam import parse_notam
+    from cleartogo.engine.notam_view import CAUTION
+    cases = {
+        "RWY 04/22 CLSD": True,
+        "RWY 22 TORA 2500M TODA 2600M LDA 2300M": True,
+        "AD CLSD": True,
+        "AD HR OF OPS 0500-2100": True,  # curfew / opening hours
+        "ILS RWY 22 U/S": True,
+        "TWY B CLSD": False,
+        "APRON STAND 12 CLSD": False,
+        "SOMETHING UNUSUAL ABOUT THE APRON SIGNS": False,
+    }
+    for text, caution in cases.items():
+        n = parse_notam(f"A0001/26 NOTAMN\nA) XAAA B) 2612010000 C) 2612312359\nE) {text}")
+        assert (n.category in CAUTION) is caution, (text, n.category)

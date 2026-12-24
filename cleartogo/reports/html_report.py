@@ -133,8 +133,38 @@ def taf_section(a: AirportAssessment) -> str:
     if not v["groups"]:
         return f"<h3>TAF</h3><p><code>{escape(v['header'])}</code></p>"
     rows = [f"<tr><td colspan='3' style='font-family:Consolas,monospace;'><b>{escape(v['header'])}</b></td></tr>"]
+    # the group whose period fails the check in the window is marked red (redesign 2026-12-24): the same period
+    # results as the timeline (flags['taf_timeline'], the weather check's own comparison) - display only
+    norm = lambda s: " ".join((s or "").split())  # noqa: E731
+    ws, we = a.window_start, a.window_end
+    if ws and we and we <= ws:
+        from datetime import timedelta
+        we = ws + timedelta(minutes=1)
+    worst: dict[str, str] = {}
+    for p_ in (a.flags or {}).get("taf_timeline") or []:
+        try:
+            from datetime import datetime as _dt
+            s_, e_ = _dt.fromisoformat(p_["start"]), _dt.fromisoformat(p_["end"])
+        except (KeyError, TypeError, ValueError):
+            continue
+        if not (ws and we and s_ < we and e_ > ws):
+            continue
+        k_ = norm(p_.get("raw"))
+        order = {"INVALID": 0, "UNKNOWN": 1, "CONDITIONAL": 2}
+        if p_.get("status") in order and order[p_["status"]] < order.get(worst.get(k_, ""), 9):
+            worst[k_] = p_["status"]
+    pm = (a.flags or {}).get("planning_min") or {}
+    need = ""
+    if pm.get("vis_m"):
+        need = f"{'RVR ' if pm.get('vis_kind') == 'RVR' else ''}{pm['vis_m']} m" + (
+            f" / {pm['ceiling_ft']} ft" if pm.get("ceiling_ft") else "")
     for g in v["groups"]:
-        if g["relevant"]:
+        fails = g["relevant"] and worst.get(norm(g["raw"])) == "INVALID"
+        if fails:
+            style = "background-color:var(--invalid_bg); color:var(--invalid); font-weight:bold;"
+            mark = ("<span style='color:var(--invalid);'>&#215; fails" + (f": needs {escape(need)}" if need else "")
+                    + "</span>")
+        elif g["relevant"]:
             style = "background-color:var(--sel); color:var(--text); font-weight:bold;"
             mark = "<span style='color:var(--accent);'>&#9658; in window</span>"
         else:
@@ -169,7 +199,8 @@ def notam_anchor(notam_id: str) -> str:
 def _notam_rows(entries: list, edge: str, show_why: bool, highlight: str = "", decode: bool = False) -> str:
     rows = []
     for it in entries:
-        tag = " (possibly in force)" if it["possible"] else ""
+        tag = (" (not in force in the window / cancelled)" if it.get("inactive") else
+               " (possibly in force)" if it["possible"] else "")
         why = (f"<br><span style='color:var(--review);'>why flagged: {escape(it.get('why', ''))}</span>"
                if show_why and it.get("why") else "")
         pens = it.get("penalties") or []
@@ -181,9 +212,15 @@ def _notam_rows(entries: list, edge: str, show_why: bool, highlight: str = "", d
             for p_ in pens)
         label = (f"<span style='background:var(--cond_bg); color:var(--cond); font-weight:bold;'>&nbsp;PENALTY&nbsp;"
                  f"</span><br>{escape(it['label'])}" if pens else escape(it["label"]))
+        if it.get("caution"):  # operator 2026-12-24: CAUTION only on these categories
+            cc = "invalid" if it.get("closure") else "cond"
+            label = (f"<span style='background:var(--{cc}_bg); color:var(--{cc}); font-weight:bold;'>&nbsp;CAUTION"
+                     f"&nbsp;</span><br>{label}")
         bg = " style='background:var(--cond_bg);'" if any(p_.get("used") for p_ in pens) else ""
         row_edge, text_col = edge, ""
-        if it.get("closure"):  # runway / aerodrome closure in red (operator 2026-12-13)
+        if it.get("inactive"):
+            row_edge, text_col = "var(--muted)", " color:var(--muted);"
+        elif it.get("closure"):  # runway / aerodrome closure in red (operator 2026-12-13)
             bg = " style='background:var(--invalid_bg);'"
             row_edge, text_col = "var(--invalid)", " color:var(--invalid); font-weight:bold;"
         mark = ""
@@ -229,28 +266,41 @@ def rwycc_section(a: AirportAssessment, decode: bool = False) -> str:
             "<table cellspacing='0' cellpadding='3'>" + "".join(rows) + "</table>")
 
 
-def notam_section(a: AirportAssessment, highlight: str = "", decode: bool = False) -> str:
-    """NOTAMs under the TAF: first those needing a manual review (full text, why), then the other NOTAMs relevant
-    for dispatch in the airport's window (closures, runways, approaches, equipment, RFF, fuel)."""
+def notam_section(a: AirportAssessment, highlight: str = "", decode: bool = False, show_all: bool = False) -> str:
+    """NOTAMs tab (operator 2026-12-24): by default only the NOTAMs marked CAUTION (runway / airport closure,
+    declared distances, curfew / hours, ILS inoperative) and those that raised a minimum (penalty); every other NOTAM
+    is counted and named by ID with 'Show all NOTAMs' - never hidden silently (SYS-002). ``show_all``: every NOTAM
+    of the airport, the CAUTION ones marked. Display only: the checks are unchanged."""
     from ..engine.notam_view import relevant_notams
     v = relevant_notams(a)
     rc = rwycc_section(a, decode)
     if v is None:
         return rc + "<h3>NOTAMs</h3><p style='color:var(--muted);'>No NOTAMs provided for this airport.</p>"
     parts = [rc]
-    if v["review"]:
-        parts.append(f"<h3 style='color:var(--review);'>NOTAMs to review ({len(v['review'])}) "
-                     "<span style='font-size:small; color:var(--muted);'>in force during the window, no automatic "
-                     "check - read and decide</span></h3>" + _notam_rows(v["review"], "var(--review)", True, highlight,
-                                                                    decode))
-    parts.append("<h3>NOTAMs <span style='font-size:small; color:var(--muted);'>relevant for dispatch, in force "
-                 "during the window</span></h3>")
-    parts.append(_notam_rows(v["items"], "var(--accent)", False, highlight, decode) if v["items"] else
-                 "<p style='color:var(--muted);'>No other dispatch-relevant NOTAM in force during the window.</p>")
-    if v["hidden"]:
-        parts.append(f"<p style='color:var(--muted); font-size:small;'>{v['hidden']} other NOTAM(s) not shown "
-                     "(taxiway / apron / lights not used for minima / airspace / general / not relevant for the "
-                     "operator)</p>")
+    if show_all:
+        parts.append(f"<h3>All NOTAMs ({len(v['all'])}) <span style='font-size:small; color:var(--muted);'>"
+                     "CAUTION = runway / airport closure, TORA / TODA / LDA change, curfew / hours, ILS inoperative"
+                     "</span> &nbsp;<a href='notams:caution' style='font-size:small;'>Show CAUTION only</a></h3>")
+        parts.append(_notam_rows(v["all"], "var(--accent)", True, highlight, decode))
+        return "".join(parts)
+    shown = v["caution"] + v["penalty"]
+    parts.append(f"<h3>CAUTION ({len(v['caution'])}) <span style='font-size:small; color:var(--muted);'>runway / "
+                 "airport closure, TORA / TODA / LDA change, curfew / hours, ILS inoperative - in force during the "
+                 "window</span></h3>")
+    parts.append(_notam_rows(v["caution"], "var(--accent)", False, highlight, decode) if v["caution"] else
+                 "<p style='color:var(--muted);'>No CAUTION NOTAM in force during the window.</p>")
+    if v["penalty"]:
+        parts.append("<h3>Used in the minima <span style='font-size:small; color:var(--muted);'>NOTAMs that raised "
+                     "a minimum (penalty)</span></h3>" + _notam_rows(v["penalty"], "var(--cond)", False, highlight,
+                                                                     decode))
+    shown_ids = {e["id"] for e in shown}
+    others = [e for e in v["all"] if e["id"] not in shown_ids]
+    if others:
+        review = [e["id"] for e in v["review"] if e["id"] not in shown_ids]
+        ids = ", ".join(escape(e["id"]) for e in others[:30]) + (" ..." if len(others) > 30 else "")
+        parts.append(f"<p style='color:var(--muted);'>{len(others)} other NOTAM(s) not marked CAUTION"
+                     + (f" ({len(review)} with no automatic check - see them in 'Show all')" if review else "")
+                     + f": {ids}<br><a href='notams:all'><b>Show all NOTAMs ({len(v['all'])})</b></a></p>")
     return "".join(parts)
 
 
@@ -264,7 +314,7 @@ def _airport_section(a: AirportAssessment) -> str:
          _check_rows(a.checks)]
     h.append(_minima_section(a))
     h.append(resolve(taf_section(a)))
-    h.append(resolve(notam_section(a)))
+    h.append(resolve(notam_section(a, show_all=True)))  # the report keeps every NOTAM
 
     h.append("<h3>Weather</h3>")
     if a.metar_raw:
@@ -577,10 +627,27 @@ def minima_rows(a: AirportAssessment):
         # planning increment is added to it - own line before the planning line
         cap = re.search(r"inexperienced captain minimum (\d+) ft / (\d+) m \(not below (\d+) ft / (\d+) m, chart "
                         r"(\d+) ft / (\d+) m\)", desc)
+        # step-down (alternate table, operator 2026-12-24 'we use step down'): the planning value comes from ANOTHER
+        # approach - CAT I -> the non-precision minima of the same runway, CAT II / III -> the CAT I RVR. Its own line,
+        # BEFORE the captain's minimum (which is applied to the stepped-down minima)
+        base = next((c for c in calc if len(used) > 1 and c["approach"] == used[-1]), None) \
+            if a.role.name != "DESTINATION" else None
+        if base is not None:
+            b_land = base.get("landing") or [None, None]
+            lvo = re.search(r"\((CAT II|CAT III)\) ->", desc)
+            frm = re.sub(r"\s*\(CAT [A-E]\)$", "", used[0]) if used else "the approach"
+            to = re.sub(r"\s*\(CAT [A-E]\)$", "", base["approach"])
+            what = (f"stepped down from {frm} ({lvo[1]}) to {to} (CAT I): CAT I RVR, no ceiling" if lvo else
+                    f"stepped down from {frm} (CAT I) to {to} (non-precision): its RVR, ceiling at or above its MDH")
+            rows.append((f"{n}. Step-down (alternate table)", "not required" if lvo else _ft(b_land[0]), _m(b_land[1]),
+                         escape(what) + f" &nbsp;[{_src('OMA-10.1.5.4-03')}]", "raised"))
+            n += 1
+            land = b_land
         if cap:
             changed = (cap[1], cap[2]) != (cap[5], cap[6])
             rows.append((f"{n}. Inexperienced captain", f"{cap[1]} ft", f"{cap[2]} m",
-                         f"captain's minimum first: not below {cap[3]} ft / {cap[4]} m"
+                         (f"captain's minimum on the step-down minima: not below {cap[3]} ft / {cap[4]} m"
+                          if base is not None else f"captain's minimum first: not below {cap[3]} ft / {cap[4]} m")
                          + (" - raised" if changed else " - chart already above it, no change")
                          + f" &nbsp;[{inexp_link}]", "raised" if changed else ""))
             n += 1
@@ -614,19 +681,16 @@ def minima_rows(a: AirportAssessment):
             why = "landing minimum - nothing added" + (" (ceiling at least DH: USA / Canada)"
                                                        if pm.get("ceiling_ft") and pm.get("vis_kind") else "")
         else:
-            # the planning value may come from ANOTHER approach (e.g. CAAI table, CAT I row: the non-precision minima of
-            # the same runway) - then say so instead of showing a difference against the chosen approach
-            base = next((c for c in calc if len(used) > 1 and c["approach"] == used[-1]), None)
-            ref_land = [int(cap[1]), int(cap[2])] if cap else ((base or {}).get("landing") or land)
+            ref_land = [int(cap[1]), int(cap[2])] if cap else land
             adds = []
             if ref_land[0] is not None and ref_land[1] is not None:
                 if plan_c and plan_c != ref_land[0]:
                     adds.append(f"{plan_c - ref_land[0]:+d} ft")
                 if plan_v != ref_land[1]:
                     adds.append(f"{plan_v - ref_land[1]:+d} m")
-            if base is not None and not cap:
-                why = (f"{label}: uses the {base['approach']} minima ({ref_land[0]} ft / {ref_land[1]} m)"
-                       + (f" {' / '.join(adds)}" if adds else ""))
+            if base is not None:  # step-down shown on its own line above
+                why = (f"{label}: step-down" + (" + inexperienced captain's minimum" if cap else "")
+                       + (f", {' / '.join(adds)}" if adds else ""))
             else:
                 why = f"{' / '.join(adds)}: {label}" if adds else f"{label}: no addition"
         links = " ".join(_src(r) for r in _TABLE_RULES.get(label, []))

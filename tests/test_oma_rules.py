@@ -229,6 +229,26 @@ def test_caai_cat1_row_uses_npa_minima_of_same_runway():
     assert any("CAT I" in d and "non-precision RVR 1600" in d for d in w.details)
 
 
+def test_step_down_has_its_own_calculation_line():
+    """Operator 2026-12-24 (LCLK screenshot): the step-down was hidden when the inexperienced captain's minimum applied
+    ('no addition'). It is shown as its own line: CAT I -> the non-precision minima of the same runway."""
+    import re
+    from cleartogo.reports.html_report import minima_rows
+    apps = [Approach("27", "ILS", "ILS 27", 200, 550, [], True, "CAT I"),
+            Approach("27", "VOR", "VOR 27", 500, 1600, [], False, "NPA")]
+    airports, data = base(ALT1=ap("ALT1", country="Testland", apps=apps))
+    for cat in ("EXPERIENCED", "INEXPERIENCED"):
+        fa = run(airports, data, commander_category=cat)
+        a = next(x for x in fa.airports if x.icao == "ALT1")
+        rows = [[re.sub(r"<[^>]+>|&nbsp;", "", str(c)) for c in r] for r in minima_rows(a)[2]]
+        step = next(r for r in rows if "Step-down" in r[0])
+        assert step[1:3] == ["500 ft", "1600 m"] and "stepped down from ILS 27 (CAT I) to VOR 27 (non-precision)" in step[3], rows
+        assert "no addition" not in rows[-1][3] and "step-down" in rows[-1][3], rows
+        if cat == "INEXPERIENCED":
+            names = [r[0].split(". ", 1)[1] for r in rows]
+            assert names.index("Step-down (alternate table)") < names.index("Inexperienced captain"), rows
+
+
 def test_caai_cat1_without_npa_is_unknown():
     apps = [Approach("27", "ILS", "ILS 27", 200, 550, [], True, "CAT I")]
     w = _alt_min_case(apps, 9999, 5000)
@@ -295,6 +315,73 @@ def test_a330_landing_vs_takeoff_crosswind():
     fa = run(airports, data, aircraft="A330")
     assert chk(fa, "DEST", CheckCategory.WIND).status == Status.VALID
     assert chk(fa, "DEPA", CheckCategory.WIND).status == Status.INVALID
+
+
+def _wind_reasons(fa, icao="DEST"):
+    return " ".join(chk(fa, icao, CheckCategory.WIND).reasons)
+
+
+def test_fo_crosswind_column_is_advice_only():
+    # 10.3.18.3.4.4 F/O column: A320 dry 25 kt. 27 kt crosswind: captain OK (38), F/O may not be PF
+    airports, data = base()
+    data["DEST"] = (data["DEST"][0], taf("DEST", "36027KT 9999 SCT040"), "NIL")
+    fa = run(airports, data)
+    assert chk(fa, "DEST", CheckCategory.WIND).status == Status.VALID
+    assert "F/O crosswind limit exceeded on RWY 09 (XW 27 kt > F/O 25 kt, RWYCC 6)" in _wind_reasons(fa)
+    assert "remark 3" in _wind_reasons(fa)
+    data["DEST"] = (data["DEST"][0], taf("DEST", "36024KT 9999 SCT040"), "NIL")
+    assert "F/O crosswind" not in _wind_reasons(run(airports, data))
+
+
+def test_fo_not_authorised_below_rwycc_4():
+    # A330 F/O: RWYCC 3 not authorised; a reported RWYCC 3 with a light crosswind -> F/O note, captain 20 kt OK
+    airports, data = base()
+    data["DEST"] = (data["DEST"][0], taf("DEST", "36010KT 9999 SCT040"), "NIL")
+    fa = run(airports, data, aircraft="A330", runway_conditions={"DEST": {"27": "3/3/3"}})
+    assert chk(fa, "DEST", CheckCategory.WIND).status != Status.INVALID
+    assert "F/O not authorised at RWYCC 3" in _wind_reasons(fa)
+
+
+def test_a330_rwycc_0_not_authorised():
+    # Q55 (operator 2026-12-22): the A330 table has no RWYCC 0 row -> not authorised, as for the A320
+    airports, data = base()
+    fa = run(airports, data, aircraft="A330", runway_conditions={"DEST": {"27": "0/0/0"}})
+    w = chk(fa, "DEST", CheckCategory.WIND)
+    assert w.status == Status.INVALID
+    assert any("operation not authorised at RWYCC 0" in d for d in w.details)
+
+
+def test_fo_not_pf_with_gusts_or_windshear():
+    # remark 6: F/O not PF whenever windshear or a gust above 10 kt is expected (advice; status unchanged)
+    airports, data = base()
+    data["DEST"] = (data["DEST"][0], taf("DEST", "27010G22KT 9999 SCT040"), "NIL")
+    fa = run(airports, data)
+    assert chk(fa, "DEST", CheckCategory.WIND).status == Status.VALID
+    assert "Gust 22 kt" in _wind_reasons(fa) and "remark 6" in _wind_reasons(fa)
+    data["DEST"] = (data["DEST"][0], taf("DEST", "27010KT 9999 SCT040 WS020/27045KT"), "NIL")
+    assert "Windshear WS020/27045KT expected" in _wind_reasons(run(airports, data))
+    data["DEST"] = (data["DEST"][0], taf("DEST", GOOD), "NIL")
+    assert "remark 6" not in _wind_reasons(run(airports, data))
+
+
+def test_inexperienced_cap_uses_the_lower_of_both_om_a_values(monkeypatch):
+    # 10.3.18.3.4.4 remark 4 and 10.1.5.2.10 both give 25 kt; an airline value of 20 in the table rule wins
+    import copy
+    rules = []
+    for r in rules_for_tests():
+        if r.rule_id == "OMA-10.3.18.3.4.4-01":
+            r = copy.deepcopy(r)
+            r.parameters["inexperienced_captain_max_kt"] = 20
+        rules.append(r)
+    monkeypatch.setitem(globals(), "rules_for_tests", lambda manager=False: RuleSet(rules))
+    airports, data = base()
+    data["DEST"] = (data["DEST"][0], taf("DEST", "36022KT 9999 SCT040"), "NIL")
+    assert chk(run(airports, data), "DEST", CheckCategory.WIND).status == Status.VALID
+    fa = run(airports, data, commander_category="INEXPERIENCED")
+    w = chk(fa, "DEST", CheckCategory.WIND)
+    assert w.status == Status.INVALID
+    assert any("inexperienced captain max 20 kt (OM-A 10.1.5.2.10 / 10.3.18.3.4.4 remark 4)" in d for d in w.details)
+    assert any("crosswind limited to 20 kt" in x for x in chk(fa, "DEST", CheckCategory.COMMANDER).reasons)
 
 
 def test_tailwind_not_configured_is_unknown():
@@ -777,3 +864,26 @@ def test_alternate_window_follows_arrival():
     a = next(x for x in fa.airports if x.icao == "ALT1")
     assert a.window_start == ETA - timedelta(hours=1) and a.window_end == ETA + timedelta(hours=1)
     assert any("STA" in n for c in a.checks for n in c.details)
+
+
+def test_destination_ceiling_counts_only_for_non_precision():
+    """Operator 2026-12-24: at the destination a BKN / OVC layer below the DH / MDH changes the result only for a
+    non-precision approach (OMA-10.1.5.4-02: precision = RVR / visibility only outside USA / Canada)."""
+    rwys = [Runway("27", 270, 3000, 45, 3000, 3000, 3000, 3000, "", "HIRL CL")]
+    ils = ap("DEST", rwys=rwys, apps=[Approach("27", "ILS", "ILS 27", 200, 550, [], True, "CAT I")])
+    loc = ap("DEST", rwys=rwys, apps=[Approach("27", "LOC", "LOC 27", 400, 1200, [], False, "NPA")])
+    low = "27008KT 9999 BKN003"   # BKN 300 ft: below the LOC MDH 400 ft
+    below_dh = "27008KT 9999 OVC001"  # OVC 100 ft: below the ILS DH 200 ft
+    for airport, body, expected in ((ils, below_dh, Status.VALID), (ils, low, Status.VALID),
+                                    (loc, low, Status.INVALID), (loc, "27008KT 9999 BKN006", Status.VALID)):
+        airports, data = base(DEST=airport)
+        data["DEST"] = (data["DEST"][0], taf("DEST", body), "NIL")
+        w = chk(run(airports, data), "DEST", CheckCategory.WEATHER)
+        assert w.status == expected, (airport.approaches[0].name, body, w.status, w.reasons)
+
+
+def test_statute_mile_increments_are_added_in_statute_miles():
+    # chart 1/2 SM + sheet 1/2 SM = 1 SM = 1609 m, not 805 + 805 = 1610 m (a 1 SM forecast failed by 1 m, 2026-12-25)
+    from cleartogo.engine.minima import _vsum
+    assert _vsum(805, 805) == 1609 and _vsum(805, 1609) == 2414
+    assert _vsum(800, 800) == 1600 and _vsum(550, 805) == 1355     # metre values are added as they are

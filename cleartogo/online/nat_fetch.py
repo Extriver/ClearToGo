@@ -6,6 +6,8 @@ from __future__ import annotations
 
 import json
 import urllib.request
+
+from . import https
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Callable, Optional
@@ -26,7 +28,7 @@ class NatFetch:
 def fetch_nat(url: str = DEFAULT_URL, timeout_s: float = 15.0, opener: Optional[Callable] = None) -> NatFetch:
     """Never raises: problems are returned in ``errors``."""
     out = NatFetch(source=url, fetched_at=datetime.now(UTC))
-    open_ = opener or (lambda req, timeout: urllib.request.urlopen(req, timeout=timeout))
+    open_ = opener or (lambda req, timeout: https.urlopen(req, timeout))
     try:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with open_(req, timeout_s) as resp:

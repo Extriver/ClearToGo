@@ -32,6 +32,10 @@ RELEVANT = [
     (NotamCategory.RFF, "RFF"),
     (NotamCategory.FUEL, "FUEL"),
 ]
+# marked CAUTION in the NOTAMs tab (operator 2026-12-24): runway closure, TORA / TODA / ASDA / LDA change, airport
+# closure, curfew / operating hours, ILS inoperative. Display only - the checks and their results are unchanged.
+CAUTION = {NotamCategory.RUNWAY_CLOSURE, NotamCategory.DECLARED_DISTANCES, NotamCategory.AERODROME_CLOSURE,
+           NotamCategory.AERODROME_HOURS, NotamCategory.ILS_OUTAGE}
 DEPARTURE_PROC = "SID / STAR / ODP"  # FAA procedure NOTAMs (not a NotamCategory)
 RELEVANT.append((DEPARTURE_PROC, "SID / STAR / ODP"))
 _RANK = {c: i for i, (c, _) in enumerate(RELEVANT)}
@@ -71,15 +75,24 @@ def relevant_notams(a: AirportAssessment, limit_text: int = 120) -> Optional[dic
     (closures, runways, approaches, equipment, RFF, fuel). Each NOTAM appears once."""
     if not a.notam_items:
         return None
-    items, review, hidden = [], [], 0
+    items, review, hidden, every = [], [], 0, []
     for row in a.notam_items:
-        if row.get("activity") == "NOT ACTIVE":
+        n = parse_notam(row.get("raw", ""))
+        cat, label = _label(n)
+        text_all = " ".join((n.text or n.raw).split())
+        inactive = row.get("activity") == "NOT ACTIVE"
+        every.append({"id": row.get("id", "?"), "label": label, "rank": _RANK.get(cat, 99),
+                      "validity": row.get("validity", ""), "possible": row.get("activity") == "POSSIBLY ACTIVE",
+                      "inactive": inactive, "caution": cat in CAUTION and not inactive and row.get("type") != "CANCEL",
+                      "closure": cat in (NotamCategory.AERODROME_CLOSURE, NotamCategory.RUNWAY_CLOSURE),
+                      "why": ("; ".join(row.get("review_reasons") or []) or "no automatic check for this type")
+                      if is_flagged(row) else "",
+                      "penalties": [], "text": _preview(text_all, limit_text), "cut": len(text_all) > limit_text})
+        if inactive:
             continue  # not in force during the window, cancelled or replaced
         if row.get("not_relevant"):  # operator decision OPR-NOTAM-002
             hidden += 1
             continue
-        n = parse_notam(row.get("raw", ""))
-        cat, label = _label(n)
         text = " ".join((n.text or n.raw).split())
         used = set((a.flags.get("planning_min") or {}).get("approaches") or [])
         pens = (a.flags.get("notam_penalties") or {}).get(row.get("id", "?"), [])
@@ -89,6 +102,7 @@ def relevant_notams(a: AirportAssessment, limit_text: int = 120) -> Optional[dic
                  "review": bool(row.get("manual_review")),
                  # runway / aerodrome closure: shown in red (operator 2026-12-13)
                  "closure": cat in (NotamCategory.AERODROME_CLOSURE, NotamCategory.RUNWAY_CLOSURE),
+                 "caution": cat in CAUTION and row.get("type") != "CANCEL",
                  "text": _preview(text, limit_text),
                  "cut": len(text) > limit_text}
         if is_flagged(row):
@@ -105,5 +119,8 @@ def relevant_notams(a: AirportAssessment, limit_text: int = 120) -> Optional[dic
         items.append(entry)
     items.sort(key=lambda x: (x["rank"], x["id"]))
     review.sort(key=lambda x: (x["rank"], x["id"]))
+    every.sort(key=lambda x: (x["inactive"], not x["caution"], x["rank"], x["id"]))
+    caution = sorted([e for e in review + items if e.get("caution")], key=lambda x: (x["rank"], x["id"]))
+    penalty = [e for e in items if e.get("penalties") and not e.get("caution")]
     return {"review": review, "items": items, "hidden": hidden,
-            "review_ids": [r["id"] for r in review]}
+            "review_ids": [r["id"] for r in review], "caution": caution, "penalty": penalty, "all": every}

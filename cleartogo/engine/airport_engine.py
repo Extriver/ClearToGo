@@ -297,17 +297,19 @@ def reported_rwycc(flight: Flight, icao: str, data: Optional[AirportDataInput], 
     from ..parsers.snowtam import parse_codes, parse_snowtams, reciprocal
     out: dict[str, dict] = {}
 
-    def put(rwy: str, codes, src: str, when) -> None:
+    def put(rwy: str, codes, src: str, when, detail: Optional[dict] = None) -> None:
         for d in {rwy, reciprocal(rwy)} if re.match(r"^\d{2}", rwy) else {rwy}:
             prev = out.get(d)
             if prev is None or (when or now) >= (prev.get("_when") or now):
                 out[d] = {"rwycc": min(codes), "codes": "/".join(str(c) for c in codes), "source": src,
-                          "_when": when, "runway": rwy}
+                          "_when": when, "runway": rwy, **(detail or {})}
     if data and data.snowtam_raw.strip():
         for t in parse_snowtams(data.snowtam_raw, now):
             for r in t.runways:
+                # per-third codes, condition and depth: cross-checked against the OM-A table in the wind check
                 put(r.runway, r.codes, f"SNOWTAM {t.number} {t.location} assessed "
-                    + (f"{r.assessed_at:%d %H:%MZ}" if r.assessed_at else "(time not read)"), r.assessed_at)
+                    + (f"{r.assessed_at:%d %H:%MZ}" if r.assessed_at else "(time not read)"), r.assessed_at,
+                    {"thirds": list(r.codes), "condition": list(r.condition), "depth": list(r.depth)})
     for rwy, txt in ((flight.runway_conditions or {}).get(icao) or {}).items():
         codes = parse_codes(txt)
         if codes and re.match(r"^\d{2}[LCR]?$", rwy):

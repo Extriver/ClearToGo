@@ -12,6 +12,8 @@ import json
 import time
 import urllib.parse
 import urllib.request
+
+from . import https
 from dataclasses import dataclass, field
 from datetime import UTC, datetime
 from typing import Callable, Optional
@@ -77,7 +79,7 @@ def fetch_temperature(lat: float, lon: float, url: str = DEFAULT_URL, timeout_s:
     hit = _cache.get(key)
     if hit and opener is None and time.monotonic() - hit[0] < CACHE_S:
         return hit[1]
-    open_ = opener or (lambda req, timeout: urllib.request.urlopen(req, timeout=timeout))
+    open_ = opener or (lambda req, timeout: https.urlopen(req, timeout))
     q = urllib.parse.urlencode({"lat": f"{lat:.4f}", "lon": f"{lon:.4f}"})
     req = urllib.request.Request(f"{url}?{q}", headers={"User-Agent": USER_AGENT})
     try:

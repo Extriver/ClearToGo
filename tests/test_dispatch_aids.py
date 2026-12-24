@@ -249,3 +249,15 @@ def test_recheck_from_the_flights_list(qapp, tmp_path, monkeypatch):
     assert dlg is not None and p.last is not None and p.last.flight.destination == "KJFK"
     dlg.close()
     win.close()
+
+
+def test_calculate_in_the_edit_panel_passes_no_fetcher(qapp, tmp_path, monkeypatch):
+    """Regression 2026-12-24: the Edit flight panel's Calculate button sent clicked(False) as the TAF fetcher
+    ('bool' object is not callable)."""
+    win, p = _flow(tmp_path, monkeypatch)
+    seen = []
+    monkeypatch.setattr(p, "generate_tafs", lambda fetcher=None, quiet=False: seen.append(fetcher) or 0)
+    monkeypatch.setattr(p, "run", lambda *a, **k: None)
+    p.calc_now.click()
+    assert seen == [None]
+    win.close()

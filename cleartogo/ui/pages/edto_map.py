@@ -331,6 +331,7 @@ class EdtoMapPage(QWidget):
 
     def __init__(self, services, main):
         super().__init__()
+        self.ofp_route = None  # (dep, dest, points) from the flight package OFP (Dispatch Flow)
         self.services = services
         self.main = main
         lay = QVBoxLayout(self)
@@ -410,6 +411,25 @@ class EdtoMapPage(QWidget):
         rea, _src = diversion_distance(rules, fam, int(ea_minutes or self.ea_minutes()))
         return {"IA": r60, "EA": rea}
 
+    def set_ofp_route(self, dep: str, dest: str, points: list) -> None:
+        """Route log of the flight package OFP: [(name, airway, lat, lon)] - drawn for this departure / destination."""
+        self.ofp_route = (dep, dest, [tuple(p) for p in points]) if points else None
+
+    def _package_route(self, fpl):
+        """The flight's package in the packages folder (Settings > Flight packages): its OFP route log, cached."""
+        key = (fpl.callsign, fpl.departure, fpl.destination)
+        cache = self.__dict__.setdefault("_pkg_routes", {})
+        if key not in cache:
+            try:
+                from ...data.package_inbox import ofp_route_for
+                from .dispatch_flow import packages_folder
+                folder = packages_folder(auto_only=False)
+                pts = ofp_route_for(folder, *key) if folder else []
+            except (OSError, ValueError):
+                pts = []
+            cache[key] = (fpl.departure, fpl.destination, pts) if pts else None
+        return cache[key]
+
     def _route(self) -> tuple[list[RoutePoint], list[str], list[str]]:
         """Route points from the pasted FPL, extra EA airports (RALT) and messages."""
         text = self.fpl.toPlainText().strip()
@@ -434,6 +454,22 @@ class EdtoMapPage(QWidget):
         folder = Path.home() / "Downloads"
         store.scan_folder(folder)
         pts = resolve(fpl, lambda c: airport_position(c, self.services.repo), store, nav)
+        ofp = getattr(self, "ofp_route", None)
+        if not (ofp and ofp[2] and (ofp[0], ofp[1]) == (fpl.departure, fpl.destination)):
+            ofp = self._package_route(fpl)
+        if ofp and ofp[2] and (ofp[0], ofp[1]) == (fpl.departure, fpl.destination):
+            # the real route: every point of the OFP route log at its printed position (EET from the plan)
+            eets = {r.name: r.eet for r in pts if r.eet}
+            ends = [r for r in pts if r.name in (fpl.departure, fpl.destination)]
+            mid = [RoutePoint(n, via, lat, lon, "OFP route log", eets.get(n, "")) for n, via, lat, lon in ofp[2]]
+            pts = ends[:1] + mid + ends[-1:] if len(ends) >= 2 else mid
+            msg = [f"Route {fpl.callsign} {fpl.departure}-{fpl.destination}: {len(mid)} points from the OFP route log "
+                   "(positions as printed in the OFP)."]
+            if fpl.eet:
+                firs = fir_eets(fpl, {r.name for r in pts})
+                msg.append("EET from take-off shown at the route points (FPL item 18)"
+                           + (f"; FIR boundaries: {', '.join(firs)}." if firs else "."))
+            return pts, fpl.enroute_alternates, msg
         missing = [r.name for r in pts if not r.placed]
         placed = len(pts) - len(missing)
         if route_only:

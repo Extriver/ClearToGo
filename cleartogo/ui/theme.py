@@ -2,12 +2,16 @@
 
 from __future__ import annotations
 
+from pathlib import Path
+
 from .. import palette
 from ..palette import c
 
 FONT = "Segoe UI"
 HEAD = "Segoe UI"  # titles: same family, weight 600 (UI refresh 2026-12-04, replaces the condensed DIN font)
 MONO = "Consolas"
+# white tick in a ticked box (operator 2026-12-24: a 'V', not just a filled square); Qt wants forward slashes
+CHECK = (Path(__file__).resolve().parent.parent / "resources" / "check.svg").as_posix()
 SETTINGS_ORG, SETTINGS_APP, SETTINGS_KEY = "ClearToGo", "ClearToGo", "ui/theme"
 
 
@@ -72,6 +76,16 @@ QPushButton:disabled {{ color: {p['muted']}; background-color: {p['panel2']}; bo
 QPushButton#Primary {{ background-color: {p['accent']}; border: 1px solid {p['accent']}; color: {p['accent_text']};
     font-weight: 600; padding: 7px 16px; }}
 QPushButton#Primary:hover {{ background-color: {p['info']}; border: 1px solid {p['info']}; }}
+QPushButton#Import {{ background-color: {p['import_bg']}; border: 1px solid {p['import']}; color: {p['import']};
+    font-weight: 600; padding: 7px 10px; }}
+QPushButton#Import:hover {{ background-color: {p['import_hover']}; }}
+QFrame#SegBar {{ background-color: {p['panel']}; border: 1px solid {p['border']}; border-radius: 8px; }}
+QFrame#SegDivider {{ background-color: {p['border']}; border: none; }}
+QPushButton#SegButton {{ background: transparent; border: none; border-radius: 0; padding: 7px 14px; color: {p['text']}; }}
+QPushButton#SegButton:hover {{ background-color: {p['hover']}; }}
+QPushButton#SegButton:pressed {{ background-color: {p['panel2']}; }}
+QPushButton#SegButton:disabled {{ background: transparent; border: none; color: {p['muted']}; }}
+QPushButton#SegButton::menu-indicator {{ image: none; width: 0; }}
 QPushButton#Danger {{ color: {p['invalid']}; border: 1px solid {p['invalid']}; background-color: transparent; }}
 QPushButton#Danger:hover {{ background-color: {p['invalid_bg']}; }}
 
@@ -113,7 +127,7 @@ QCheckBox {{ spacing: 7px; }}
 QCheckBox::indicator {{ width: 15px; height: 15px; border: 1px solid {p['muted']}; background: {p['input']};
     border-radius: 3px; }}
 QCheckBox::indicator:hover {{ border: 1px solid {p['accent']}; }}
-QCheckBox::indicator:checked {{ background: {p['accent']}; border: 1px solid {p['accent']}; }}
+QCheckBox::indicator:checked {{ background: {p['accent']}; border: 1px solid {p['accent']}; image: url({CHECK}); }}
 QRadioButton {{ spacing: 7px; padding-right: 14px; }}
 QRadioButton::indicator {{ width: 13px; height: 13px; border: 1px solid {p['muted']}; border-radius: 7px;
     background: {p['input']}; }}
@@ -139,9 +153,43 @@ QPushButton#ActionTilePrimary QLabel#TileIcon {{ background-color: rgba(255,255,
 QLabel#TileTitle {{ font-weight: 600; font-size: 10pt; }}
 QLabel#TileSub {{ color: {p['muted']}; font-size: 8.5pt; }}
 QPushButton#ActionTilePrimary QLabel#TileTitle, QPushButton#ActionTilePrimary QLabel#TileSub {{ color: #FFFFFF; }}
+QPushButton#ActionTileImport {{ text-align: left; border-radius: 12px; padding: 0;
+    background-color: {p['import_bg']}; border: 1px solid {p['import']}; }}
+QPushButton#ActionTileImport:hover {{ background-color: {p['import_hover']}; }}
+QPushButton#ActionTileImport QLabel#TileIcon {{ background-color: {p['import']}; border-radius: 10px; }}
+QPushButton#ActionTileImport QLabel#TileTitle {{ color: {p['import']}; }}
 QLabel#KpiLabel {{ color: {p['muted']}; font-size: 8.5pt; font-weight: 500; }}
 QLabel#KpiValue {{ font-family: '{HEAD}'; font-weight: 700; font-size: 20pt; }}
 QFrame#HomeCard {{ background-color: {p['panel']}; border: 1px solid {p['border']}; border-radius: {r + 4}px; }}
+/* ---- flights board / flight screen / Reference (redesign 2026-12-24) ---- */
+QTabWidget#SubTabs::pane {{ border: none; border-top: 1px solid {p['border']}; background-color: {p['panel']}; }}
+QTabWidget#SubTabs > QTabBar::tab {{ background: transparent; border: none; border-bottom: 2px solid transparent;
+    border-radius: 0; color: {p['muted']}; padding: 4px 12px; margin-right: 6px; margin-top: 2px; font-size: 8.5pt;
+    font-weight: 500; }}
+QTabWidget#SubTabs > QTabBar::tab:hover {{ color: {p['text']}; background: transparent; }}
+QTabWidget#SubTabs > QTabBar::tab:selected {{ color: {p['accent']}; border: none;
+    border-bottom: 2px solid {p['accent']}; background: transparent; font-weight: 600; margin-top: 2px; }}
+QTableWidget#Board {{ border-radius: {r + 4}px; alternate-background-color: {p['panel']}; }}
+QTableWidget#Board::item {{ border-bottom: 1px solid {p['border']}; padding: 0 8px; }}
+QTableWidget#Board QHeaderView::section {{ background-color: {p['panel']}; font-size: 8pt; font-weight: 700;
+    padding: 9px 8px 9px 11px; }}
+QFrame#PreviewCard {{ background-color: {p['panel']}; border: 1px solid {p['border']}; border-radius: {r + 4}px; }}
+QLabel#PreviewTitle {{ font-family: '{HEAD}'; font-weight: 700; font-size: 12.5pt; }}
+QFrame#NoticeBar {{ background-color: {p['import_bg']}; border: 1px solid {p['import']};
+    border-left: 4px solid {p['import']}; border-radius: {r + 2}px; }}
+QFrame#NoticeBar QLabel {{ color: {p['text']}; background: transparent; }}
+QPushButton#RefTile {{ text-align: left; background-color: {p['panel']}; border: 1px solid {p['border']};
+    border-radius: {r + 4}px; padding: 0; }}
+QPushButton#RefTile:hover {{ border: 1px solid {p['accent']}; background-color: {p['accent_soft']}; }}
+QPushButton#BackLink {{ border: none; background: transparent; color: {p['accent']}; padding: 0 2px;
+    font-weight: 600; font-size: 9.5pt; text-align: left; min-height: 0px; }}
+QPushButton#BackLink:hover {{ text-decoration: underline; }}
+QLabel#StatusDisclaimer {{ font-size: 8pt; color: {p['muted']}; padding-left: 6px; }}
+QFrame#TodoCard {{ background-color: {p['panel']}; border: 1px solid {p['border']}; border-radius: {r + 2}px; }}
+QFrame#TodoCard QLabel {{ background: transparent; }}
+QLabel#TodoTitle {{ font-weight: 700; font-size: 10pt; }}
+QFrame#EvidenceCard, QFrame#TimelineCard {{ background-color: {p['panel']}; border: 1px solid {p['border']};
+    border-radius: {r + 4}px; }}
 QLabel#SectionTitle {{ font-family: '{HEAD}'; font-weight: 700; font-size: 11pt; }}
 QListWidget#PlainList {{ border: none; background: transparent; }}
 QListWidget#PlainList::item {{ border-bottom: 1px solid {p['border']}; padding: 4px 2px; }}
@@ -163,7 +211,7 @@ QLabel#BoardRoute {{ font-family: '{HEAD}'; font-weight: 700; font-size: 19pt; }
 QLabel#KvLabel {{ color: {p['muted']}; font-size: 8pt; font-weight: 600; }}
 QLabel#KvValue {{ font-family: '{MONO}'; font-size: 10pt; color: {p['muted']}; }}
 QFrame#VerdictBar {{ border-radius: {r + 4}px; }}
-QLabel#Verdict {{ font-family: '{HEAD}'; font-weight: 700; font-size: 11pt; }}
+QLabel#Verdict {{ font-family: '{HEAD}'; font-weight: 700; font-size: 15pt; }}
 QFrame#RouteTable {{ background-color: {p['panel']}; border: 1px solid {p['border']}; border-radius: {r + 4}px; }}
 QFrame#RouteHead {{ background-color: {p['panel2']}; border: none; border-bottom: 1px solid {p['border']};
     border-top-left-radius: {r + 4}px; border-top-right-radius: {r + 4}px; }}

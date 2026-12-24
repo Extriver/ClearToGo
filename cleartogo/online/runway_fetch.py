@@ -5,6 +5,8 @@ any flight is sent."""
 from __future__ import annotations
 
 import urllib.request
+
+from . import https
 from dataclasses import dataclass, field
 from typing import Callable, Optional
 
@@ -23,7 +25,7 @@ class RunwayFetch:
 def fetch_runways(url: str = DEFAULT_URL, timeout_s: float = 60.0, opener: Optional[Callable] = None) -> RunwayFetch:
     """Never raises: problems are returned in ``errors``."""
     out = RunwayFetch(source=url)
-    open_ = opener or (lambda req, timeout: urllib.request.urlopen(req, timeout=timeout))
+    open_ = opener or (lambda req, timeout: https.urlopen(req, timeout))
     try:
         req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
         with open_(req, timeout_s) as resp:

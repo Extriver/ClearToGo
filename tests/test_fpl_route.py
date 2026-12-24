@@ -232,3 +232,29 @@ def test_edto_map_draws_route_only_paste_automatically(tmp_path, monkeypatch):
     page.refresh()  # opening the page draws it again
     assert page.canvas.route
     win.close()
+
+
+def test_map_draws_the_ofp_route_log(tmp_path, monkeypatch):
+    """Flight package OFP route log -> the Map draws every point at its printed position (no navdata needed)."""
+    QtWidgets = pytest.importorskip("PySide6.QtWidgets")
+    _app = QtWidgets.QApplication.instance() or QtWidgets.QApplication([])
+    from pathlib import Path
+    import cleartogo.config as config
+    from cleartogo.ui.main_window import MainWindow
+    from cleartogo.ui.services import Services
+    (tmp_path / "Downloads").mkdir()
+    monkeypatch.setattr(Path, "home", classmethod(lambda cls: tmp_path))
+    monkeypatch.setattr(config, "data_dir", lambda: tmp_path / "data")
+    win = MainWindow(Services(tmp_path / "ofp.db"))
+    page = win.page("EDTO Map")
+    page.set_ofp_route("LLBG", "KJFK", [("TSTAA", "", 32.0, 34.7), ("TSTXX", "W13", 33.8, 34.1),
+                                        ("TSTFF", "DCT", 45.0, -60.0)])
+    page.fpl.setPlainText(FPL)
+    page.draw()
+    route = page.canvas.route
+    assert [r.name for r in route] == ["LLBG", "TSTAA", "TSTXX", "TSTFF", "KJFK"] and all(r.placed for r in route)
+    assert "OFP route log" in page.info.text() and "Not placed" not in page.info.text()
+    page.set_ofp_route("LLBG", "LCLK", [("TSTAA", "", 32.0, 34.7)])  # another flight's route is not used
+    page.draw()
+    assert [r.name for r in page.canvas.route][:2] == ["LLBG", "TSTAA"] and "TSTXX" not in [r.name for r in page.canvas.route]
+    win.close()

@@ -99,3 +99,13 @@ def _dispatcher_named(request, monkeypatch):
         return
     from cleartogo.ui.pages import dispatch_flow
     monkeypatch.setattr(dispatch_flow, "DEFAULT_DISPATCHER", "Test Dispatcher")
+
+
+@pytest.fixture(autouse=True)
+def _no_packages_folder(monkeypatch):
+    """Tests never look at the real flight packages folder (operator data): a test passes its own folder."""
+    try:
+        from cleartogo.ui.pages import dispatch_flow
+    except ImportError:
+        return
+    monkeypatch.setattr(dispatch_flow, "packages_folder", lambda auto_only=True: None)

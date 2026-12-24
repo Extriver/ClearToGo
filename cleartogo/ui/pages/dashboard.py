@@ -1,131 +1,307 @@
-"""Home (Dashboard): today's operations - shortcuts, key numbers, recent flights, what needs attention.
+"""Today's flights (Home): every saved flight on one board - Upcoming / Airborne / Archive, its status and what is
+left to resolve, a preview of the selected flight and the notices (new / updated packages).
 
-Redesign 'Home 1' (operator 2026-12-04). Same information as before: saved Dispatch Flow flights (open / delete),
-Flight Assessment results of the last 24 h, outstanding issues, rules waiting for content, information required.
+Redesign 'Today's flights' (operator 2026-12-24, mockup approved). The status and the 'to resolve' list come from the
+flight's own calculation (engine/flight_todo.py, saved with the flight); nothing is decided here.
 """
 
 from __future__ import annotations
 
 from datetime import datetime, timedelta, timezone
+from html import escape
 from typing import Optional
 
-from PySide6.QtCore import QSize, Qt
+from PySide6.QtCore import QPointF, QRectF, QSize, Qt, QTimer
+from PySide6.QtGui import QColor, QFont, QIcon, QPainter, QPen
 from PySide6.QtWidgets import (
+    QAbstractItemView,
+    QButtonGroup,
+    QFileDialog,
     QFrame,
-    QGridLayout,
     QHBoxLayout,
+    QHeaderView,
     QLabel,
-    QListWidget,
-    QListWidgetItem,
+    QLineEdit,
+    QMenu,
     QMessageBox,
     QPushButton,
-    QSizePolicy,
-    QTabWidget,
+    QTableWidget,
+    QTableWidgetItem,
     QVBoxLayout,
     QWidget,
 )
 
-from ...core.enums import VerificationStatus
+from ...core.enums import Status
 from ...palette import c as pal
-from ...palette import status_color
-from ..widgets import fill_table, hbox, make_table
 
-ICONS = {
-    "new": '<path d="M12 5v14M5 12h14"/>',
-    "flight": '<path d="M2 16l20-6-20-6 4 6-4 6z"/>',
-    "map": '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/>',
-    "minima": '<path d="M3 20l7-7 4 4 7-9"/><path d="M15 8h6v6"/>',
-}
+COLS = ["STD", "Flight", "Route", "Aircraft", "Captain", "Status", "To resolve", "Departs in", "#"]
+ID_COL, STATUS_COL = 8, 5
+SEGMENTS = ("upcoming", "airborne", "archive")
+TONE = {"VALID": "valid", "CONDITIONAL": "cond", "INVALID": "invalid", "UNKNOWN": "unknown"}
 
 
-class ActionTile(QPushButton):
-    """Large shortcut: icon, title, one line of detail."""
+def _status_of(result: dict) -> tuple[str, str]:
+    """(chip text, palette tone) of a saved flight."""
+    from ...engine.flight_todo import LABEL
+    r = result or {}
+    if r.get("package") == "new":
+        return "NEW PACKAGE", "import"
+    if r.get("package_updated"):
+        return "PACKAGE UPDATED", "import"
+    v = r.get("verdict")
+    if not v and r:  # flights saved before 2026-12-24
+        v = ("INVALID" if r.get("edto") == "NO-GO" or r.get("not_suitable") else
+             "UNKNOWN" if r.get("edto") == "NOT CONFIRMED" or r.get("insufficient") else
+             "VALID" if r.get("airports") else "")
+    if not v:
+        return "NOT CALCULATED", "muted"
+    return LABEL.get(Status(v), v), TONE.get(v, "unknown")
 
-    def __init__(self, icon: str, title: str, sub: str = "", primary: bool = False):
+
+def _resolve_text(result: dict) -> tuple[str, str]:
+    """(first thing to resolve, tone)."""
+    r = result or {}
+    if r.get("package") == "new":
+        return "Choose captain, then calculate", "text"
+    if r.get("package_updated"):
+        return "New package files - open to re-import", "text"
+    todo = r.get("todo") or []
+    if todo:
+        st, title, text = todo[0]
+        more = f"  (+{len(todo) - 1} more)" if len(todo) > 1 else ""
+        return f"{title.split('·')[0].strip()}: {text}{more}", TONE.get(st, "text")
+    if not r:
+        return "Open to calculate", "muted"
+    return "Nothing", "muted"
+
+
+def _hm(delta: timedelta) -> str:
+    m = max(int(delta.total_seconds() // 60), 0)
+    if m >= 48 * 60:
+        return f"{m // 1440} d"
+    return f"{m // 60} h {m % 60:02d}" if m >= 60 else f"{m} min"
+
+
+class Chip(QLabel):
+    def __init__(self, text: str, tone: str):
+        super().__init__(text)
+        self.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        bg = {"muted": "panel2", "import": "import_bg"}.get(tone, f"{tone}_bg")
+        fg = "import" if tone == "import" else tone
+        self.setStyleSheet(f"background:{pal(bg)}; color:{pal(fg)}; font-weight:700; font-size:8pt; "
+                           "padding:2px 9px; border-radius:10px;")
+        self.setFixedHeight(21)
+
+
+ROLE_WORD = {"DEP": "departure", "DEST": "destination", "ALTN": "dest. alternate", "EDTO": "EDTO airport",
+             "60 MIN": "60-min airport", "T/O ALTN": "take-off altn"}
+RESULT_WORD = {"VALID": "OK", "CONDITIONAL": "check", "INVALID": "below minima", "UNKNOWN": "no data"}
+
+
+class MiniTimeline(QWidget):
+    """Preview card: per airport the time its weather is checked (its window), coloured by the result, with the
+    window times and the result in words; dashed STD / STA lines (operator 2026-12-24: 'what am I supposed to
+    understand from it?')."""
+
+    ROW = 34
+
+    def __init__(self):
         super().__init__()
-        self.icon_key, self.primary = icon, primary
-        self.setObjectName("ActionTilePrimary" if primary else "ActionTile")
-        self.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.setSizePolicy(QSizePolicy.Policy.Expanding, QSizePolicy.Policy.Fixed)
-        self.setMinimumHeight(66)
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(14, 10, 14, 10)
-        lay.setSpacing(12)
-        self.ico = QLabel()
-        self.ico.setObjectName("TileIcon")
-        self.ico.setFixedSize(38, 38)
-        self.ico.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        lay.addWidget(self.ico)
-        tv = QVBoxLayout()
-        tv.setSpacing(1)
-        self.title = QLabel(title)
-        self.title.setObjectName("TileTitle")
-        self.sub = QLabel(sub)
-        self.sub.setObjectName("TileSub")
-        tv.addWidget(self.title)
-        tv.addWidget(self.sub)
-        lay.addLayout(tv, 1)
-        for w in (self.ico, self.title, self.sub):
-            w.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
-        self.setAccessibleName(title)
-        self.restyle()
+        self.wins: list = []
+        self.std = self.sta = None
+        self.setFixedHeight(0)
 
-    def set_text(self, title: str, sub: str) -> None:
-        self.title.setText(title)
-        self.sub.setText(sub)
-        self.setAccessibleName(title)
+    def set_data(self, wins: list, std, sta) -> None:
+        self.wins, self.std, self.sta = wins, std, sta
+        self.setFixedHeight(len(wins) * self.ROW + 20 if wins else 0)
+        self.setVisible(bool(wins))
+        self.update()
 
-    def restyle(self) -> None:
-        from ..main_window import svg_icon
-        col = "#FFFFFF" if self.primary else pal("accent" if self.icon_key == "flight" else "text")
-        self.ico.setPixmap(svg_icon(ICONS[self.icon_key], col, 20))
+    def paintEvent(self, _e) -> None:  # noqa: N802 - Qt API
+        if not self.wins:
+            return
+        ts = [datetime.fromisoformat(t) for w in self.wins for t in (w[3], w[4])]
+        ts += [t for t in (self.std, self.sta) if t]
+        lo, hi = min(ts) - timedelta(minutes=20), max(ts) + timedelta(minutes=20)
+        span = (hi - lo).total_seconds() or 1
+        p = QPainter(self)
+        p.setRenderHint(QPainter.RenderHint.Antialiasing)
+        f = QFont(self.font())
+        f.setPointSizeF(8)
+        bold = QFont(f)
+        bold.setWeight(QFont.Weight.DemiBold)
+        x0, x1 = 2.0, self.width() - 2.0
+        x = lambda t: x0 + (t - lo).total_seconds() / span * (x1 - x0)  # noqa: E731
+        bottom = len(self.wins) * self.ROW
+        for i, (icao, role, st, s, e) in enumerate(self.wins):
+            y = i * self.ROW
+            a_t, b_t = datetime.fromisoformat(s), datetime.fromisoformat(e)
+            col = QColor(pal(TONE.get(st, "unknown")))
+            p.setFont(bold)
+            p.setPen(QColor(pal("text")))
+            p.drawText(QRectF(x0, y, 60, 15), Qt.AlignmentFlag.AlignVCenter, icao)
+            p.setFont(f)
+            p.setPen(QColor(pal("muted")))
+            p.drawText(QRectF(x0 + 40, y, 120, 15), Qt.AlignmentFlag.AlignVCenter, ROLE_WORD.get(role, role.lower()))
+            when = f"{a_t:%H%M}" + (f"-{b_t:%H%M}Z" if b_t > a_t else "Z")
+            p.setPen(col)
+            p.drawText(QRectF(x1 - 170, y, 170, 15), Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter,
+                       f"{when}  {RESULT_WORD.get(st, st.lower())}")
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QColor(pal("panel2")))
+            p.drawRoundedRect(QRectF(x0, y + 20, x1 - x0, 4), 2, 2)
+            p.setBrush(col)
+            a, b = x(a_t), x(b_t)
+            p.drawRoundedRect(QRectF(a, y + 18, max(b - a, 6), 8), 3, 3)
+        for t, name in ((self.std, "STD"), (self.sta, "STA")):
+            if not t:
+                continue
+            xx = x(t)
+            pen = QPen(QColor(pal("muted")), 1, Qt.PenStyle.DashLine)
+            p.setPen(pen)
+            for i in range(len(self.wins)):  # through the bars only, never across the text lines
+                y = i * self.ROW
+                p.drawLine(QPointF(xx, y + 16), QPointF(xx, y + (self.ROW if i == len(self.wins) - 1 else 30)))
+            p.setFont(f)
+            label = f"{name} {t:%H%M}Z"
+            w = 70
+            left = min(max(xx - w / 2, x0), x1 - w)
+            p.drawText(QRectF(left, bottom + 3, w, 14), Qt.AlignmentFlag.AlignCenter, label)
+        p.end()
 
 
-class KpiTile(QFrame):
-    """Key number with its label, one line of detail and a status edge."""
+class FlightPreview(QFrame):
+    """Right-hand card of the board: the selected flight, what to resolve, its timeline, Open flight."""
 
-    def __init__(self, label: str, status: Optional[str] = None):
+    def __init__(self, board: "DashboardPage"):
         super().__init__()
-        self.setObjectName("Kpi")
-        self.status = status
-        lay = QVBoxLayout(self)
-        lay.setContentsMargins(16, 12, 16, 12)
-        lay.setSpacing(2)
-        self.label = QLabel(label)
-        self.label.setObjectName("KpiLabel")
-        self.value = QLabel("-")
-        self.value.setObjectName("KpiValue")
+        self.board = board
+        self.setObjectName("PreviewCard")
+        self.setFixedWidth(340)
+        v = QVBoxLayout(self)
+        v.setContentsMargins(16, 16, 16, 16)
+        v.setSpacing(6)
+        h = QHBoxLayout()
+        self.title = QLabel("")
+        self.title.setObjectName("PreviewTitle")
+        h.addWidget(self.title, 1)
+        self.chip_box = QHBoxLayout()
+        h.addLayout(self.chip_box)
+        v.addLayout(h)
         self.sub = QLabel("")
         self.sub.setObjectName("Muted")
-        for w in (self.label, self.value, self.sub):
-            lay.addWidget(w)
-        self.restyle()
+        self.sub.setWordWrap(True)
+        v.addWidget(self.sub)
+        v.addSpacing(8)
+        self.todo_head = QLabel("TO RESOLVE")
+        self.todo_head.setObjectName("ListHead")
+        v.addWidget(self.todo_head)
+        self.todo = QLabel("")
+        self.todo.setWordWrap(True)
+        self.todo.setTextFormat(Qt.TextFormat.RichText)
+        v.addWidget(self.todo)
+        v.addSpacing(8)
+        self.tl_head = QLabel("WEATHER WINDOWS (UTC)")
+        self.tl_head.setObjectName("ListHead")
+        v.addWidget(self.tl_head)
+        self.tl_note = QLabel("When each airport's forecast is checked against its minima. Colour = result.")
+        self.tl_note.setObjectName("Muted")
+        self.tl_note.setWordWrap(True)
+        v.addWidget(self.tl_note)
+        self.mini = MiniTimeline()
+        v.addWidget(self.mini)
+        v.addStretch(1)
+        row = QHBoxLayout()
+        row.setSpacing(6)
+        self.archive_btn = QPushButton("Move to archive")
+        self.archive_btn.clicked.connect(lambda: board._archive_flow(board.segment != "archive"))
+        self.delete_btn = QPushButton("Delete")
+        self.delete_btn.setObjectName("Danger")
+        self.delete_btn.clicked.connect(board._delete_flow)
+        row.addWidget(self.archive_btn, 1)
+        row.addWidget(self.delete_btn)
+        v.addLayout(row)
+        self.open_btn = QPushButton("Open flight")
+        self.open_btn.setObjectName("Primary")
+        self.open_btn.clicked.connect(lambda: board.open_flow())
+        v.addWidget(self.open_btn)
+        self.show_flow(None)
 
-    def set_value(self, v: str, sub: str = "") -> None:
-        self.value.setText(v)
-        self.sub.setText(sub)
-
-    def restyle(self) -> None:
-        edge = status_color(self.status) if self.status else pal("border")
-        self.setStyleSheet(f"QFrame#Kpi {{ background:{pal('panel')}; border:1px solid {pal('border')}; "
+    def show_flow(self, f: Optional[dict]) -> None:
+        while self.chip_box.count():
+            w = self.chip_box.takeAt(0).widget()
+            if w is not None:
+                w.hide()
+                w.setParent(None)
+                w.deleteLater()
+        empty = f is None
+        for w in (self.todo_head, self.open_btn, self.archive_btn, self.delete_btn):
+            w.setVisible(not empty)
+        if empty:
+            self.title.setText("No flight selected")
+            self.sub.setText("Select a flight, import a flight package or start a new flight.")
+            self.todo.setText("")
+            self.tl_head.hide()
+            self.tl_note.hide()
+            self.mini.set_data([], None, None)
+            self.setStyleSheet("")
+            return
+        r = f["result"] or {}
+        text, tone = _status_of(r)
+        self.chip_box.addWidget(Chip(text, tone))
+        edge = pal(tone) if tone != "muted" else pal("border")
+        self.setStyleSheet(f"QFrame#PreviewCard {{ background:{pal('panel')}; border:1px solid {pal('border')}; "
                            f"border-left:4px solid {edge}; border-radius:12px; }}")
-        self.value.setStyleSheet(f"color:{status_color(self.status)};" if self.status else "")
+        self.title.setText(f"{f['flight_number'] or '-'}   {(f['route'] or '').replace('-', ' → ')}")
+        bits = [f"{f.get('aircraft') or ''} {f.get('reg') or ''}".strip(),
+                f"STD {f['std']:%d %b %H%MZ}" if f["std"] else "", f"STA {f['sta']:%H%MZ}" if f.get("sta") else "",
+                f"EDTO {r['edto']}" if r.get("edto") else ""]
+        self.sub.setText("  ·  ".join(b for b in bits if b))
+        todo = r.get("todo") or []
+        if r.get("package") == "new":
+            items = [("import", "<b>New package</b>: choose the captain, then the flight is calculated.")]
+        elif r.get("package_updated"):
+            items = [("import", "<b>Package updated</b>: open the flight to re-import the new files.")]
+        else:
+            items = [(TONE.get(st, "unknown"), f"<b>{escape(title)}</b>: {escape(txt)}") for st, title, txt in todo]
+        if not items:
+            items = [("muted", "Nothing to resolve." if r else "Not calculated yet - open the flight.")]
+        self.todo_head.setText(f"TO RESOLVE ({len(todo)})" if todo else "TO RESOLVE")
+        self.todo.setText("".join(f"<p style='margin:0 0 6px 0'><span style='color:{pal(t)}'>&#9679;</span>"
+                                  f"&nbsp; {x}</p>" for t, x in items[:6]))
+        wins = r.get("windows") or []
+        self.mini.set_data(wins, f["std"], f.get("sta"))
+        self.tl_head.setVisible(bool(wins))
+        self.tl_note.setVisible(bool(wins))
+        self.archive_btn.setText("Move back to active" if self.board.segment == "archive" else "Move to archive")
 
 
-def _section(title: str) -> tuple[QFrame, QVBoxLayout, QHBoxLayout]:
-    """White card with a bold title row; returns (card, body layout, title row for extra buttons)."""
-    card = QFrame()
-    card.setObjectName("HomeCard")
-    v = QVBoxLayout(card)
-    v.setContentsMargins(16, 14, 16, 14)
-    v.setSpacing(10)
-    head = QHBoxLayout()
-    t = QLabel(title)
-    t.setObjectName("SectionTitle")
-    head.addWidget(t)
-    head.addStretch(1)
-    v.addLayout(head)
-    return card, v, head
+class NoticeBar(QFrame):
+    """One place for what the program did by itself (new / updated packages, flights moved to the archive)."""
+
+    def __init__(self, board: "DashboardPage"):
+        super().__init__()
+        self.board = board
+        self.setObjectName("NoticeBar")
+        h = QHBoxLayout(self)
+        h.setContentsMargins(12, 6, 8, 6)
+        self.text = QLabel("")
+        self.text.setTextFormat(Qt.TextFormat.RichText)
+        self.text.setWordWrap(True)
+        h.addWidget(self.text, 1)
+        self.dismiss = QPushButton("Dismiss")
+        self.dismiss.clicked.connect(self._dismiss)
+        h.addWidget(self.dismiss)
+        self.hide()
+
+    def show_notices(self, notices: list[str]) -> None:
+        self.text.setText("&nbsp;&nbsp;·&nbsp;&nbsp;".join(notices[-4:]))
+        self.setVisible(bool(notices))
+
+    def _dismiss(self) -> None:
+        if hasattr(self.board.main, "notices"):
+            self.board.main.notices.clear()
+        self.hide()
 
 
 class DashboardPage(QWidget):
@@ -133,130 +309,170 @@ class DashboardPage(QWidget):
         super().__init__()
         self.services = services
         self.main = main
-        self._last_flow: Optional[int] = None
+        self.segment = "upcoming"
+        self._flows: dict[int, dict] = {}
+        self._seg: dict[str, list] = {k: [] for k in SEGMENTS}
         lay = QVBoxLayout(self)
         lay.setContentsMargins(0, 0, 0, 0)
-        lay.setSpacing(16)
+        lay.setSpacing(12)
 
-        # ---- greeting
+        # ---- title, search, import, new flight
         head = QHBoxLayout()
+        head.setSpacing(8)
         tv = QVBoxLayout()
-        tv.setSpacing(2)
+        tv.setSpacing(0)
         self.date_lbl = QLabel("")
         self.date_lbl.setObjectName("Muted")
-        title = QLabel("Today's operations")
+        title = QLabel("Today's flights")
         title.setObjectName("PageTitle")
         tv.addWidget(self.date_lbl)
         tv.addWidget(title)
         head.addLayout(tv, 1)
-        demo_btn = QPushButton("Run demo scenario")
-        demo_btn.setToolTip("Fictional demo flight (X*** airports, DMO* aircraft) in Flight Assessment.")
-        demo_btn.clicked.connect(self._run_demo)
-        head.addWidget(demo_btn, 0, Qt.AlignmentFlag.AlignBottom)
+        self.search = QLineEdit()
+        self.search.setPlaceholderText("Search flight, airport, registration")
+        self.search.setClearButtonEnabled(True)
+        self.search.setFixedWidth(260)
+        self.search.setStyleSheet("QLineEdit { padding: 5px 10px; min-height: 24px; }")
+        self.search.textChanged.connect(lambda _t: self._fill())
+        self.t_import = QPushButton("Import flight package")
+        self.t_import.setObjectName("Import")
+        self.t_import.setToolTip("Open a flight package folder: the flight is filled in and calculated after you "
+                                 "choose the captain. New packages in the flight packages folder (Settings) are "
+                                 "added to the board automatically.")
+        self.t_import.clicked.connect(lambda: self._import_package())
+        self.t_new = QPushButton("New flight")
+        self.t_new.setObjectName("Primary")
+        self.t_new.setToolTip("Start a new flight (paste the AFP or enter it).")
+        self.t_new.clicked.connect(self._new_flight)
+        for w in (self.search, self.t_import, self.t_new):
+            w.setFixedHeight(34)
+            head.addWidget(w, 0, Qt.AlignmentFlag.AlignBottom)
         lay.addLayout(head)
 
-        # ---- shortcuts
-        tiles = QHBoxLayout()
-        tiles.setSpacing(12)
-        self.t_new = ActionTile("new", "New flight", "Paste the AFP to start", primary=True)
-        self.t_new.setToolTip("Start a new flight in Dispatch Flow (saved flights stay in the list below).")
-        self.t_new.clicked.connect(self._new_flight)
-        self.t_continue = ActionTile("flight", "Continue last flight", "No saved flight yet")
-        self.t_continue.clicked.connect(self._continue)
-        self.t_map = ActionTile("map", "EDTO Map", "Route and EDTO areas")
-        self.t_map.clicked.connect(lambda: self.main.navigate("EDTO Map"))
-        self.t_minima = ActionTile("minima", "Approach minima", "Published minima per airport")
-        self.t_minima.clicked.connect(lambda: self.main.navigate("Approach Minima"))
-        for t in (self.t_new, self.t_continue, self.t_map, self.t_minima):
-            tiles.addWidget(t)
-        lay.addLayout(tiles)
+        self.notice = NoticeBar(self)
+        lay.addWidget(self.notice)
 
-        # ---- key numbers
-        kpis = QGridLayout()
-        kpis.setHorizontalSpacing(12)
-        self.k_flights = KpiTile("Flights saved (24 h)")
-        self.k_bad = KpiTile("Not suitable / NO-GO", "INVALID")
-        self.k_unknown = KpiTile("Cannot be confirmed", "UNKNOWN")
-        self.k_rules = KpiTile("Rules waiting for you", "CONDITIONAL")
-        for i, k in enumerate((self.k_flights, self.k_bad, self.k_unknown, self.k_rules)):
-            kpis.addWidget(k, 0, i)
-        lay.addLayout(kpis)
+        # ---- segments + refresh
+        seg = QHBoxLayout()
+        seg.setSpacing(0)
+        self.seg_btns: dict[str, QPushButton] = {}
+        self._seg_group = QButtonGroup(self)
+        tips = {"upcoming": "Flights that have not departed yet (STD ahead).",
+                "airborne": "Departed, STA not passed yet.",
+                "archive": "Flights whose STA has passed (or moved here by hand)."}
+        for key in SEGMENTS:
+            b = QPushButton(key.title())
+            b.setObjectName("Segment")
+            b.setCheckable(True)
+            b.setMinimumWidth(118)
+            b.setToolTip(tips[key])
+            self._seg_group.addButton(b)
+            b.clicked.connect(lambda _c=False, k=key: self.set_segment(k))
+            seg.addWidget(b)
+            self.seg_btns[key] = b
+        self.seg_btns["upcoming"].setChecked(True)
+        seg.addSpacing(8)
+        self.refresh_btn = QPushButton()  # drawn icon, not a font symbol (see dispatch_flow._button_icons)
+        self.refresh_btn.setObjectName("RowButton")
+        self.refresh_btn.setFixedSize(32, 30)
+        self.refresh_btn.setAccessibleName("Refresh")
+        self.refresh_btn.setToolTip("Look in the flight packages folder now (new / updated packages) and update the "
+                                    "board. Also done every minute.")
+        self.refresh_btn.clicked.connect(self.refresh_now)
+        seg.addWidget(self.refresh_btn)
+        seg.addStretch(1)
+        self.info_lbl = QLabel("")
+        self.info_lbl.setObjectName("Muted")
+        seg.addWidget(self.info_lbl)
+        lay.addLayout(seg)
+        self._button_icons()
 
-        # ---- recent flights (left) | attention + information required (right)
-        bottom = QHBoxLayout()
-        bottom.setSpacing(16)
-        card, v, h = _section("Recent flights")
-        self.tabs = QTabWidget()
-        self.tabs.setDocumentMode(True)
-        fw = QWidget()
-        fl = QVBoxLayout(fw)
-        fl.setContentsMargins(0, 8, 0, 0)
-        self.flows = make_table(["Saved (UTC)", "Flight", "Route", "STD", "Result", "EDTO", "#"])
-        self.flows.doubleClicked.connect(self.open_flow)
-        self.flows.setColumnHidden(6, True)  # internal id
-        self.flows.setMinimumHeight(150)
-        self.flows.horizontalHeader().setStretchLastSection(True)
-        fl.addWidget(self.flows, 1)
-        open_btn, del_btn = QPushButton("Open"), QPushButton("Delete")
-        open_btn.setToolTip("Reopen the selected flight in Dispatch Flow (also: double-click).")
-        open_btn.clicked.connect(self.open_flow)
-        del_btn.setObjectName("Danger")
-        del_btn.clicked.connect(self._delete_flow)
-        fl.addLayout(hbox(open_btn, del_btn, None))
-        self.tabs.addTab(fw, "Dispatch Flow flights")
-        aw = QWidget()
-        al = QVBoxLayout(aw)
-        al.setContentsMargins(0, 8, 0, 0)
-        self.assess_stats = QLabel("")
-        self.assess_stats.setObjectName("Muted")
-        self.assess_stats.setWordWrap(True)
-        al.addWidget(self.assess_stats)
-        self.recent = make_table(["Time (UTC)", "Flight", "Date", "Route", "Alternates", "Type", "Overall",
-                                  "Implemented checks", "Demo", "#"])
-        self.recent.doubleClicked.connect(self._open_selected)
-        self.recent.setColumnHidden(9, True)
-        self.recent.horizontalHeader().setStretchLastSection(True)
-        al.addWidget(self.recent, 1)
-        self.tabs.addTab(aw, "Flight Assessment (24 h)")
-        v.addWidget(self.tabs, 1)
-        bottom.addWidget(card, 8)
+        # ---- board | preview
+        main_row = QHBoxLayout()
+        main_row.setSpacing(12)
+        self.flows = QTableWidget(0, len(COLS))
+        self.flows.setObjectName("Board")
+        self.flows.setHorizontalHeaderLabels([c.upper() for c in COLS])
+        self.flows.setColumnHidden(ID_COL, True)
+        self.flows.verticalHeader().setVisible(False)
+        self.flows.verticalHeader().setDefaultSectionSize(46)
+        self.flows.setShowGrid(False)
+        self.flows.setWordWrap(False)
+        self.flows.setSelectionBehavior(QAbstractItemView.SelectionBehavior.SelectRows)
+        self.flows.setSelectionMode(QAbstractItemView.SelectionMode.SingleSelection)
+        self.flows.setEditTriggers(QAbstractItemView.EditTrigger.NoEditTriggers)
+        hh = self.flows.horizontalHeader()
+        hh.setDefaultAlignment(Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter)
+        hh.setHighlightSections(False)
+        for c, w in enumerate((70, 80, 124, 130, 118, 150, 0, 96)):
+            if w:
+                hh.setSectionResizeMode(c, QHeaderView.ResizeMode.Fixed)
+                self.flows.setColumnWidth(c, w)
+        hh.setSectionResizeMode(6, QHeaderView.ResizeMode.Stretch)
+        self.flows.itemSelectionChanged.connect(self._selected)
+        self.flows.doubleClicked.connect(lambda *_: self.open_flow())
+        self.flows.setContextMenuPolicy(Qt.ContextMenuPolicy.CustomContextMenu)
+        self.flows.customContextMenuRequested.connect(self._menu)
+        main_row.addWidget(self.flows, 1)
+        self.preview = FlightPreview(self)
+        main_row.addWidget(self.preview)
+        lay.addLayout(main_row, 1)
+        self.empty_lbl = QLabel("", self.flows.viewport())
+        self.empty_lbl.setObjectName("Muted")
+        self.empty_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.empty_lbl.hide()
 
-        right = QVBoxLayout()
-        right.setSpacing(16)
-        card2, v2, _ = _section("Needs your attention")
-        self.attention = QListWidget()
-        self.attention.setObjectName("PlainList")
-        self.attention.setWordWrap(True)
-        self.attention.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
-        v2.addWidget(self.attention, 1)
-        right.addWidget(card2, 3)
-        card3, v3, _ = _section("Information required from you")
-        self.required = QListWidget()
-        self.required.setObjectName("PlainList")
-        self.required.setWordWrap(True)
-        self.required.setVerticalScrollMode(QListWidget.ScrollMode.ScrollPerPixel)
-        v3.addWidget(self.required, 1)
-        right.addWidget(card3, 2)
-        bottom.addLayout(right, 5)
-        lay.addLayout(bottom, 1)
+        # the 'departs in' times move on by themselves
+        self._clock = QTimer(self)
+        self._clock.setInterval(60_000)
+        self._clock.timeout.connect(lambda: self.refresh() if self.isVisible() else None)
+        self._clock.start()
+
+    # ------------------------------------------------------------------ helpers
+    def _button_icons(self) -> None:
+        from ..main_window import svg_icon
+        from .dispatch_flow import IMPORT_ICON, REFRESH_ICON
+        self.refresh_btn.setIcon(QIcon(svg_icon(REFRESH_ICON, pal("text"), 16)))
+        self.refresh_btn.setIconSize(QSize(16, 16))
+        self.t_import.setIcon(QIcon(svg_icon(IMPORT_ICON, pal("import"), 16)))
+        self.t_import.setIconSize(QSize(16, 16))
+
+    def _flow_id(self) -> Optional[int]:
+        row = self.flows.currentRow()
+        if row < 0 or self.flows.item(row, ID_COL) is None:
+            return None
+        return int(self.flows.item(row, ID_COL).text())
+
+    def set_segment(self, key: str) -> None:
+        self.segment = key
+        self.seg_btns[key].setChecked(True)
+        self._fill()
+
+    def notices_changed(self) -> None:
+        self.notice.show_notices(list(getattr(self.main, "notices", [])))
 
     # ------------------------------------------------------------------ actions
-    def _flow_id(self):
-        row = self.flows.currentRow()
-        if row < 0 or self.flows.item(row, 6) is None:
-            return None
-        return int(self.flows.item(row, 6).text())
-
     def _new_flight(self) -> None:
         self.main.navigate("Dispatch Flow")
         self.main.page("Dispatch Flow").new_flight()
 
-    def _continue(self) -> None:
-        if self._last_flow is None:
-            self._new_flight()
+    def refresh_now(self) -> None:
+        page = self.main.page("Dispatch Flow")
+        if page is not None and hasattr(page, "refresh_now"):
+            page.refresh_now()                    # the board updates when the packages are read
+        self.refresh()
+
+    def _import_package(self, folder: str = "") -> None:
+        """Choose the package folder here (Cancel stays on this page); the flight then opens, is filled in, the
+        captain asked and the flight calculated."""
+        from .dispatch_flow import packages_folder
+        if not folder:
+            start = packages_folder(auto_only=False)
+            folder = QFileDialog.getExistingDirectory(self, "Flight package folder", str(start) if start else "")
+        if not folder:
             return
         self.main.navigate("Dispatch Flow")
-        self.main.page("Dispatch Flow").load_flow(self._last_flow)
+        self.main.page("Dispatch Flow").import_flight_package([folder])
 
     def open_flow(self, *_args) -> None:
         fid = self._flow_id()
@@ -265,11 +481,24 @@ class DashboardPage(QWidget):
         self.main.navigate("Dispatch Flow")
         self.main.page("Dispatch Flow").load_flow(fid)
 
+    def _archive_flow(self, archived: bool) -> None:
+        fid = self._flow_id()
+        if fid is None:
+            return
+        page = self.main.page("Dispatch Flow")
+        if archived and page is not None and not page.may_archive(fid):
+            return
+        self.services.repo.set_flow_archived(fid, archived)
+        if page is not None and hasattr(page, "refresh_flights"):
+            page.refresh_flights()
+        self.refresh()
+
     def _delete_flow(self) -> None:
         fid = self._flow_id()
         if fid is None:
             return
-        label = " ".join(self.flows.item(self.flows.currentRow(), c).text() for c in (1, 2)).strip()
+        f = self._flows.get(fid, {})
+        label = f"{f.get('flight_number') or ''} {f.get('route') or ''}".strip()
         if QMessageBox.question(self, "Delete flight", f"Delete saved flight {label}?") != \
                 QMessageBox.StandardButton.Yes:
             return
@@ -281,134 +510,137 @@ class DashboardPage(QWidget):
             page.refresh_flights()
         self.refresh()
 
-    def _run_demo(self) -> None:
-        page = self.main.page("Flight Assessment")
-        self.main.navigate("Flight Assessment")
-        page.load_demo()
-        page.run_assessment()
-
-    def _open_selected(self) -> None:
-        row = self.recent.currentRow()
-        if row < 0:
+    def _menu(self, pos) -> None:
+        if self.flows.itemAt(pos) is None:
             return
-        aid = int(self.recent.item(row, 9).text())
-        self.main.navigate("Assessment History")
-        self.main.page("Assessment History").open_assessment(aid)
+        m = QMenu(self)
+        m.addAction("Open flight", self.open_flow)
+        if self.segment == "archive":
+            m.addAction("Move back to active", lambda: self._archive_flow(False))
+        else:
+            m.addAction("Move to archive", lambda: self._archive_flow(True))
+        m.addSeparator()
+        m.addAction("Delete...", self._delete_flow)
+        m.exec(self.flows.viewport().mapToGlobal(pos))
+
+    def keyPressEvent(self, e) -> None:  # noqa: N802 - Qt API
+        if e.key() in (Qt.Key.Key_Return, Qt.Key.Key_Enter) and self.flows.hasFocus():
+            self.open_flow()
+            return
+        if e.key() == Qt.Key.Key_Delete and self.flows.hasFocus():
+            self._delete_flow()
+            return
+        super().keyPressEvent(e)
+
+    def _selected(self) -> None:
+        fid = self._flow_id()
+        self.preview.show_flow(self._flows.get(fid) if fid is not None else None)
 
     def on_theme(self) -> None:
-        for w in (self.t_new, self.t_continue, self.t_map, self.t_minima, self.k_flights, self.k_bad,
-                  self.k_unknown, self.k_rules):
-            w.restyle()
+        self._button_icons()
         self.refresh()
 
     # ------------------------------------------------------------------ data
-    def _attention_item(self, status: str, title: str, sub: str) -> None:
-        it = QListWidgetItem()
-        w = QWidget()
-        w.setStyleSheet("background: transparent;")
-        h = QHBoxLayout(w)
-        h.setContentsMargins(2, 6, 2, 6)
-        h.setSpacing(10)
-        dot = QLabel()
-        dot.setFixedSize(9, 9)
-        dot.setStyleSheet(f"background:{status_color(status)}; border-radius:4px;")
-        h.addWidget(dot, 0, Qt.AlignmentFlag.AlignTop)
-        tv = QVBoxLayout()
-        tv.setSpacing(1)
-        t = QLabel(title)
-        t.setTextFormat(Qt.TextFormat.RichText)
-        t.setWordWrap(True)
-        s = QLabel(sub)
-        s.setObjectName("Muted")
-        s.setWordWrap(True)
-        tv.addWidget(t)
-        tv.addWidget(s)
-        h.addLayout(tv, 1)
-        self.attention.addItem(it)
-        self.attention.setItemWidget(it, w)
-        it.setSizeHint(QSize(10, w.sizeHint().height()))
+    @staticmethod
+    def segment_of(f: dict, now: datetime) -> str:
+        from ...data.package_inbox import is_archived
+        if is_archived(f.get("sta"), now, f.get("archived")):
+            return "archive"
+        return "airborne" if f["std"] and f["std"] <= now else "upcoming"
 
     def refresh(self) -> None:
-        from html import escape
-        repo = self.services.repo
         now = datetime.now(timezone.utc)
         self.date_lbl.setText(f"{now:%A %d %B %Y}  ·  {now:%H:%M} UTC")
-        cutoff = now - timedelta(hours=24)
+        flows = self.services.repo.list_flows(500)
+        self._flows = {f["id"]: f for f in flows}
+        self._seg = {k: [] for k in SEGMENTS}
+        for f in flows:
+            self._seg[self.segment_of(f, now)].append(f)
+        far = now + timedelta(days=3650)
+        self._seg["upcoming"].sort(key=lambda f: f["std"] or far)
+        self._seg["airborne"].sort(key=lambda f: f.get("sta") or far)
+        self._seg["archive"].sort(key=lambda f: f["std"] or f["updated_at"] or now, reverse=True)
+        for k in SEGMENTS:
+            self.seg_btns[k].setText(f"{k.title()} ({len(self._seg[k])})")
+        self.notices_changed()
+        self._fill(now)
 
-        flows = repo.list_flows(200)
-        fill_table(self.flows, [[f"{f['updated_at']:%d %b %H:%M}" if f["updated_at"] else "",
-                                 f["flight_number"] or "-", f["route"],
-                                 f"{f['std']:%d %b %H%MZ}" if f["std"] else "",
-                                 (f"{f['result'].get('suitable', 0)} suitable / {f['result'].get('not_suitable', 0)} "
-                                  f"not / {f['result'].get('insufficient', 0)} no data") if f["result"] else "",
-                                 f["result"].get("edto", "") if f["result"] else "", f["id"]] for f in flows])
-        self._last_flow = flows[0]["id"] if flows else None
-        if flows:
-            f = flows[0]
-            saved = f" · saved {f['updated_at']:%d %b %H:%M}" if f["updated_at"] else ""
-            self.t_continue.set_text(f"Continue {f['flight_number'] or 'last flight'}",
-                                     f"{(f['route'] or '').replace('-', ' → ')}{saved}")
+    def _fill(self, now: Optional[datetime] = None) -> None:
+        now = now or datetime.now(timezone.utc)
+        keep = self._flow_id()
+        q = self.search.text().strip().upper()
+        rows = [f for f in self._seg.get(self.segment, [])
+                if not q or q in " ".join(str(f.get(k) or "") for k in ("flight_number", "route", "reg",
+                                                                          "aircraft")).upper()]
+        self.flows.setHorizontalHeaderItem(7, QTableWidgetItem(
+            {"upcoming": "DEPARTS IN", "airborne": "LANDS IN", "archive": "STA"}[self.segment]))
+        self.flows.setRowCount(0)
+        bold = QFont(self.flows.font())
+        bold.setBold(True)
+        for r, f in enumerate(rows):
+            self.flows.insertRow(r)
+            res = f["result"] or {}
+            cap = {"EXPERIENCED": "Experienced", "INEXPERIENCED": "Inexperienced"}.get(f.get("captain") or "", "")
+            if self.segment == "upcoming":
+                when = _hm(f["std"] - now) if f["std"] else "-"
+            elif self.segment == "airborne":
+                when = _hm(f["sta"] - now) if f.get("sta") else "-"
+            else:
+                when = f"{f['sta']:%d %b %H%MZ}" if f.get("sta") else "-"
+            todo, tone = _resolve_text(res)
+            text, st_tone = _status_of(res)
+            vals = [f"{f['std']:%H%MZ}" if f["std"] else "-", f["flight_number"] or "-",
+                    (f["route"] or "").replace("-", " → "),
+                    f"{f.get('aircraft') or ''} {f.get('reg') or ''}".strip() or "-",
+                    cap or "Choose…", "", todo, when, str(f["id"])]
+            for c, val in enumerate(vals):
+                it = QTableWidgetItem(val)
+                if c == 1:
+                    it.setFont(bold)
+                elif c == 4 and not cap:
+                    it.setForeground(QColor(pal("cond")))
+                    it.setFont(bold)
+                elif c == 5:
+                    it.setData(Qt.ItemDataRole.UserRole, text)  # the chip shows it
+                elif c == 6:
+                    it.setToolTip(val)
+                    it.setForeground(QColor(pal(tone if tone in ("invalid", "unknown", "cond", "muted") else "text")))
+                    if tone == "invalid":
+                        it.setFont(bold)
+                elif c in (3, 7):
+                    it.setForeground(QColor(pal("muted")))
+                if c == 0 and f["std"]:
+                    it.setToolTip(f"{f['std']:%d %b %Y %H%MZ}")
+                self.flows.setItem(r, c, it)
+            holder = QWidget()
+            holder.setStyleSheet("background: transparent;")
+            holder.setAttribute(Qt.WidgetAttribute.WA_TransparentForMouseEvents)
+            hl = QHBoxLayout(holder)
+            hl.setContentsMargins(6, 0, 6, 0)
+            hl.addWidget(Chip(text, st_tone))
+            hl.addStretch(1)
+            self.flows.setCellWidget(r, STATUS_COL, holder)
+        self.empty_lbl.setText({"upcoming": "No upcoming flights. Import a flight package or start a new flight.",
+                                "airborne": "No flight in the air.",
+                                "archive": "No archived flights."}[self.segment])
+        self.empty_lbl.setVisible(not rows)
+        self._place_empty()
+        ids = [int(self.flows.item(r, ID_COL).text()) for r in range(self.flows.rowCount())]
+        if rows:
+            self.flows.selectRow(ids.index(keep) if keep in ids else 0)
         else:
-            self.t_continue.set_text("Continue last flight", "No saved flight yet")
-        day = [f for f in flows if f["updated_at"] and f["updated_at"] >= cutoff]
-        res = [f["result"] or {} for f in day]
-        bad = [f for f, r in zip(day, res) if r.get("edto") == "NO-GO" or r.get("not_suitable")]
-        unk = [f for f, r in zip(day, res) if f not in bad and (r.get("edto") == "NOT CONFIRMED"
-                                                                or r.get("insufficient"))]
-        edto_n = sum(1 for r in res if r.get("edto"))
-        self.k_flights.set_value(str(len(day)), f"{edto_n} with EDTO" if day else "Dispatch Flow")
-        self.k_bad.set_value(str(len(bad)), ", ".join(sorted({f["flight_number"] or "-" for f in bad}))[:40]
-                             or "none")
-        self.k_unknown.set_value(str(len(unk)), "missing TAF, NOTAM or approach" if unk else "none")
+            self.preview.show_flow(None)
+        page = self.main.page("Dispatch Flow") if hasattr(self.main, "page") else None
+        look = getattr(page, "_last_look", None)
+        self.info_lbl.setText("Sorted by " + {"upcoming": "STD", "airborne": "STA", "archive": "STD, latest first"}[
+            self.segment] + (f"  ·  packages folder looked at {look:%H:%MZ}" if look else ""))
 
-        # Flight Assessment page: latest assessment per flight (24 h)
-        rows = repo.list_assessments(500)
-        recent = [r for r in rows if r["created_at"] and r["created_at"] >= cutoff]
-        latest: dict[tuple, dict] = {}
-        for r in recent:  # rows are newest first
-            latest.setdefault((r["flight_number"], r["flight_date"]), r)
-        flights = list(latest.values())
-        n_inv = sum(1 for r in flights if r["implemented"] == "INVALID")
-        n_cond = sum(1 for r in flights if r["implemented"] == "CONDITIONAL")
-        n_unk = sum(1 for r in flights if r["implemented"] == "UNKNOWN")
-        self.assess_stats.setText(
-            f"{len(recent)} assessments (24 h) · latest per flight: {n_inv} INVALID · {n_cond} CONDITIONAL · "
-            f"{n_unk} UNKNOWN. Counts use the 'implemented checks' status; the overall status stays UNKNOWN until "
-            "the OM-A requirements are implemented. Double-click a row to open it.")
-        fill_table(self.recent, [[f"{r['created_at']:%d %b %H:%M}", r["flight_number"], r["flight_date"],
-                                  r["route"], r["alternates"], r["aircraft_type"], r["overall"], r["implemented"],
-                                  "DEMO" if r["demo"] else "", r["id"]] for r in flights], status_cols=(6, 7))
+    def _place_empty(self) -> None:
+        self.empty_lbl.setGeometry(0, 40, self.flows.viewport().width(), 40)
 
-        # needs attention: airports of the latest saved flights, then implemented-check issues
-        self.attention.clear()
-        seen = set()
-        for f in flows[:6]:
-            for icao, role, result in (f["result"] or {}).get("airports", []):
-                st = {"NOT SUITABLE": "INVALID", "INSUFFICIENT DATA": "UNKNOWN"}.get(result)
-                if st and (icao, role, f["flight_number"]) not in seen:
-                    seen.add((icao, role, f["flight_number"]))
-                    self._attention_item(st, f"<b>{escape(icao)}</b> · {escape(role)} · {escape(result.lower())}",
-                                         f"{f['flight_number'] or '-'} {f['route'] or ''}"
-                                         + (f" · STD {f['std']:%d %b %H%MZ}" if f["std"] else ""))
-        issues = [(r["flight_number"], i) for r in flights for i in r["issues"]]
-        order = {"INVALID": 0, "UNKNOWN": 1, "CONDITIONAL": 2}
-        issues.sort(key=lambda x: order.get(x[1]["status"], 9))
-        for fno, i in issues:
-            self._attention_item(i["status"], f"<b>{escape(i['icao'])}</b> · {escape(i['check'])}",
-                                 f"{fno} · {i['reason']}")
-        if self.attention.count() == 0:
-            self.attention.addItem("Nothing open - the latest flights have no unsuitable or unconfirmed airport.")
-
-        rules = repo.list_rules()
-        pending = [r for r in rules if r.verification_status == VerificationStatus.PLACEHOLDER]
-        demo = [r for r in rules if r.verification_status == VerificationStatus.DEMO]
-        self.k_rules.set_value(str(len(pending) + len(demo)),
-                               f"{len(pending)} pending OM-A content · {len(demo)} demo parameters")
-        self.required.clear()
-        self.required.addItem("OM-A (PDF) - all applicable chapters and current revision. Register it in OM-A Library.")
-        for r in pending + demo:
-            if r.required_information:
-                self.required.addItem(f"[{r.rule_id}] {r.required_information}")
+    def resizeEvent(self, e) -> None:  # noqa: N802 - Qt API
+        super().resizeEvent(e)
+        self._place_empty()
 
 
 __all__ = ["DashboardPage"]

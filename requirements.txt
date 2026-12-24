@@ -4,3 +4,4 @@ pymupdf>=1.24
 pytest>=8
 cryptography>=50  # security test 2026-12-11: 46.0.3 has 13 known advisories (pip-audit), incl. its bundled OpenSSL
 openpyxl>=3.1.5  # ClearToGo Setup Builder: the Excel rules sheet (2026-12-12)
+truststore>=0.10   # HTTPS certificates checked by Windows (online/https.py)

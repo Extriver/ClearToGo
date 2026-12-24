@@ -452,9 +452,88 @@ def _crosswind_limit(ctx: AirportContext, rwycc: str) -> tuple[Optional[float], 
             # It was skipped before, so the higher aircraft limit applied (security test 2026-11-23).
             return None, (f"Inexperienced captain: crosswind limit (rule {R_INEXP}, max_crosswind_kt) is not a "
                           "number - crosswind limit unknown.")
+        refs = "OM-A 10.1.5.2.10"
+        # 10.3.18.3.4.4 remark 4 (older packs lack it: then 10.1.5.2.10 alone)
+        cap2 = ctx.rules.param(R_XWIND, "inexperienced_captain_max_kt")
+        if cap2 is not None:
+            if isinstance(cap2, bool) or not isinstance(cap2, (int, float)) or cap2 != cap2:
+                return None, (f"Inexperienced captain: crosswind limit (rule {R_XWIND}, inexperienced_captain_max_kt) "
+                              "is not a number - crosswind limit unknown.")
+            cap = min(cap, cap2)
+            refs += " / 10.3.18.3.4.4 remark 4"
         if cap < limit:
-            limit, src = float(cap), src + f"; inexperienced captain max {cap} kt (OM-A 10.1.5.2.10)"
+            limit, src = float(cap), src + f"; inexperienced captain max {cap:g} kt ({refs})"
     return limit, src
+
+
+def _fo_limit(ctx: AirportContext, rwycc: str) -> tuple[bool, Optional[float]]:
+    """F/O crosswind limit from the 10.3.18.3.4.4 F/O column: (known, limit kt; None = not authorised)."""
+    ac = ctx.aircraft
+    tab = ctx.rules.param(R_XWIND, "fo")
+    if not (isinstance(tab, dict) and ac and ac.oma_family):
+        return False, None
+    phase = "takeoff" if ctx.role == AirportRole.DEPARTURE else "landing"
+    col = (tab.get(ac.oma_family) or {}).get(phase)
+    if not isinstance(col, dict) or rwycc not in col:
+        return False, None
+    v = col[rwycc]
+    if v is None:
+        return True, None
+    if isinstance(v, bool) or not isinstance(v, (int, float)):
+        return False, None
+    return True, float(v)
+
+
+def _snowtam_vs_table(ctx: AirportContext, r: CheckResult, runways) -> None:
+    """SNOWTAM condition / depth per third vs the OM-A surface condition table (operator 2026-12-22, advice only:
+    the reported RWYCC stays in use and the status is not changed)."""
+    from .runway_condition import cross_check, table_rows
+    raw = ctx.rules.param(R_XWIND, "surface_conditions")
+    if not raw:
+        return  # older pack without the table rows: no cross-check
+    rows, problems = table_rows(raw)
+    for p in problems:
+        r.details.append(f"Rule {R_XWIND}: {p}.")
+    oat = ctx.metar.temperature_c if ctx.metar is not None else None
+    seen: set[str] = set()
+    for rw in runways:
+        rep = ctx.reported_rwycc.get(rw.designator)
+        if not rep or "thirds" not in rep or rep["runway"] in seen:
+            continue
+        seen.add(rep["runway"])
+        for f in cross_check(rep["thirds"], rep.get("condition") or [], rep.get("depth") or [], rows, oat):
+            what = f"{f.condition.lower()}" + (f" {f.depth:g} mm" if f.depth is not None else "")
+            head = f"SNOWTAM RWY {rep['runway']} {f.third}: {what}"
+            if f.table is None:
+                r.reasons.append(f"{head} (reported RWYCC {f.reported}) - {f.note}; verify the RWYCC with the "
+                                 "airport (OM-A 10.3.18.3.4.4).")
+                continue
+            lim, _ = _crosswind_limit(ctx, str(f.table))
+            lim_txt = f"crosswind limit {lim:.0f} kt" if lim is not None else "operation not authorised"
+            r.reasons.append(f"{head} = RWYCC {f.table} in the OM-A table ({f.rows[0].text()}), the SNOWTAM reports "
+                             f"{f.reported} - at RWYCC {f.table}: {lim_txt}"
+                             + (f" ({f.note})" if f.note else "")
+                             + ". Verify the runway condition with the airport (advice; the reported RWYCC is used).")
+
+
+def _gust_windshear(ctx: AirportContext, winds, max_gust: float) -> list[str]:
+    """Remark 6: gusts above max_gust kt or windshear expected in the assessed period (METAR + TAF)."""
+    out: list[str] = []
+    gusts = sorted({(w.gust_kt, label) for w, label, pol in winds if w.gust_kt is not None and w.gust_kt > max_gust})
+    if gusts:
+        out.append("gust " + ", ".join(f"{g} kt ({lab})" for g, lab in gusts))
+    ws: list[str] = []
+    if _metar_applicable(ctx) and ctx.metar:
+        ws += [g for g in ctx.metar.other_groups if g.startswith("WS")]
+    if ctx.taf and ctx.has_window:
+        periods, _ = _forecast_periods(ctx)
+        for p in periods:
+            for c in (p.conditions, p.change_conditions):
+                if c is not None:
+                    ws += list(getattr(c, "wind_shear", []) or [])
+    if ws:
+        out.append("windshear " + ", ".join(sorted(set(ws))))
+    return out
 
 
 def _envelope_xw(env: dict, tw: float, rid: str = "FCOM") -> float:
@@ -609,6 +688,7 @@ def check_wind(ctx: AirportContext) -> CheckResult:
                              "tailwind (worst crosswind and worst tailwind combined - conservative).")
     statuses: list[Status] = []
     ok_runways: list[str] = []
+    fo_exceeded: list[str] = []
     r.details.append(f"Crosswind limit {limit:.0f} kt ({src}); gusts "
                      f"{'included' if include_gusts else 'disregarded (OM-A 10.1.7.4 destination)'}; tailwind "
                      + (f"limit {tw_base:.0f} kt ({tw_src})" if tw_base is not None
@@ -732,6 +812,18 @@ def check_wind(ctx: AirportContext) -> CheckResult:
             txt += " (reported runway condition - verify the RWYCC at the time of use)"
         if xw_ok and tw_ok is not False:
             ok_runways.append(rw.designator)
+            # F/O column (advice only): short / narrow runways are CM1 PF anyway (10.3.18.3.4.5)
+            narrow = rw.width_m is not None and rw.width_m < pn("narrow_below_m", 45)
+            short = rw.length_m is not None and rw.length_m < short_m
+            if not (narrow or short):
+                fo_cc = str(rep["rwycc"]) if reported_used else rwycc
+                known, fo_lim = _fo_limit(ctx, fo_cc)
+                xw_all = max(worst["APPLICABLE"][0], worst["TEMP"][0])
+                if known and fo_lim is None:
+                    fo_exceeded.append(f"RWY {rw.designator} (F/O not authorised at RWYCC {fo_cc})")
+                elif known and xw_all > fo_lim:
+                    fo_exceeded.append(f"RWY {rw.designator} (XW {xw_all:.0f} kt > F/O {fo_lim:.0f} kt, "
+                                       f"RWYCC {fo_cc})")
         if rw.length_m is not None and rw.length_m < short_m and ac.oma_family:
             rs = combine_status([rs, Status.CONDITIONAL])
             txt += (f" (short runway: crosswind table valid for >= {short_m} m - verify; CM1 PF and performance "
@@ -760,6 +852,18 @@ def check_wind(ctx: AirportContext) -> CheckResult:
         r.reasons.append("Reported runway condition used (lower than assumed from the weather): RWYCC "
                          + ", ".join(f"RWY {x}" for x in used_rep) + " - crosswind limits for these codes "
                          "(see details); verify the RWYCC at the time of use.")
+    _snowtam_vs_table(ctx, r, runways)
+    # crew advice from the 10.3.18.3.4.4 remarks - never changes the status (the dispatch limit is the captain's)
+    if fo_exceeded:
+        r.reasons.append("F/O crosswind limit exceeded on " + ", ".join(fo_exceeded) + ": the F/O may not be pilot "
+                         "flying there - also an F/O during IOE (OM-A 10.3.18.3.4.4 F/O column, remark 3).")
+    fo_gust = ctx.rules.param(R_XWIND, "fo_pf_max_gust_kt")
+    if isinstance(fo_gust, (int, float)) and not isinstance(fo_gust, bool):
+        found = _gust_windshear(ctx, winds, float(fo_gust))
+        if found:
+            txt = "; ".join(found)
+            r.reasons.append(f"{txt[0].upper() + txt[1:]} expected: the F/O shall not act as PF (OM-A "
+                             f"10.3.18.3.4.4 remark 6 - windshear or gust above {fo_gust:g} kt).")
     if approx and set(approx) & set(ok_runways) and r.status == Status.VALID:
         r.status = Status.CONDITIONAL
         r.reasons.append(f"Wind components for RWY {', '.join(sorted(set(approx) & set(ok_runways)))} use the runway "
@@ -1632,10 +1736,14 @@ def check_commander(ctx: AirportContext) -> CheckResult:
         r.missing_info.append("Commander experience category.")
     elif inexp:
         statuses.append(Status.VALID)
-        xw = ctx.rules.param(R_INEXP, "max_crosswind_kt")
+        caps = [v for v in (ctx.rules.param(R_INEXP, "max_crosswind_kt"),
+                            ctx.rules.param(R_XWIND, "inexperienced_captain_max_kt"))
+                if isinstance(v, (int, float)) and not isinstance(v, bool)]
+        xw = min(caps) if caps else None
         cat23 = ctx.rules.param(R_INEXP, "cat23_allowed", False)
         r.reasons.append("INEXPERIENCED captain (OM-A 6.1.4): increased minima applied in the weather check"
-                         + (f", crosswind limited to {xw} kt" if xw is not None else "")
+                         + (f", crosswind limited to {xw:g} kt in the wind check (OM-A 10.3.18.3.4.4 remark 4)"
+                            if xw is not None else "")
                          + ("" if cat23 else ", CAT II/III not authorised") + " (OM-A 10.1.5.2.10).")
     else:
         statuses.append(Status.VALID)

@@ -2,6 +2,8 @@
 
 Draws the hourly model forecast (line), the METAR temperature (dot), the TAF max / min (triangles), the landing time
 (vertical line, OAT label) and the tankering limits of the OM-A rule (dashed lines). Display only.
+Mouse over the chart: the model temperature at that time (operator 2026-12-25), straight line between the hourly
+forecast values, as the line is drawn.
 """
 
 from __future__ import annotations
@@ -21,10 +23,41 @@ class TempTimeline(QWidget):
         super().__init__(parent)
         self.setMinimumHeight(190)
         self.result = None
+        self.hover_x: Optional[float] = None
+        self._geo = None            # (area, t0, t1) of the last paint, for the mouse
+        self.setMouseTracking(True)
 
     def set_result(self, result) -> None:
         self.result = result
         self.update()
+
+    def mouseMoveEvent(self, e):  # noqa: N802
+        self.hover_x = e.position().x()
+        self.update()
+
+    def leaveEvent(self, _e):  # noqa: N802
+        self.hover_x = None
+        self.update()
+
+    def value_at(self, t: datetime) -> Optional[float]:
+        """Model temperature at t: between two hourly values on the straight line; None outside the forecast."""
+        s = sorted(self.result.series) if self.result is not None else []
+        for (ta, va), (tb, vb) in zip(s, s[1:]):
+            if ta <= t <= tb:
+                f = (t - ta).total_seconds() / max(1.0, (tb - ta).total_seconds())
+                return va + (vb - va) * f
+        return s[0][1] if len(s) == 1 and s[0][0] == t else None
+
+    def hover_text(self) -> Optional[str]:
+        """'0915Z  7.4 °C (model)' under the mouse, None when the mouse is not over the chart."""
+        if self.hover_x is None or self._geo is None:
+            return None
+        area, t0, t1 = self._geo
+        if not area.left() <= self.hover_x <= area.right():
+            return None
+        t = t0 + (t1 - t0) * ((self.hover_x - area.left()) / area.width())
+        v = self.value_at(t)
+        return f"{t:%H%MZ}  " + (f"{v:.1f} °C (model)" if v is not None else "no forecast")
 
     def _span(self) -> Optional[tuple[datetime, datetime]]:
         r = self.result
@@ -71,6 +104,7 @@ class TempTimeline(QWidget):
 
         def y(v):
             return area.bottom() - area.height() * (v - vmin) / (vmax - vmin)
+        self._geo = (area, t0, t1)
         f = QFont(self.font())
         f.setPointSizeF(max(7.0, f.pointSizeF() - 1))
         p.setFont(f)
@@ -145,4 +179,26 @@ class TempTimeline(QWidget):
             box = QRectF(lx - 176 if right else lx + 6, area.top() + 2, 170, 16)
             p.drawText(box, (Qt.AlignmentFlag.AlignRight if right else Qt.AlignmentFlag.AlignLeft)
                        | Qt.AlignmentFlag.AlignVCenter, label)
+        # mouse: the temperature at that time
+        tip = self.hover_text()
+        if tip:
+            hx = self.hover_x
+            t = t0 + (t1 - t0) * ((hx - area.left()) / area.width())
+            v = self.value_at(t)
+            p.setPen(QPen(muted, 1, Qt.PenStyle.DashLine))
+            p.drawLine(QPointF(hx, area.top()), QPointF(hx, area.bottom()))
+            if v is not None:
+                p.setPen(QPen(QColor(pal("accent")), 2))
+                p.setBrush(QColor(pal("panel")))
+                p.drawEllipse(QPointF(hx, y(v)), 4.5, 4.5)
+            w = p.fontMetrics().horizontalAdvance(tip) + 16
+            bx = hx + 10 if hx + 10 + w <= area.right() else hx - 10 - w
+            by = (y(v) if v is not None else area.center().y()) - 30
+            by = min(max(by, area.top() + 20), area.bottom() - 24)
+            rect = QRectF(bx, by, w, 22)
+            p.setPen(QPen(border, 1))
+            p.setBrush(QColor(pal("panel")))
+            p.drawRoundedRect(rect, 5, 5)
+            p.setPen(text)
+            p.drawText(rect, Qt.AlignmentFlag.AlignCenter, tip)
         p.end()

@@ -909,6 +909,64 @@ See git history and `docs/ARCHITECTURE.md`.
   forecasts (1 SM = 1609 m, 1/2 SM = 805 m). Without the rule (older pack) the OM-A calculation is unchanged. **The
   operator must export a new OM-A rules pack for the work computers.**
   EDTO alternates in the USA / Canada (operator 2026-12-16): EDTO increment first, then the sheet's alternate increments ON TOP (report: separate 'EDTO increment' line, then 'USA / Canada sheet on top'); blank country at an EDTO alternate = UNKNOWN. At every alternate the forecast wind no longer removes a runway from the planning minima (a runway unusable only because of the wind still counts as a precision approach / NAVAID, operator 2026-12-16, Q51 (h)); only when no approach runway suits the wind is the airport still not usable. OM-A 10.1.5.2.4 removed completely (operator 2026-12-16, Q52): CAT I = chart minima in every country (USA / Canada: sheet floor); a NOTAM outage on a CAT I approach is a review item, no penalty.
+- **Import EDTO page (operator 2026-12-24).** Step 3 button 'Import EDTO page...' (PDF / text, or a whole package):
+  `parsers/edto_page.py` reads the flight package's 'CRITICAL FUEL SCENARIO' block - rule 'APPL RULE ETOPS 60/180'
+  (180 -> EDTO 180, 120 -> EDTO 120, other -> dispatcher chooses), each ALTN line's airport and WX window (added, or
+  the window replaced when the airport is listed - operator 2026-12-24; other airports stay). The critical point line
+  and the GCD / FL / wind / temp / RF/SRP / MINF / TME columns and RMK are shown as information under the table
+  (saved with the flight); nothing is calculated from them. Unreadable lines are reported, never guessed. The
+  operator's sample stays in `data/flight_packages/` (not committed); tests use a fictional page.
+- **Flight package import + Flight Summary (operator 2026-12-24).** Teal 'Import flight package' button under 'New flight' in the Flights panel (folder)
+  or drag-and-drop of the package files / folder onto the page. `parsers/flight_package.py` (pure) reads every file of
+  the planning system's package ('<KIND>_<flight>_<date>_(<print time>).PDF', kind from the name, else from the text):
+  OFP (header, fuel, masses, MEL, remarks), AFP (ATC plan -> flight, STD/STA from DOF + EET, alternates; FIR entry
+  times), ETOP / OFP EDTO table (newest file wins -> step 3), MET (airport METAR/TAF -> TAF box; SIGMET/AIRMET per FIR
+  with phenomenon, levels, validity, timing vs the FIR entry time; identical copies shown once), NOTAM briefing (NOTAM
+  box incl. SNOWTAMs; closures / aids out of service at the flight's airports and en-route NOTAMs naming an airway or
+  point of the route, in force STD-1h..STA+3h), WIND (descent + en-route winds, strongest wind / lowest temp), TRACK
+  (NAT tracks), MSG (dispatcher's message), SIG / GRAPH (charts shown as pictures with 'Open PDF'; nothing read from
+  them; duplicates by size shown once). The package does not give the captain category or the dispatcher: a dialog
+  asks both, then the flight is calculated (TAFs refreshed as usual). 'Flight Summary' window tabs: Overview, Message,
+  Weather (highlights as written: gusts, WS, lowest vis / ceiling, weather codes), SIGWX, Winds, Wind / route charts,
+  Closures, NAT tracks. The package path is saved with the flight (summary re-read on reopen). Briefing fixes:
+  labelled item headers ('A/D LLBG ...', 'SNOWTAM BIKF ...') are read, SNOWTAMs converted, a company item ends the
+  previous NOTAM; the briefing's General Information company notices are never shown. No mailbox reading / no
+  network (operator 2026-12-24: drag-and-drop or a folder; a watched folder is the agreed next step, not built).
+  Packages stay in `data/flight_packages/` (company data, not committed); tests use a fictional package.
+- **Flight packages folder + Archive (operator 2026-12-24).** `data/package_inbox.py`: ClearToGo looks at the
+  packages folder (Settings > 'Flight packages (automatic import)': folder, on/off, 'Look now'; default
+  `<data folder>/flight_packages`) at start and every minute. Each package (a sub-folder per flight, or loose files
+  grouped by '<flight>_<date>' from their names) becomes a saved flight 'New package' (flight, route, STD / STA only;
+  files changed in the last 20 s wait). It is NOT calculated automatically: opening it fills the flight from the
+  package into the same saved flight, asks the captain category + dispatcher, then calculates. Newer files for a
+  flight not yet opened refresh it; for a flight already worked on they mark it 'Package updated' and opening it
+  offers a re-import (captain / dispatcher kept). A package imported by hand gets the same key (no double import).
+  Packages of flights already past the archive time are not imported. Packages are read in a background thread
+  (about 6 s each), saved on the UI thread. Flights move to an 'Archive' list once their STA has passed - never a future flight (operator 2026-12-24;
+  `is_archived`; no STA = active; a package's STA = the OFP's scheduled STA, else STD + EET). By hand: right-click
+  'Move to archive' / 'Move back to active' (Home: buttons) - archiving by hand is refused before the STA; 'back to
+  active' always wins; the choice survives re-saves. Refresh also adds packages already landed (to the Archive, with
+  a message); the automatic look skips them - Dispatch
+  Flow flights list (Active / Archive switch, active sorted by STD) and Home 'Recent flights' (Active flights /
+  Archive tabs). Home has an 'Import flight package' tile; the import button has its own teal colour (palette
+  'import'). Refresh buttons (⟳ next to Active / Archive, and on Home 'Recent flights'): look now, reading
+  packages unchanged for 3 s (automatic look: 20 s). Files are only read; no network, no mailbox. Tests never look
+  at the real folder (conftest).
+- **OM-A 10.3.18.3.4.4 Wind & Runway Limitations - remarks (operator 2026-12-22, register Q55).** The captain table
+  was already applied; added to rule OMA-10.3.18.3.4.4-01: the F/O column (`fo`; A320 25/20/10, A330 25/25/10, RWYCC
+  3 and below not authorised) -> wind-check note 'F/O crosswind limit exceeded on RWY ...: the F/O may not be pilot
+  flying' (also an F/O during IOE, remark 3; not on short / narrow runways where CM1 is PF anyway); remark 4
+  inexperienced captain max 25 kt (`inexperienced_captain_max_kt`; the lower of it and 10.1.5.2.10 is the cap, shown
+  in the wind details and the commander check); remark 6 F/O not PF when windshear (WS groups) or a gust above 10 kt
+  is expected (`fo_pf_max_gust_kt`). The F/O notes are advice: the dispatch status uses the captain's limits. Older
+  packs without the new keys: no F/O notes, cap from 10.1.5.2.10 only. **New OM-A rules pack needed.**
+  Q55 answered 2026-12-22: any gust above 10 kt (not the spread); A330 RWYCC 0 = not authorised (captain and F/O).
+  *SNOWTAM vs the OM-A table* (operator 2026-12-22): the table's 'runway surface condition' column is in the rule
+  (`surface_conditions`, rows: condition; depth above; depth up to; OAT above; OAT at or below; RWYCC - Setup Builder
+  'rows' field). `engine/runway_condition.py` compares each SNOWTAM third (condition + depth, METAR OAT for compacted
+  snow) with it: when the table gives a LOWER code, or the condition / depth is not in the table, the wind check says so
+  with the crosswind limit at that code. Advice only (the reported RWYCC is used; status unchanged); unknown depth /
+  OAT -> lowest matching row. Older packs without the rows: no cross-check.
 - **Calculate updates the TAFs first (operator 2026-12-20).** Calculate (header button, 'Calculate now', last
   step) downloads the latest TAF of every flight airport (as 'Generate TAFs', rule OPR-WXN-001) and adds only TAFs
   not already in the box; the newest TAF per airport is used. A failed download: calculated with the box, status
@@ -989,3 +1047,83 @@ See git history and `docs/ARCHITECTURE.md`.
 - **Phase 4 – Suitability:** RWYCC input, performance hooks, alternate ETA from distance/route.
 - **Phase 5 – EDTO & crew.**
 - **Phase 6:** CSV/Excel import, multi-flight sessions, PDF reports, alerts, Windows executable.
+- **Step-down shown in the Calculation tab (operator 2026-12-24, LCLK screenshot).** The destination-alternate table
+  (OMA-10.1.5.4-03, 'step down') was applied by the engine, but when the inexperienced captain's minimum applied the
+  calculation lines hid it ('standard alternate table: no addition'). The step-down now has its own line before the
+  captain line: 'Step-down (alternate table) - CAT I -> non-precision RVR, ceiling at or above MDH: uses the
+  <approach> minima' (CAT II / III -> CAT I RVR). Display only; the minima are unchanged.
+- **HTTPS certificates checked by Windows (2026-12-24, operator screenshot 'CERTIFICATE_VERIFY_FAILED' on the
+  temperature download).** MET Norway (api.met.no) uses a HARICA root that Windows fetches only on demand; Python's
+  own check knew only the roots already on the PC. All downloads now open through `online/https.py`
+  (`truststore`: Windows verifies, as Edge / Chrome; also accepts a company's TLS-inspection certificate). The check
+  is never switched off. New dependency `truststore` (requirements.txt / pyproject).
+- **Redesign 'Today's flights' + flight screen (operator 2026-12-24, mockups approved).**
+  - Rail: five entries - Flights, Map, Weather, Reference, Settings. Every page keeps its name (`navigate()`); the
+    databases, OM-A Library, rules, NOTAM Analysis, EDTO Assessment, Flight Assessment (classic) and Assessment
+    History open from the new Reference page (`ui/pages/reference.py`, '‹ Reference' back link), which also holds
+    'rules waiting' and 'information required' (moved from Home). The disclaimer and UTC clock are on the status
+    line; the top bar appears only for the rule-base warning.
+  - Home = flights board (`ui/pages/dashboard.py`): Upcoming / Airborne / Archive (archive = STA passed, as before),
+    columns STD, flight, route, aircraft, captain ('Choose…' in amber for new packages), status chip, first thing to
+    resolve, departs / lands in; preview card with the to-resolve list and a small timeline; one notice bar for new /
+    updated packages and flights added to the archive (`MainWindow.notify`, replaces the refresh popup).
+  - Flight status and 'to resolve' list: `engine/flight_todo.py` (pure) from the calculated airport rows - worst
+    status (INVALID > UNKNOWN > CONDITIONAL > VALID) shown as NO-GO / NOT CONFIRMED / CHECK / GO; saved with the
+    flight (`verdict`, `todo`, `windows`). Fuel tankering is listed as ADVICE and never changes the verdict.
+  - Flight screen (Dispatch Flow): '‹ Today's flights'; Edit flight / Re-check / NAT tracks / More (TAF / NOTAM,
+    Flight Summary window, Timeline window, What would make it valid) / Calculate. Verdict headline = worst airport
+    result (the EDTO verdict next to it), one card per item to resolve with 'Show on timeline' and its next step
+    (Find replacement / Review NOTAMs / Show details). The airport timeline of the Timeline window is now always on
+    the page (`ui/flight_timeline.py`: role + required minima per airport, NOW / STD / STA lines, click = airport);
+    Table view kept. The flight package summary is a 'Flight package' tab (`FlightSummaryView`). The saved flights
+    list beside the flight is replaced by the board.
+  - TAF tab and report: the TAF group whose period fails the check in the window is marked red with the required
+    value ('× fails: needs 1500 m / 700 ft'), from the weather check's own period results (`flags['taf_timeline']`).
+  - Tests: `tests/test_flight_todo.py`; board / navigation tests updated to the new layout.
+  - Follow-up (operator 2026-12-24):
+    - Timeline: back to the previous route timeline on the page ('not very understandable'); the airport timeline
+      (`flight_timeline.py`) is kept in code but hidden.
+    - NOTAMs tab: CAUTION only for runway closure, TORA / TODA / ASDA / LDA change, aerodrome closure, curfew /
+      operating hours, ILS / LOC / GP outage (`notam_view.CAUTION`), then the NOTAMs used in the minima; every other
+      NOTAM is counted and named by ID with 'Show all NOTAMs' (full list, inactive ones marked). Display only - the
+      checks, results and the 'NOTAMs to review' item are unchanged (SYS-002). The report keeps every NOTAM.
+    - Flight package sub-tabs drawn as underlined text (`SubTabs`), so they differ from the boxed main tabs; the
+      'Flight package' tab appears as soon as a package is imported.
+    - Map: the real route from the OFP route log (`flight_package.ofp_route`: each point with its printed position,
+      departure to destination, oceanic '6310N' shown as 63N010W). Saved with the flight (`ofp_route`) and drawn
+      instead of the airways when the plan's departure / destination match - no navigation database needed.
+    - Map, second pass: flights saved before the route was kept read it from their package OFP when opened; a flight
+      plan drawn on the Map on its own finds its package in the packages folder (`package_inbox.ofp_route_for`,
+      matched on the OFP's own flight number / departure / destination - file names carry e.g. XY01231).
+    - CAUTION NOTAMs stay on the result ('keep it on the result'): named first on the airport's to-resolve item, or a
+      CAUTION item for an airport that is GO (`flight_todo.caution_notams`). Information only - the verdict is
+      unchanged; NOTAMs without an automatic check still raise CHECK (SYS-002).
+    - NO-GO / NOT CONFIRMED (operator 2026-12-25 'show me the items why it is NO-GO'): under the verdict only the
+      airports that cause it (`flight_todo.split_by_verdict`); the CHECK / CAUTION / advice items fold under
+      'Also: N airport(s) to check, ...' (one click, never dropped - SYS-002). On a NOT SUITABLE item the reason comes
+      first, the CAUTION NOTAMs after it. A CHECK flight still lists everything.
+    - To-resolve text tidied (operator 2026-12-25 'a complete mess'): weather reasons in a few words + the TAF group
+      (`flight_todo.tidy`; the full text stays in Checks / report); CAUTION NOTAMs on their own line, short, cut at a
+      briefing footer that ran on into the NOTAM text.
+    - FIX: statute-mile increments are added in statute miles (`minima._vsum`): USA one / two facilities, CAT II/III
+      sheet rows and the Canada fallback added 805 + 805 m = 1610 m, so a 1 SM (1609 m) forecast failed by 1 m
+      (KPHL, destination alternate). Metre values are added unchanged.
+    - Verdict = only what stops the dispatch (operator 2026-12-25, mockup option A): the box shows the NOT SUITABLE /
+      NO DATA airports (closures in force during the window in red under the reason); every other airport is one
+      thin line in 'To review before dispatch' (`flight_todo.review_list`: tags, NOTAM count, CAUTION count, a
+      'Reviewed' tick = the existing 'Checked' acknowledgement of all its open items; NOT SUITABLE reasons can
+      never be ticked). A CHECK flight shows only the amber line + the checklist. Closures: an airport is NOT
+      SUITABLE only when no usable runway / approach is left (existing engine); otherwise CAUTION tag.
+    - Temperature chart: the mouse shows the model temperature at that time (straight line between hourly values).
+    - Header toolbar = option A 'segmented toolbar' (operator 2026-12-25): Edit flight / Re-check / NAT tracks / More in
+      one bar with drawn icons, Calculate (play icon) on its own; the NAT answer colours that segment's text + icon.
+    - Ceiling tile: when the planning minimum has no ceiling (precision approach at the destination outside
+      USA / Canada, OMA-10.1.5.4-02) the tile shows the forecast ceiling against the DH / MDH of the approach used
+      (`route_board.landing_height`: landing minimum after the company minimum / NOTAM steps, DH or MDH as printed).
+      Display only - the weather check and result follow the OM-A rule as before (Q57, operator 2026-12-24: BKN / OVC
+      below the DH / MDH counts only for a non-precision approach; a precision DH tile below it reads 'no effect'). A TAF without a BKN / OVC layer
+      reads 'no BKN/OVC'; the ladder says 'no ceiling' instead of '-'.
+    - Board preview: 'WEATHER WINDOWS (UTC)' with a one-line explanation, role, window times and the result in words
+      per airport, dashed STD / STA lines.
+    - Tests: CAUTION categories (`test_notam.py`), route log + packages-folder lookup (`test_flight_package.py`),
+      Map (`test_fpl_route.py`), CAUTION on the result (`test_flight_todo.py`), NOTAM view tests updated.

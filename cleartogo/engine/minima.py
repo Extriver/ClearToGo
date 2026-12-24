@@ -600,8 +600,8 @@ def _usa_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
             continue
         h, v, first = st
         res.options.append(_inexperienced_alt(ctx, MinimaOption(
-            h + ca1, v + va1, f"{ap.label}: {first}one facility{tag} {h}+{ca1} ft / {v}+{va1} m = {h + ca1} ft / "
-            f"{v + va1} m", [ap.label], vis_kind="VIS"), res))
+            h + ca1, _vsum(v, va1), f"{ap.label}: {first}one facility{tag} {h}+{ca1} ft / {v}+{va1} m = {h + ca1} ft / "
+            f"{_vsum(v, va1)} m", [ap.label], vis_kind="VIS"), res))
     ca2, va2 = (need(R_USA, two, "ceiling_add_ft", 200, "two_facilities"),
                 need(R_USA, two, "vis_add_m", 800, "two_facilities"))
     if _sheet_add(alt.get("two_navaids")):  # USA sheet: add 200 ft & 1/2 SM to the HIGHER minima
@@ -616,8 +616,8 @@ def _usa_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
         h, v = max(sa[0], sb[0]), max(sa[1], sb[1])
         first = "EDTO minima of each approach; then USA " if edto else ""
         res.options.append(_inexperienced_alt(ctx, MinimaOption(
-            h + ca2, v + va2, f"{a.label} + {b.label}: {first}two facilities{tag}, higher {h} ft / {v} m +{ca2} ft / "
-            f"+{va2} m = {h + ca2} ft / {v + va2} m", [a.label, b.label], vis_kind="VIS"), res))
+            h + ca2, _vsum(v, va2), f"{a.label} + {b.label}: {first}two facilities{tag}, higher {h} ft / {v} m +{ca2} ft / "
+            f"+{va2} m = {h + ca2} ft / {_vsum(v, va2)} m", [a.label, b.label], vis_kind="VIS"), res))
     if cat23 and (_sheet_add(alt.get("cat2")) or _sheet_add(alt.get("cat3"))):
         # USA operator sheet: CAT II - add 300 ft & 3/4 SM, CAT III - add 200 ft & 1/2 SM to the approach minimum
         # (operator 2026-12-16: added on top; at an EDTO alternate on top of the EDTO minima)
@@ -633,8 +633,8 @@ def _usa_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
                         continue
                     h, v, first = st
                 res.options.append(_inexperienced_alt(ctx, MinimaOption(
-                    h + add[0], v + add[1], f"{ap.label}: {first}usable {cat} ILS (USA sheet) {h}+{add[0]} ft / "
-                    f"{v}+{add[1]} m = {h + add[0]} ft / {v + add[1]} m", [ap.label], vis_kind="VIS"), res))
+                    h + add[0], _vsum(v, add[1]), f"{ap.label}: {first}usable {cat} ILS (USA sheet) {h}+{add[0]} ft / "
+                    f"{v}+{add[1]} m = {h + add[0]} ft / {_vsum(v, add[1])} m", [ap.label], vis_kind="VIS"), res))
     elif cat23:
         for cat, row, dflt in (("CAT II", c2, (300, 1200, 1200)), ("CAT III", c3, (200, 800, 550))):
             c, v, rv = (need(R_USA, row, "ceiling_ft", dflt[0], cat), need(R_USA, row, "vis_m", dflt[1], cat),
@@ -756,9 +756,9 @@ def _canada_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
             # chart printed in statute miles and the table adds statute miles: add in SM, convert once - two rounded
             # halves (805 + 805 m) would require 1610 m for 1 SM = 1609 m (audit 2026-11-20)
             add_sm = row.get("add_sm") or round(row["add_m"] / M_PER_SM * 16) / 16
-            vis = max(row["base_vis_m"], to_metres(sm + add_sm, "SM") or v + row["add_m"])
+            vis = max(row["base_vis_m"], to_metres(sm + add_sm, "SM") or _vsum(v, row["add_m"]))
         else:
-            vis = max(row["base_vis_m"], v + row["add_m"])
+            vis = max(row["base_vis_m"], _vsum(v, row["add_m"]))
         names = " + ".join(ap.label for ap in aps)
         res.options.append(_inexperienced_alt(ctx, MinimaOption(
             c, vis, f"{names}: {first}Canada {label}: greater of {row['base_ceiling_ft']} ft / {row['base_vis_m']} m "
@@ -802,6 +802,20 @@ def _canada_alternate(ctx: AirportContext, edto: bool = False) -> MinimaResult:
             h, v, sm, first = st
             build(p("npa_only"), h, v, sm, "non-precision only", [ap], first)
     return res
+
+
+def _exact_sm(m: int) -> Optional[float]:
+    """The statute-mile value (1/16 steps) whose conversion is exactly m metres, else None (805 -> 0.5)."""
+    x = round(m / M_PER_SM * 16) / 16
+    return x if x > 0 and to_metres(x, "SM") == m else None
+
+
+def _vsum(v: int, add: int) -> int:
+    """Visibility + increment. When both are statute-mile values (chart '1/2 SM' + sheet '1/2 SM') they are added
+    in SM and converted once: 805 + 805 m would require 1610 m for 1 SM = 1609 m (audit 2026-11-20; KPHL
+    2026-12-25 failed a 1 SM forecast by 1 m). Metre values (OM-A 800 / 1500 m ...) are added as they are."""
+    a, b = _exact_sm(v), _exact_sm(add)
+    return to_metres(a + b, "SM") if a is not None and b is not None else v + add
 
 
 def _published_sm(ap: Approach) -> Optional[float]:

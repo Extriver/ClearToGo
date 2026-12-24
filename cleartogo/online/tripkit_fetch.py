@@ -74,7 +74,8 @@ def _default_get(url: str, timeout: float) -> bytes:
     if not url.lower().startswith("https://"):
         raise urllib.error.URLError("the trip kit server gave an address that is not https - not downloaded")
     req = urllib.request.Request(url, headers={"User-Agent": USER_AGENT})
-    with urllib.request.urlopen(req, timeout=timeout) as r:
+    from .https import urlopen
+    with urlopen(req, timeout) as r:
         data = r.read(MAX_BYTES + 1)
     if len(data) > MAX_BYTES:
         raise urllib.error.URLError("the trip kit download is too large")

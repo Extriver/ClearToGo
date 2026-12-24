@@ -292,20 +292,59 @@ def oma_rules() -> list[Rule]:
              "Captain limits. A320 (T/O & LDG): RWYCC 6 dry 38 kt, 5 good 38, 4 good-medium 29, 3 medium 25, "
              "2 medium-poor 20, 1 poor 10, 0 not authorised. A330: take-off 32/32/27/20/20/10, landing "
              "45/45/27/20/20/10 kt (RWYCC 6..1). Table valid for runway width >= 45 m and length >= 2000 m "
-             "(otherwise 10.3.18.3.4.5). Use the lowest RWYCC reported. F/O limits are lower (not used here). "
-             "Tailwind: aircraft limitation per OM Part B.",
+             "(otherwise 10.3.18.3.4.5). Use the lowest RWYCC reported (remark 1). F/O column: A320 T/O & LDG "
+             "25/20/10 kt (RWYCC 6/5/4), RWYCC 3 and below not authorised; A330 T/O and LDG 25/25/10 kt, RWYCC 3 "
+             "and below not authorised. F/O during IOE: F/O limits (remark 3). Inexperienced captain: maximum "
+             "crosswind 25 kt (remark 4). F/O shall not act as PF whenever windshear or a gust value greater than "
+             "10 kt is expected (remark 6). Tailwind: aircraft limitation per OM Part B (remark 7).",
              Src.OMA, "Wind", chapter="10.3 Flight Procedures", section="10.3.18.3.4.4", **CH10,
              aircraft_types=["A320", "A330"], logic_ref="check_wind",
              parameters={
                  "A320": {"takeoff": {"6": 38, "5": 38, "4": 29, "3": 25, "2": 20, "1": 10, "0": None},
                           "landing": {"6": 38, "5": 38, "4": 29, "3": 25, "2": 20, "1": 10, "0": None}},
-                 "A330": {"takeoff": {"6": 32, "5": 32, "4": 27, "3": 20, "2": 20, "1": 10},
-                          "landing": {"6": 45, "5": 45, "4": 27, "3": 20, "2": 20, "1": 10}},
+                 "A330": {"takeoff": {"6": 32, "5": 32, "4": 27, "3": 20, "2": 20, "1": 10, "0": None},
+                          "landing": {"6": 45, "5": 45, "4": 27, "3": 20, "2": 20, "1": 10, "0": None}},
                  "table_min_width_m": 45, "table_min_length_m": 2000,
+                 # F/O column (None = not authorised); advice only - the dispatch limit is the captain's
+                 "fo": {"A320": {"takeoff": {"6": 25, "5": 20, "4": 10, "3": None, "2": None, "1": None, "0": None},
+                                 "landing": {"6": 25, "5": 20, "4": 10, "3": None, "2": None, "1": None, "0": None}},
+                        "A330": {"takeoff": {"6": 25, "5": 25, "4": 10, "3": None, "2": None, "1": None, "0": None},
+                                 "landing": {"6": 25, "5": 25, "4": 10, "3": None, "2": None, "1": None, "0": None}}},
+                 "inexperienced_captain_max_kt": 25,
+                 "fo_pf_max_gust_kt": 10,
+                 # 'Runway surface condition' column -> RWYCC (same in the A320 and A330 tables; RWYCC 0 rows from
+                 # the A320 table, Q55). Columns: condition; depth above (mm); depth up to (mm); OAT above (C);
+                 # OAT at or below (C); RWYCC. Empty = no condition. Used to cross-check SNOWTAMs (advice only).
+                 "surface_conditions": [
+                     ["DRY", "", "", "", "", "6"],
+                     ["DAMP", "", "", "", "", "5"],
+                     ["WET", "", "3", "", "", "5"],
+                     ["SLUSH", "", "3", "", "", "5"],
+                     ["DRY SNOW", "", "3", "", "", "5"],
+                     ["WET SNOW", "", "3", "", "", "5"],
+                     ["FROST", "", "", "", "", "5"],
+                     ["COMPACTED SNOW", "", "", "", "-15", "4"],
+                     ["DRY SNOW", "3", "100", "", "", "3"],
+                     ["WET SNOW", "3", "30", "", "", "3"],
+                     ["COMPACTED SNOW", "", "", "-15", "", "3"],
+                     ["DRY SNOW ON TOP OF COMPACTED SNOW", "", "", "", "", "3"],
+                     ["WET SNOW ON TOP OF COMPACTED SNOW", "", "", "", "", "3"],
+                     ["SLIPPERY WET", "", "", "", "", "3"],
+                     ["STANDING WATER", "3", "13", "", "", "2"],
+                     ["SLUSH", "3", "13", "", "", "2"],
+                     ["ICE", "", "", "", "", "1"],
+                     ["WET ICE", "", "", "", "", "0"],
+                     ["WATER ON TOP OF COMPACTED SNOW", "", "", "", "", "0"],
+                     ["DRY SNOW ON TOP OF ICE", "", "", "", "", "0"],
+                     ["WET SNOW ON TOP OF ICE", "", "", "", "", "0"],
+                 ],
              },
              verification_status=V.DRAFT, severity=Sev.CRITICAL,
-             notes="PDF p.613-616 (OM-A 10-325..328). Tables are images - read from rendered pages. Tailwind: see "
-                   "OMA-10.3.18.3.4.4-02."),
+             notes="PDF p.613-616 (OM-A 10-325..328). Tables are images - read from rendered pages (re-read "
+                   "2026-12-22, F/O columns added). Remarks p.614 (A320) / p.615-616 (A330). The inexperienced "
+                   "captain cap is the lower of remark 4 and OMA-10.1.5.2.10-01 max_crosswind_kt (both 25 kt). "
+                   "Remark 6 'gust value greater than 10 knots': read conservatively as any forecast/reported gust "
+                   "above 10 kt (Q55, confirmed 2026-12-22). The A330 table has no RWYCC 0 row: not authorised, as for the A320 (Q55, operator 2026-12-22). Tailwind: see OMA-10.3.18.3.4.4-02."),
 
         Rule("OMA-10.3.18.3.4.4-02", "Tailwind limitation",
              "Take-off and landing tailwind is according to the aircraft limitation (OM-A refers to OM Part B, "

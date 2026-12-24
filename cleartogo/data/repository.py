@@ -181,6 +181,16 @@ def _apply_rule_dict(row: RuleRow, d: dict[str, Any]) -> None:
 # --------------------------------------------------------------------------- repository
 
 
+
+def _state_time(s) -> Optional[datetime]:
+    """A time saved in a flight's state (ISO text) -> aware datetime, or None."""
+    if not s:
+        return None
+    try:
+        return _aware(datetime.fromisoformat(str(s)))
+    except ValueError:
+        return None
+
 class Repository:
     def __init__(self, db: Database):
         self.db = db
@@ -433,6 +443,9 @@ class Repository:
                 row = FlowFlightRow(created_at=_now())
                 s.add(row)
             row.updated_at = _now()
+            state = dict(state)
+            if "archived" not in state and "archived" in (row.state or {}):
+                state["archived"] = row.state["archived"]   # the dispatcher's archive choice survives a re-save
             row.flight_number = (state.get("flight_no") or "")[:12]
             row.route = f"{state.get('dep', '')}-{state.get('dest', '')}"[:40]
             row.std = datetime.fromisoformat(state["std"]) if state.get("std") else None
@@ -446,7 +459,36 @@ class Repository:
             rows = s.scalars(select(FlowFlightRow).order_by(FlowFlightRow.updated_at.desc()).limit(limit)).all()
             return [{"id": r.id, "created_at": _aware(r.created_at), "updated_at": _aware(r.updated_at),
                      "flight_number": r.flight_number, "route": r.route, "std": _aware(r.std),
-                     "result": dict(r.result or {})} for r in rows]
+                     "result": dict(r.result or {}), "archived": (r.state or {}).get("archived"),
+                     "sta": _state_time((r.state or {}).get("sta")),
+                     "aircraft": (r.state or {}).get("aircraft", ""), "reg": (r.state or {}).get("reg", ""),
+                     "captain": (r.state or {}).get("captain", "")} for r in rows]
+
+    def flow_packages(self) -> dict[str, dict[str, Any]]:
+        """Saved flights that came from a flight package folder: package key -> id, file time, pending, state."""
+        out: dict[str, dict[str, Any]] = {}
+        with self.db.session() as s:
+            for r in s.scalars(select(FlowFlightRow).order_by(FlowFlightRow.id)).all():
+                st = r.state or {}
+                if st.get("package_key"):
+                    out[st["package_key"]] = {"id": r.id, "mtime": st.get("package_mtime") or 0,
+                                              "pending": bool(st.get("package_pending")), "state": dict(st),
+                                              "result": dict(r.result or {})}
+        return out
+
+    def set_flow_archived(self, flow_id: int, archived: Optional[bool]) -> None:
+        """Move a saved flight to the archive (True), back to the active list (False), or let its STD decide (None).
+        The flight's saved time is not changed."""
+        with self.db.session() as s:
+            r = s.get(FlowFlightRow, flow_id)
+            if r is None:
+                return
+            st = dict(r.state or {})
+            if archived is None:
+                st.pop("archived", None)
+            else:
+                st["archived"] = bool(archived)
+            r.state = st
 
     def get_flow(self, flow_id: int) -> Optional[dict[str, Any]]:
         with self.db.session() as s:

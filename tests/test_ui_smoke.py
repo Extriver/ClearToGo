@@ -41,8 +41,10 @@ def test_main_workflow(qapp, tmp_path):
 
     win.navigate("Dashboard")
     dash = win.page("Dashboard")
-    assert dash.recent.rowCount() == 1
-    assert dash.attention.count() > 0 and dash.attention.itemWidget(dash.attention.item(0)) is not None
+    assert dash.flows.rowCount() == 0 and not dash.empty_lbl.isHidden()  # no saved Dispatch Flow flight
+    win.navigate("Reference")  # rules waiting / information required moved here (redesign 2026-12-24)
+    ref = win.page("Reference")
+    assert ref.required.count() > 0 and "pending OM-A content" in ref.rules_lbl.text()
 
     win.navigate("Assessment History")
     hist = win.page("Assessment History")
@@ -336,3 +338,58 @@ def test_installed_taskbar_id_matches_the_installer_shortcut(monkeypatch, tmp_pa
     assert values[5] == f"velopack.{pack_id}"
     assert values[2] == f'"{tmp_path / "ClearToGo" / "ClearToGo.exe"}"'  # pinned: starts through the launcher
     assert values[3] == f"{current / 'ClearToGo.exe'},0"
+
+
+def test_ceiling_tile_shows_the_dh_when_the_planning_minimum_has_no_ceiling(qapp):
+    """Operator 2026-12-24: precision approach at a destination outside USA / Canada (planning minimum RVR / VIS
+    only, OMA-10.1.5.4-02) - the ceiling tile shows the DH / MDH of the approach, never 'no ceiling'."""
+    from types import SimpleNamespace
+    from cleartogo.core.enums import Status
+    from cleartogo.ui.route_board import gauges_for, landing_height
+    calc = [{"approach": "ILS RWY 12 (CAT C)", "landing": [200, 550],
+             "steps": [{"layer": "PUBLISHED", "text": "ILS RWY 12 (CAT C): DH 200 ft, RVR 550 m"}]}]
+    a = SimpleNamespace(flags={"minima_calc": calc,
+                               "planning_min": {"ceiling_ft": 0, "vis_m": 1500, "approaches": ["ILS RWY 12 (CAT C)"]},
+                               "forecast_worst": {"all": [9999, None]}})
+    row = SimpleNamespace(assessment=a, role="DEST", wx_status=Status.VALID)
+    assert landing_height(a) == (200, "DH")
+    ceiling = gauges_for(row)[0]
+    from PySide6.QtWidgets import QLabel
+    texts = " ".join(w.text() for w in ceiling.findChildren(QLabel))
+    assert ceiling.label == "Ceiling" and ceiling.required == 200 and ceiling.meets is True
+    assert "DH 200 ft" in texts and "no BKN/OVC" in texts and "no ceiling" not in texts
+    a.flags["forecast_worst"] = {"all": [9999, 100]}  # OVC 100 ft below the DH: shown, no effect (Q57)
+    low = gauges_for(row)[0]
+    assert low.meets is None and "no effect (precision approach)" in low.margin and low.tile_status == Status.VALID
+    calc[0]["approach"], calc[0]["steps"][0]["text"] = "VOR RWY 30 (CAT C)", "VOR RWY 30 (CAT C): 600 ft, 2000 m"
+    a.flags["planning_min"]["approaches"] = ["VOR RWY 30 (CAT C)"]
+    assert landing_height(a) == (200, "MDH")
+
+
+def test_temperature_chart_shows_the_temperature_under_the_mouse():
+    from datetime import datetime, timedelta, timezone
+    from types import SimpleNamespace
+    from PySide6.QtCore import QPointF, Qt
+    from PySide6.QtGui import QMouseEvent
+    from PySide6.QtCore import QEvent
+    from PySide6.QtWidgets import QApplication
+    from cleartogo.ui.temp_timeline import TempTimeline
+    QApplication.instance() or QApplication([])
+    t0 = datetime(2026, 12, 25, 0, tzinfo=timezone.utc)
+    res = SimpleNamespace(series=[(t0 + timedelta(hours=h), 15.0 - h) for h in range(13)], points=[],
+                          landing_time=t0 + timedelta(hours=10), limits=(10.0, 5.0), oat_c=5.0)
+    w = TempTimeline()
+    w.resize(800, 220)
+    w.set_result(res)
+    assert w.value_at(t0 + timedelta(hours=2, minutes=30)) == 12.5        # between two hourly values
+    w.grab()                                                               # paint once: the chart geometry
+    area, a, b = w._geo
+    x = area.left() + area.width() * ((t0 + timedelta(hours=4)) - a) / (b - a)
+    ev = QMouseEvent(QEvent.Type.MouseMove, QPointF(x, 100), QPointF(x, 100), Qt.MouseButton.NoButton,
+                     Qt.MouseButton.NoButton, Qt.KeyboardModifier.NoModifier)
+    w.mouseMoveEvent(ev)
+    tip = w.hover_text()
+    assert tip.startswith("04") and "11.0 °C (model)" in tip, tip
+    w.grab()                                                               # draws the readout without error
+    w.leaveEvent(None)
+    assert w.hover_text() is None

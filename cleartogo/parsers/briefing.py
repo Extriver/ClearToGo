@@ -237,6 +237,13 @@ _PB_START = re.compile(r"^[ \t\r\f\v]*AERODROME INFORMATION[ \t\r\f\v]*$", re.M)
 _PB_END = re.compile(r"^\s*(ENROUTE INFORMATION|EN-ROUTE INFORMATION|FIR INFORMATION)\s*$")
 _PB_AD = re.compile(r"^\s*([A-Z]{4}) / [A-Z0-9]{3,4}\s*$")
 _PB_HDR = re.compile(r"^\s*\*?([A-Z]{4})([A-Z]\d{4}/\d{2})\s*\((\d{2} [A-Z]{3} \d{2})\)\s*$")
+# the same header with a label in front (operator package 2026-12-24): 'A/D XXXX   XXXXA0720/26 (09 DEC 26)' is a
+# NOTAM; 'SNOWTAM   XXXX 1286/26 (23 DEC 26)' a SNOWTAM; any other labelled item ('HANDLING AGENT  ABC 00079/08
+# (16 JUL 24)') is company information - it ends the item before it and is not converted.
+_PB_LABELLED = re.compile(r"^\s*(?P<label>\S.*?)\s{2,}\*?(?P<id>[A-Z0-9]{2,5}\s?[A-Z]?\d{4,5}/\d{2})\s*"
+                          r"\((?P<date>\d{2} [A-Z]{3} \d{2})\)\s*$")
+_PB_NOTAM_ID = re.compile(r"^([A-Z]{4})([A-Z]\d{4}/\d{2})$")
+_PB_SNOWTAM_ID = re.compile(r"^([A-Z]{4})\s(\d{1,4})/\d{2}$")
 _PB_VAL = re.compile(r"^\s*\*(\d{2} [A-Z]{3} \d{4} \d{2}:\d{2})\s*-\s*(\d{2} [A-Z]{3} \d{4} \d{2}:\d{2}|PERM)"
                      r"\s*(EST)?\s*\*\s*$")
 # page header repeated on every page of the briefing - it is not NOTAM text and is removed:
@@ -269,6 +276,11 @@ def convert_pilot_briefing(text: str) -> tuple[str, int]:
     out, ad, cur = [], None, None
 
     def flush():
+        if cur and cur["ad"] and cur.get("snowtam"):
+            # GRF lines + remarks as a SNOWTAM block: read by parsers.snowtam, never as a NOTAM
+            body = [b.strip() for b in cur["body"] if b.strip()]
+            out.append(f"(SNOWTAM {cur['snowtam']}\n{cur['ad']}\n" + "\n".join(body) + ")")
+            return
         if cur and cur["ad"]:
             body = [b.rstrip() for b in cur["body"]]
             while body and not body[-1].strip():
@@ -301,6 +313,17 @@ def convert_pilot_briefing(text: str) -> tuple[str, int]:
         if h:
             flush()
             cur = {"ad": ad, "id": h.group(2), "body": []}
+            continue
+        lab = _PB_LABELLED.match(line)
+        if lab:
+            flush()
+            nid, sid = _PB_NOTAM_ID.match(lab["id"]), _PB_SNOWTAM_ID.match(lab["id"])
+            if lab["label"].strip().upper() == "SNOWTAM" and sid:
+                cur = {"ad": ad or sid.group(1), "snowtam": sid.group(2), "id": "", "body": []}
+            elif nid:
+                cur = {"ad": ad, "id": nid.group(2), "body": []}
+            else:
+                cur = None  # company information item: not a NOTAM
             continue
         if cur is None:
             continue

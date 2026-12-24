@@ -31,6 +31,7 @@ from .pages.edto import EdtoPage
 from .pages.edto_map import EdtoMapPage
 from .pages.flight_assessment import FlightAssessmentPage
 from .pages.history import HistoryPage
+from .pages.reference import ReferencePage
 from .pages.notam import NotamPage
 from .pages.oma_library import OmaLibraryPage
 from .pages.rules import RulesPage
@@ -52,17 +53,16 @@ NAV = [
     ("OM-A Library", OmaLibraryPage),
     ("Operational Rules", RulesPage),
     ("Assessment History", HistoryPage),
+    ("Reference", ReferencePage),
     ("Settings", SettingsPage),
 ]
 
-# rail groups (separated by a thin line) - every page of NAV; NAV keeps the page order
-NAV_GROUPS = [
-    ("OPERATIONS", ["Dashboard", "Dispatch Flow", "Flight Assessment", "EDTO Assessment", "EDTO Map"]),
-    ("WEATHER & NOTAM", ["Weather", "NOTAM Analysis"]),
-    ("DATA", ["Airport Database", "Approach Minima"]),
-    ("REFERENCE", ["OM-A Library", "Operational Rules", "Assessment History"]),
-    ("SYSTEM", ["Settings"]),
-]
+# redesign 2026-12-24 (operator, mockup approved): five rail entries; every other page is reached from its entry
+# (flights board -> flight; Reference -> databases, OM-A, rules, tools). Each page keeps its name (navigate()).
+RAIL_ITEMS = ["Dashboard", "EDTO Map", "Weather", "Reference", "Settings"]
+RAIL_OF = {"Dashboard": "Dashboard", "Dispatch Flow": "Dashboard", "EDTO Map": "EDTO Map", "Weather": "Weather",
+           "Settings": "Settings"}  # any other page -> Reference
+NAV_GROUPS = [("FLIGHTS", RAIL_ITEMS)]
 PAGE_ROLE = Qt.ItemDataRole.UserRole
 SHORT_ROLE = Qt.ItemDataRole.UserRole + 1
 ICON_ROLE = Qt.ItemDataRole.UserRole + 2
@@ -70,18 +70,10 @@ SEP_ROLE = Qt.ItemDataRole.UserRole + 3
 
 # rail label and icon (24x24 stroke paths) of each page
 RAIL = {
-    "Dashboard": ("Home", '<path d="M3 11l9-7 9 7"/><path d="M5 10v10h14V10"/><path d="M10 20v-6h4v6"/>'),
-    "Dispatch Flow": ("Dispatch", '<path d="M2 16l20-6-20-6 4 6-4 6z"/>'),
-    "Flight Assessment": ("Assess", '<path d="M9 4h6v3H9z"/><path d="M7 5H5v16h14V5h-2"/><path d="M8 13l3 3 5-6"/>'),
-    "EDTO Assessment": ("EDTO", '<circle cx="12" cy="12" r="9"/><path d="M12 7v5l3 2"/>'),
+    "Dashboard": ("Flights", '<path d="M2 16l20-6-20-6 4 6-4 6z"/>'),
     "EDTO Map": ("Map", '<path d="M3 6l6-2 6 2 6-2v14l-6 2-6-2-6 2z"/><path d="M9 4v14M15 6v14"/>'),
     "Weather": ("Weather", '<path d="M7 18h10a4 4 0 0 0 0-8 6 6 0 0 0-11.6 1.5A3.5 3.5 0 0 0 7 18z"/>'),
-    "NOTAM Analysis": ("NOTAM", '<path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17v.5"/>'),
-    "Airport Database": ("Airports", '<path d="M4 20h16M7 20V9l5-5 5 5v11"/><path d="M10 20v-4h4v4"/>'),
-    "Approach Minima": ("Minima", '<path d="M3 20l7-7 4 4 7-9"/><path d="M15 8h6v6"/>'),
-    "OM-A Library": ("OM-A", '<path d="M5 4h11l3 3v13H5z"/><path d="M8 10h8M8 14h8M8 18h5"/>'),
-    "Operational Rules": ("Rules", '<path d="M4 6h16M4 12h16M4 18h10"/><circle cx="18" cy="18" r="2"/>'),
-    "Assessment History": ("History", '<path d="M3 12a9 9 0 1 0 3-6.7"/><path d="M3 4v5h5"/><path d="M12 8v4l3 2"/>'),
+    "Reference": ("Reference", '<path d="M5 4h11l3 3v13H5z"/><path d="M8 10h8M8 14h8M8 18h5"/>'),
     "Settings": ("Settings", '<circle cx="12" cy="12" r="3"/><path d="M12 2v3M12 19v3M2 12h3M19 12h3M5 5l2 2M17 17l2 2'
                  'M5 19l2-2M17 7l2-2"/>'),
 }
@@ -181,27 +173,17 @@ class MainWindow(QMainWindow):
         self.nav.setVerticalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)  # the wheel still scrolls
         self.nav.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
         index = {n: i for i, (n, _) in enumerate(NAV)}
-        grouped = [n for _, names_ in NAV_GROUPS for n in names_]
-        groups = NAV_GROUPS + ([("OTHER", [n for n, _ in NAV if n not in grouped])]
-                               if any(n not in grouped for n, _ in NAV) else [])
         self._section_of = {}
-        for gi, (title, names_) in enumerate(groups):
-            if gi:
-                sep = QListWidgetItem("")
-                sep.setFlags(Qt.ItemFlag.NoItemFlags)  # separator: not selectable, skipped by the arrow keys
-                sep.setData(SEP_ROLE, True)
-                self.nav.addItem(sep)
-            for name in names_:
-                if name not in index:
-                    continue
-                short, paths = RAIL.get(name, (name.split()[0], '<circle cx="12" cy="12" r="8"/>'))
-                it = QListWidgetItem(name)
-                it.setData(PAGE_ROLE, index[name])
-                it.setData(SHORT_ROLE, short)
-                it.setData(ICON_ROLE, paths)
-                it.setToolTip(f"{name}  ({title.title()})")
-                self.nav.addItem(it)
-                self._section_of[name] = title
+        for name in RAIL_ITEMS:
+            short, paths = RAIL[name]
+            it = QListWidgetItem(name)
+            it.setData(PAGE_ROLE, index[name])
+            it.setData(SHORT_ROLE, short)
+            it.setData(ICON_ROLE, paths)
+            it.setToolTip(short if name != "Dashboard" else "Today's flights")
+            self.nav.addItem(it)
+        for name, _ in NAV:
+            self._section_of[name] = RAIL_OF.get(name, "Reference")
         sl.addWidget(self.nav, 1)
         self.theme_btn = QPushButton()
         self.theme_btn.setObjectName("RailButton")
@@ -225,18 +207,13 @@ class MainWindow(QMainWindow):
         top.addWidget(banner, 1)
         self.banner = banner
         self.integrity_issues: list[str] = []
-        self.refresh_integrity()
-        info = QLabel(f"v{__version__} · OM-A (DRAFT rules)")
-        info.setObjectName("AppSub")
-        top.addWidget(info)
-        self.clock = QLabel()
-        self.clock.setObjectName("Clock")
-        top.addWidget(self.clock)
         topw = QWidget()
         topw.setLayout(top)
         topw.setObjectName("TopBar")
         topw.setAttribute(Qt.WidgetAttribute.WA_StyledBackground, True)
         rl.addWidget(topw)
+        self.top_bar = topw
+        self.refresh_integrity()
 
         self.stack = QStackedWidget()
         self.pages = []
@@ -245,16 +222,35 @@ class MainWindow(QMainWindow):
             self.pages.append(page)
             holder = QWidget()
             hl = QVBoxLayout(holder)
-            hl.setContentsMargins(20, 16, 20, 14)
+            hl.setContentsMargins(24, 18, 24, 14)
+            hl.setSpacing(6)
+            if RAIL_OF.get(_) is None and _ != "Reference":  # a Reference page: way back to the list
+                back = QPushButton("\u2039  Reference")
+                back.setObjectName("BackLink")
+                back.setCursor(Qt.CursorShape.PointingHandCursor)
+                back.clicked.connect(lambda: self.navigate("Reference"))
+                hl.addWidget(back, 0, Qt.AlignmentFlag.AlignLeft)
             hl.addWidget(page)
             self.stack.addWidget(holder)
         rl.addWidget(self.stack, 1)
         outer.addWidget(right, 1)
         self.setCentralWidget(root)
 
+        self.notices: list[str] = []  # flights board notice bar (new / updated packages ...)
+        self.current = ""
         self.nav.currentRowChanged.connect(self._on_nav)
-        self.nav.setCurrentRow(self._row_of("Dashboard"))
-        self.statusBar().showMessage(f"Database: {services.db_path}")
+        sb = self.statusBar()
+        disc = QLabel(DISCLAIMER)
+        disc.setObjectName("StatusDisclaimer")
+        disc.setToolTip(DISCLAIMER)
+        sb.addWidget(disc, 1)
+        info = QLabel(f"v{__version__} · OM-A (DRAFT rules)")
+        info.setObjectName("AppSub")
+        sb.addPermanentWidget(info)
+        self.clock = QLabel()
+        self.clock.setObjectName("Clock")
+        sb.addPermanentWidget(self.clock)
+        self.navigate("Dashboard")
 
         self._tick()
         self._timer = QTimer(self)
@@ -274,6 +270,9 @@ class MainWindow(QMainWindow):
         except Exception as exc:  # noqa: BLE001 - an unreadable rule base is itself the warning
             issues = [f"rule base: could not be checked ({exc})"]
         self.integrity_issues = issues
+        bar = getattr(self, "top_bar", None)
+        if bar is not None:
+            bar.setVisible(bool(issues))  # redesign 2026-12-24: the disclaimer is on the status line
         if not issues:
             self.banner.setText(DISCLAIMER)
             self.banner.setStyleSheet("")
@@ -307,35 +306,50 @@ class MainWindow(QMainWindow):
         self.clock.setText(datetime.now(timezone.utc).strftime("%d %b %Y  %H:%M:%S UTC"))
 
     def _row_of(self, name: str) -> int:
-        """Sidebar row of a page (the sidebar also holds section labels)."""
+        """Rail row of a page: the entry it belongs to (Dispatch Flow -> Flights, a database -> Reference)."""
+        target = RAIL_OF.get(name, "Reference") if name in dict(NAV) else name
         for r in range(self.nav.count()):
             it = self.nav.item(r)
-            if it.data(PAGE_ROLE) is not None and it.text() == name:
+            if it.data(PAGE_ROLE) is not None and it.text() == target:
                 return r
         return -1
 
+    def current_page_name(self) -> str:
+        return self.current
+
     def _on_nav(self, row: int) -> None:
         it = self.nav.item(row) if row >= 0 else None
-        idx = it.data(PAGE_ROLE) if it is not None else None
-        if idx is None:  # a section label
+        if it is None or it.data(PAGE_ROLE) is None:
             return
+        self._show(it.text())
+
+    def _show(self, name: str) -> None:
+        idx = next((i for i, (n, _) in enumerate(NAV) if n == name), None)
+        if idx is None:
+            return
+        self.current = name
         self.stack.setCurrentIndex(idx)
-        name = NAV[idx][0]
+        r = self._row_of(name)
+        if r != self.nav.currentRow():
+            self.nav.blockSignals(True)
+            self.nav.setCurrentRow(r)
+            self.nav.blockSignals(False)
         self.refresh_integrity()
         page = self.pages[idx]
         if hasattr(page, "refresh"):
             page.refresh()
 
     def navigate(self, name: str) -> None:
-        r = self._row_of(name)
-        if r < 0:
-            return
-        if self.nav.currentRow() == r:  # already on that page: refresh it (e.g. Dashboard flight list)
-            page = self.pages[self.nav.item(r).data(PAGE_ROLE)]
-            if hasattr(page, "refresh"):
-                page.refresh()
-        else:
-            self.nav.setCurrentRow(r)
+        """Show a page by name (also pages that have no rail entry of their own); refreshes it."""
+        self._show(name)
+
+    def notify(self, html: str) -> None:
+        """One notice place (redesign 2026-12-24): shown on the flights board until dismissed."""
+        self.notices.append(html)
+        self.notices[:] = self.notices[-6:]
+        board = self.page("Dashboard")
+        if board is not None and hasattr(board, "notices_changed"):
+            board.notices_changed()
 
     def _theme_btn_text(self) -> None:
         night = palette.mode() == "night"

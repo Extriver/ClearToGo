@@ -253,11 +253,20 @@ TEMPLATE: list[dict] = [
          guide="The maximum wind speed (including gusts) for operations.", spec={"max_windspeed_kt": I("kt")}),
     dict(id="OMA-10.3.18.3.4.4-01", title="Maximum crosswind by runway condition (gust included)", cat="Wind",
          sev="CRITICAL", find=["crosswind", "runway condition", "RWYCC"],
-         guide="Per family, the maximum crosswind for take-off and landing for each runway condition code (6 to 0; "
-               "leave empty where not permitted), and the runway size the table assumes.",
+         guide="Per family, the captain's maximum crosswind for take-off and landing for each runway condition code "
+               "(6 to 0; leave empty where not permitted), and the runway size the table assumes. If the table has a "
+               "first officer column, enter it under 'fo' (advice only: the F/O may not be pilot flying above it). "
+               "Also any maximum crosswind for an inexperienced captain, and the gust value above which the F/O "
+               "shall not be pilot flying (leave empty if the OM-A gives none).",
          spec={"{FAM}": {"takeoff": _cc(), "landing": _cc()}, "table_min_width_m": I(
              "m", REF_ONLY + " ClearToGo uses 'A runway is narrow below' / 'A runway is short below'"),
-               "table_min_length_m": I("m", REF_ONLY)}),
+               "table_min_length_m": I("m", REF_ONLY),
+               "fo": {"{FAM}": {"takeoff": _cc(), "landing": _cc()}},
+               "inexperienced_captain_max_kt": I("kt", "empty = not given in this table"),
+               "fo_pf_max_gust_kt": I("kt", "empty = not given in the OM-A"),
+               "surface_conditions": {"t": "rows", "cols": [
+                   "condition (SNOWTAM words, e.g. STANDING WATER)", "depth above mm", "depth up to mm",
+                   "OAT above C", "OAT at or below C", "RWYCC"]}}),
     dict(id="OMA-10.3.18.3.4.4-02", title="Tailwind limitation", cat="Wind", sev="CRITICAL",
          find=["tailwind"],
          guide="The tailwind limit per family (empty if the OM-A refers to another manual), the reduction on short "

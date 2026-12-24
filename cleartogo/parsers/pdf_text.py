@@ -15,7 +15,23 @@ class PdfTextError(ValueError):
     """The PDF cannot give usable text."""
 
 
-def pdf_text(path: str | Path) -> str:
+def render_page_png(path: str | Path, page: int = 0, dpi: int = 110) -> bytes:
+    """A PDF page as a PNG picture (charts of the flight package: SIGWX, route / wind charts). The picture is shown
+    as it is - nothing is read from it."""
+    import pymupdf
+    try:
+        doc = pymupdf.open(str(path))
+    except Exception as exc:  # noqa: BLE001
+        raise PdfTextError(f"Could not open the PDF: {exc}") from exc
+    try:
+        if not doc.is_pdf or page >= len(doc):
+            raise PdfTextError("The file is not a PDF document with that page.")
+        return doc[page].get_pixmap(dpi=dpi).tobytes("png")
+    finally:
+        doc.close()
+
+
+def pdf_text(path: str | Path, sort: bool = True) -> str:
     try:
         import pymupdf
     except ImportError as exc:  # pragma: no cover - PyMuPDF is a dependency
@@ -29,7 +45,7 @@ def pdf_text(path: str | Path) -> str:
             raise PdfTextError("The file is not a PDF document.")
         if doc.needs_pass:
             raise PdfTextError("The PDF is password protected.")
-        pages = [page.get_text("text", sort=True) for page in doc]  # sort: reading order top-left -> bottom-right
+        pages = [page.get_text("text", sort=sort) for page in doc]  # sort: reading order top-left -> bottom-right
     finally:
         doc.close()
     text = "\n".join(p.rstrip() for p in pages)

@@ -231,18 +231,25 @@ class VerdictBar(QFrame):
         super().__init__()
         self.setObjectName("VerdictBar")
         self.status: Optional[Status] = None
-        lay = QHBoxLayout(self)
-        lay.setContentsMargins(16, 10, 12, 10)
+        outer = QVBoxLayout(self)
+        outer.setContentsMargins(16, 12, 16, 12)
+        outer.setSpacing(8)
+        lay = QHBoxLayout()
         lay.setSpacing(12)
+        outer.addLayout(lay)
         self.icon = QLabel()
         self.icon.setFixedSize(22, 22)
         lay.addWidget(self.icon)
         self.text_box = QHBoxLayout()
-        self.text_box.setSpacing(10)
+        self.text_box.setSpacing(14)
         lay.addLayout(self.text_box, 1)
         self.buttons = QHBoxLayout()
         self.buttons.setSpacing(8)
         lay.addLayout(self.buttons)
+        # what is left to resolve, one card each (redesign 2026-12-24)
+        self.todo_box = QVBoxLayout()
+        self.todo_box.setSpacing(8)
+        outer.addLayout(self.todo_box)
 
     def set_status(self, status: Optional[Status]) -> None:
         self.status = status
@@ -258,8 +265,10 @@ class VerdictBar(QFrame):
             fg, bg, bd = status_color(st), status_bg(st), status_color(st)
             paths = ('<circle cx="12" cy="12" r="9"/><path d="M8 12l3 3 5-6"/>' if st == Status.VALID else
                      '<path d="M12 3l9 16H3z"/><path d="M12 10v4M12 17v.5"/>')
-        self.setStyleSheet(f"QFrame#VerdictBar {{ background:{bg}; border:1px solid {bd}; border-radius:12px; }}"
-                           f"QFrame#VerdictBar QLabel {{ color:{fg}; background:transparent; }}")
+        self.setStyleSheet(f"QFrame#VerdictBar {{ background:{bg}; border:1px solid {bd}; border-left:4px solid {bd}; "
+                           f"border-radius:12px; }}"
+                           f"QFrame#VerdictBar > QLabel {{ color:{fg}; background:transparent; }}"
+                           f"QLabel#Verdict {{ color:{fg}; }}")
         self.icon.setPixmap(svg_icon(paths, fg))
 
 
@@ -267,6 +276,11 @@ def flow_badge(result: dict) -> tuple[str, Status]:
     """Short status of a saved flight for the flights list."""
     if not result:
         return "Draft", Status.NOT_APPLICABLE
+    # flight package folder (operator 2026-12-24): not calculated yet / newer files arrived
+    if result.get("package") == "new":
+        return "New package", Status.CONDITIONAL
+    if result.get("package_updated"):
+        return "Package updated", Status.CONDITIONAL
     edto = result.get("edto", "")
     if edto:
         return {"GO": ("EDTO GO", Status.VALID), "NO-GO": ("EDTO NO-GO", Status.INVALID)}.get(
@@ -309,7 +323,7 @@ class Gauge(QWidget):
     """Forecast against required: a filled bar (forecast) and a tick (requirement)."""
 
     def __init__(self, label: str, forecast: Optional[float], required: float, unit: str, status: Status,
-                 forecast_text: str = "", required_text: str = "", note: str = ""):
+                 forecast_text: str = "", required_text: str = "", note: str = "", reference: bool = False):
         super().__init__()
         self.label, self.forecast, self.required, self.unit, self.status = label, forecast, required, unit, status
         self.ftext = forecast_text or ("none" if forecast is None else f"{forecast:.0f} {unit}")
@@ -349,6 +363,25 @@ class Gauge(QWidget):
         p.end()
 
 
+def landing_height(a) -> Optional[tuple[int, str]]:
+    """(height ft, 'DH' / 'MDH') of the landing minimum of the approach used, or None."""
+    calc = a.flags.get("minima_calc") or []
+    used = (a.flags.get("planning_min") or {}).get("approaches") or []
+    chosen = next((c for c in calc if c["approach"] in used), calc[0] if calc else None)
+    if not chosen:
+        return None
+    h = (chosen.get("landing") or [None])[0]
+    if not h:
+        return None
+    pub = next((s for s in chosen.get("steps") or [] if s.get("layer") == "PUBLISHED"), {})
+    m = re.search(r"\b(MDH|MDA|DH|DA)\b", pub.get("text", ""))
+    if m:  # as printed on the chart
+        kind = "MDH" if m[1].startswith("MD") else "DH"
+    else:  # not printed: non-precision procedures have an MDH
+        kind = "MDH" if re.search(r"\b(VOR|NDB|LOC|CIRCL)", chosen["approach"]) else "DH"
+    return int(h), kind
+
+
 def gauges_for(row) -> list:
     """Ceiling and visibility tiles for an arrival airport; the departure: worst RVR / visibility against the take-off
     minimum (none when no minima were determined)."""
@@ -372,7 +405,18 @@ def gauges_for(row) -> list:
     vis_f, ceil_f = fw[0], fw[1]
     if pm.get("ceiling_ft"):
         out.append(MetricTile("Ceiling", ceil_f, pm["ceiling_ft"], "ft", row.wx_status,
-                         forecast_text="none" if ceil_f is None else f"{ceil_f} ft"))
+                         forecast_text="no BKN/OVC" if ceil_f is None else f"{ceil_f} ft"))
+    else:  # no ceiling in the planning minimum (precision approach at the destination outside USA / Canada,
+        # OMA-10.1.5.4-02): the DH / MDH of the approach is shown as the ceiling reference (operator 2026-12-24)
+        dh = landing_height(a)
+        if dh:
+            out.append(MetricTile("Ceiling", ceil_f, dh[0], "ft", row.wx_status,
+                                  forecast_text="no BKN/OVC" if ceil_f is None else f"{ceil_f} ft",
+                                  required_text=f"{dh[1]} {dh[0]} ft", reference=dh[1] == "DH",
+                                  note=f"{dh[1]} of the approach used (chart, after the company minimum and NOTAM "
+                                       "steps). OM-A 10.1.5.4: the destination planning minimum for this approach "
+                                       "is RVR / visibility only - the ceiling is shown against the "
+                                       f"{dh[1]} for reference."))
     rvr = pm.get("vis_kind") == "RVR"
     out.append(MetricTile("Visibility", vis_f, pm["vis_m"], "m", row.wx_status,
                      forecast_text=("10 km+" if vis_f and vis_f >= 9999 else f"{vis_f} m") if vis_f else "-",
@@ -488,21 +532,26 @@ class MetricTile(QFrame):
     """Forecast against required for one value (ceiling / visibility) with the margin. Same arguments as Gauge."""
 
     def __init__(self, label: str, forecast: Optional[float], required: float, unit: str, status: Status,
-                 forecast_text: str = "", required_text: str = "", note: str = ""):
+                 forecast_text: str = "", required_text: str = "", note: str = "", reference: bool = False):
         super().__init__()
         self.setObjectName("MetricTile")
         self.label, self.forecast, self.required, self.unit, self.status = label, forecast, required, unit, status
         ftext = forecast_text or ("none" if forecast is None else f"{forecast:.0f} {unit}")
         rtext = required_text or f"{required:.0f} {unit}"
         rvr = rtext.startswith("RVR")
-        if label == "Ceiling" and forecast is None:
-            meets, margin = True, "no ceiling"
+        info = required <= 0  # no requirement: forecast shown for information, no OK / BELOW
+        if info:
+            meets, margin = None, ""
+        elif label == "Ceiling" and forecast is None:  # no BKN / OVC layer forecast
+            meets, margin = True, ""
         elif forecast is None or rvr:  # RVR: the visibility is converted first - no plain difference shown
             meets, margin = None, ""
         else:
             meets = forecast >= required
             d = forecast - required
             margin = ("10 km+" if forecast >= 9999 else f"+{d:.0f} {unit}") if meets else f"short {-d:.0f} {unit}"
+        if reference and meets is False:  # reference only (precision approach DH, Q57): never coloured as a fail
+            meets, margin = None, f"below {rtext.split()[0]} - no effect (precision approach)"
         self.meets, self.margin = meets, margin
         if meets is True:
             st = Status.VALID
@@ -524,7 +573,8 @@ class MetricTile(QFrame):
             top.addWidget(self.chip)
         lay.addLayout(top)
         val = QLabel(f"<span style='font-size:17px; font-weight:700; color:{status_color(st) if meets is False else pal('text')}'>"
-                     f"{ftext}</span> <span style='color:{pal('muted')}'>/ {rtext} required</span>")
+                     f"{ftext}</span> <span style='color:{pal('muted')}'>/ {rtext}{'' if info else ' required'}"
+                     "</span>")
         val.setTextFormat(Qt.TextFormat.RichText)
         lay.addWidget(val)
         self.setToolTip(note)

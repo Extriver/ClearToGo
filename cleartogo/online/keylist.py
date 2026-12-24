@@ -53,7 +53,8 @@ def _download_from_github() -> tuple[str, Optional[datetime]]:
     from email.utils import parsedate_to_datetime
     req = urllib.request.Request(URL, headers={"User-Agent": "ClearToGo/1.0", "Cache-Control": "no-cache"})
     try:
-        with urllib.request.urlopen(req, timeout=15) as res:  # noqa: S310 - fixed https URL
+        from .https import urlopen
+        with urlopen(req, 15) as res:  # fixed https URL
             text = res.read(1_000_000).decode("utf-8", "replace")
             stamp = res.headers.get("Date")
     except Exception as exc:  # noqa: BLE001

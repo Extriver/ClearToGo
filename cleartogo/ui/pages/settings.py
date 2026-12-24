@@ -7,7 +7,7 @@ from pathlib import Path
 from typing import Optional
 
 from PySide6.QtCore import QProcess, Qt
-from PySide6.QtWidgets import (QApplication, QButtonGroup, QFileDialog, QFormLayout, QFrame, QGroupBox, QLabel,
+from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialog, QFormLayout, QFrame, QGroupBox, QLabel,
                                QMessageBox, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QVBoxLayout,
                                QWidget)
 
@@ -68,6 +68,32 @@ class SettingsPage(QWidget):
         f.addRow("OM-A library folder", self.lbls["oma"])
         f.addRow("Contents", self.lbls["counts"])
         lay.addWidget(g)
+        # operator 2026-12-24: packages saved by the flight planning system (or a mail rule) into one folder
+        gp = QGroupBox("Flight packages (automatic import)")
+        gpl = QVBoxLayout(gp)
+        pn = QLabel("ClearToGo looks at this folder at start and every minute. Each new flight package (a sub-folder "
+                    "per flight, or the files themselves) is added to the flights as 'New package'; open it to "
+                    "choose the captain and calculate. Newer files for a flight mark it 'Package updated'. Flights "
+                    "move to the Archive once their STA has passed. Files are only read - nothing is sent anywhere.")
+        pn.setWordWrap(True)
+        gpl.addWidget(pn)
+        self.pkg_folder_lbl = QLabel()
+        self.pkg_folder_lbl.setObjectName("Muted")
+        self.pkg_folder_lbl.setWordWrap(True)
+        self.pkg_folder_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.pkg_folder_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        gpl.addWidget(self.pkg_folder_lbl)
+        self.pkg_auto = QCheckBox("Add new packages from this folder automatically")
+        self.pkg_auto.toggled.connect(self._pkg_auto_toggled)
+        gpl.addWidget(self.pkg_auto)
+        pk_choose, pk_open, pk_now = QPushButton("Choose folder..."), QPushButton("Open folder"), \
+            QPushButton("Look now")
+        pk_choose.clicked.connect(self.choose_packages_folder)
+        pk_open.clicked.connect(self._open_packages_folder)
+        pk_now.clicked.connect(self._scan_packages_now)
+        gpl.addLayout(hbox(pk_choose, pk_open, pk_now, None))
+        lay.addWidget(gp)
+        self._show_packages_folder()
         gt = QGroupBox("Jeppesen Trip Kit (approach charts)")
         gtl = QVBoxLayout(gt)
         tn = QLabel("Download the approach charts of the authorised airports with the company's Jeppesen trip kit "
@@ -428,6 +454,59 @@ class SettingsPage(QWidget):
         if download:
             dlg.start_download()
         return dlg
+
+    # ---- flight packages folder (operator 2026-12-24)
+    def _show_packages_folder(self) -> None:
+        from ..theme import app_settings
+        from .dispatch_flow import PACKAGES_AUTO_KEY, packages_folder
+        folder = packages_folder(auto_only=False)
+        self.pkg_folder_lbl.setText(f"Folder: {folder}" + ("" if folder and folder.is_dir() else
+                                                          "  (does not exist yet - it is created when chosen)"))
+        self.pkg_folder_lbl.setToolTip(str(folder))
+        self.pkg_auto.blockSignals(True)
+        self.pkg_auto.setChecked(str(app_settings().value(PACKAGES_AUTO_KEY, "true")).lower() in ("true", "1"))
+        self.pkg_auto.blockSignals(False)
+
+    def _pkg_auto_toggled(self, on: bool) -> None:
+        from ..theme import app_settings
+        from .dispatch_flow import PACKAGES_AUTO_KEY
+        app_settings().setValue(PACKAGES_AUTO_KEY, "true" if on else "false")
+
+    def choose_packages_folder(self, folder: str = "") -> None:
+        from ..theme import app_settings
+        from .dispatch_flow import PACKAGES_FOLDER_KEY, packages_folder
+        if not folder:
+            cur = packages_folder(auto_only=False)
+            folder = QFileDialog.getExistingDirectory(self, "Flight packages folder", str(cur) if cur else "")
+        if folder:
+            Path(folder).mkdir(parents=True, exist_ok=True)
+            app_settings().setValue(PACKAGES_FOLDER_KEY, str(Path(folder)))
+            self._show_packages_folder()
+            self._scan_packages_now()
+
+    def _open_packages_folder(self) -> None:
+        import os
+        from .dispatch_flow import packages_folder
+        folder = packages_folder(auto_only=False)
+        if folder is not None:
+            folder.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(folder))  # noqa: S606 - Windows Explorer on the user's own folder
+
+    def _scan_packages_now(self) -> None:
+        from .dispatch_flow import packages_folder
+        page = self.main.page("Dispatch Flow") if hasattr(self.main, "page") else None
+        folder = packages_folder(auto_only=False)
+        if page is None or folder is None:
+            return
+        res = page.scan_packages(folder)
+        if res is None:
+            QMessageBox.information(self, "Flight packages", f"The folder does not exist:\n{folder}")
+            return
+        lines = [f"New: {', '.join(res.added)}" if res.added else "No new package.",
+                 *([f"Updated: {', '.join(res.updated)}"] if res.updated else []),
+                 *([f"Still being copied (next look in a minute): {res.waiting}"] if res.waiting else []),
+                 *(["Not added:"] + [f"  {s}" for s in res.skipped] if res.skipped else [])]
+        QMessageBox.information(self, "Flight packages", "\n".join(lines))
 
     def download_tripkit(self):
         return self.open_tripkit(True)
