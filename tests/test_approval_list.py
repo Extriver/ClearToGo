@@ -209,8 +209,9 @@ def test_operator_removes_duplicates_and_adds_notes():
     from cleartogo.data.approval_list import operator_fixes
     es = [E(1, "XAAA", "AAA"), E(2, "XBBB", "BBB"), E(3, "XAAA", "AAA"), E(4, "XCCC", "CC")]
     es.append(E(5, "XEEE", ""))
+    es.append(E(7, "XGGG", "GGG"))
     operator_fixes(es, [["XCCC", "CC", "XCCC", "CCC", "fictional IATA"]], ["XAAA"], {"XBBB": "closed in 2020"},
-                   ["XEEE"])
+                   ["XEEE"], ["XGGG"])                                  # XGGG taken off the list
     validate(es)
     assert [e.row for e in es] == [1, 2, 4, 5] and not any(e.issues for e in es)   # XEEE: no IATA, not an issue
     assert "no IATA code" in es[3].note and validate([E(6, "XFFF", "")])[0].issues == ["IATA code missing"]

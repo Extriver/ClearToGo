@@ -249,17 +249,17 @@ class Repository:
         """Import an 'Authorized Airports' list (PDF, Excel .xlsx or CSV) for one aircraft family; replaces the active
         list for that family."""
         from .approval_list import parse_pdf
-        fixes, dedupe, notes, none = self._approval_fixes(family)
+        fixes, dedupe, notes, none, gone = self._approval_fixes(family)
         if Path(path).suffix.lower() == ".pdf":
-            entries = parse_pdf(path, family, fixes, dedupe, notes, none)
+            entries = parse_pdf(path, family, fixes, dedupe, notes, none, gone)
         else:  # Excel / CSV list (2026-12-11)
             from .approval_list import parse_table
-            entries = parse_table(path, fixes, dedupe, notes, none)
+            entries = parse_table(path, fixes, dedupe, notes, none, gone)
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         return self.store_approval_list(family, entries, title or path.stem, str(path), digest)
 
     def _approval_fixes(self, family: str) -> tuple:
-        """(corrections, remove_duplicates, notes, no_iata) for one family - the operator's fixes of its own lists come from the
+        """(corrections, remove_duplicates, notes, no_iata, remove) for one family - the operator's fixes of its own lists come from the
         OM-A pack (rule OPR-APL-001), never from the program."""
         rs = self.load_ruleset()
         fam = family.strip().upper()
@@ -268,7 +268,7 @@ class Repository:
             v = (rs.param("OPR-APL-001", name, {}) or {})
             v = v.get(fam) if isinstance(v, dict) else None
             return v if isinstance(v, kind) else None
-        return get("corrections", list), get("remove_duplicates", list), (get("notes", list) or get("notes", dict)), get("no_iata", list)
+        return get("corrections", list), get("remove_duplicates", list), (get("notes", list) or get("notes", dict)), get("no_iata", list), get("remove", list)
 
     def reapply_approval_fixes(self) -> int:
         """Apply the current OPR-APL-001 fixes to the lists already stored (operator 2026-12-25: a new OM-A pack corrects
@@ -277,8 +277,8 @@ class Repository:
         from .approval_list import ApprovalEntry, operator_fixes, validate
         done = 0
         for lst in [x for x in self.approval_lists() if x.active]:
-            fixes, dedupe, notes, none = self._approval_fixes(lst.aircraft_family)
-            if not (fixes or dedupe or notes or none):
+            fixes, dedupe, notes, none, gone = self._approval_fixes(lst.aircraft_family)
+            if not (fixes or dedupe or notes or none or gone):
                 continue
             rows = [r for r in self.approval_entries(lst.aircraft_family) if r.list_id == lst.id]
             if not rows:
@@ -292,7 +292,7 @@ class Repository:
                                              red="RED TEXT" in m,
                                              shading="LIGHT GREY" if "LIGHT GREY" in m else "GREY" if "GREY" in m else "",
                                              source_ref=r.source_ref or "", note=r.note or ""))
-            validate(operator_fixes(entries, fixes, dedupe, notes, none), flag_duplicates=flag_dup)
+            validate(operator_fixes(entries, fixes, dedupe, notes, none, gone), flag_duplicates=flag_dup)
             old = [(r.row_no, r.icao, r.iata, list(r.issues or []), r.note or "") for r in sorted(rows, key=lambda r: r.row_no)]
             new = [(e.row, e.icao, e.iata, list(e.issues), e.note) for e in entries]
             if old == new:

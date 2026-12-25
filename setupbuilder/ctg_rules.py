@@ -354,7 +354,8 @@ TEMPLATE: list[dict] = [
                                                                "reason"]}},
                "remove_duplicates": {"{FAM}": TS("ICAO codes listed twice by mistake - the first row is kept")},
                "notes": {"{FAM}": {"t": "rows", "cols": ["ICAO", "note"]}},
-               "no_iata": {"{FAM}": TS("ICAO codes of airports that have no IATA code")}}),
+               "no_iata": {"{FAM}": TS("ICAO codes of airports that have no IATA code")},
+               "remove": {"{FAM}": TS("ICAO codes of rows to take off the list")}}),
 ]
 
 # DEMO / placeholder rules of ClearToGo replaced by these rules (same as ClearToGo's own rules file)
@@ -806,7 +807,7 @@ LABELS = {
     "ceiling_above_lowest_minimum_ft": "Ceiling above the lowest minimum", "ceiling_add_ft": "Ceiling added",
     "ceiling_ft": "Ceiling", "class_minima": "Minima by light class", "contingency_min_hold_min":
     "Contingency: minimum (holding time)", "contingency_pct": "Contingency fuel", "corrections": "Corrections", "remove_duplicates": "Duplicates to remove",
-    "no_iata": "Airports with no IATA code",
+    "no_iata": "Airports with no IATA code", "remove": "Rows to remove",
     "crosswind_at_max_tailwind_kt": "Crosswind at maximum tailwind", "crosswind_auto_rollout_kt":
     "Crosswind with automatic roll-out", "crosswind_kt": "Crosswind", "crosswind_no_tailwind_kt":
     "Crosswind without tailwind", "day": "Day", "dep_dest_categories_below":

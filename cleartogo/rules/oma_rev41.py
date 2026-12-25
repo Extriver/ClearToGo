@@ -720,13 +720,16 @@ def oma_rules() -> list[Rule]:
                              ["EPWA", "WA", "EPWA", "WAW", "IATA for EPWA (Warsaw Chopin) is WAW"],
                              ["EKVG", "FAO", "EKVG", "FAE", "FAO is Faro (LPFR); IATA for EKVG (Vagar) is FAE"],
                              ["EGPD", "GDN", "EGPD", "ABZ", "IATA for EGPD (Aberdeen) is ABZ (GDN is Gdansk)"],
-                             ["LRIQ", "FLR", "LIRQ", "FLR", "ICAO for Florence (FLR) is LIRQ"]]},
+                             ["LRIQ", "FLR", "LIRQ", "FLR", "ICAO for Florence (FLR) is LIRQ"],
+                             ["EZNV", "LED", "ENZV", "SVG", "Stavanger is ENZV / SVG (LED is St Petersburg, ULLI)"]]},
                          # operator 2026-12-25 (Q15): listed twice by mistake - the first row kept
-                         "remove_duplicates": {"A320": ["EGBB", "UWKD", "LDPL", "ENTC"]},
+                         "remove_duplicates": {"A320": ["EGBB", "UWKD", "LDPL", "ENTC", "ENZV"]},
                          "notes": {"A320": [["EDDT", "Berlin Tegel - closed in 2020 (operator 2026-12-25)"],
                                             ["EYKI", "Kaisiadorys, Lithuania - civil airport (operator 2026-12-25)"]]},
                          # operator 2026-12-25 (Q15): airports with no IATA code (a missing IATA is not an issue)
-                         "no_iata": {"A320": ["EYKI"]}},
+                         "no_iata": {"A320": ["EYKI"]},
+                         # operator 2026-12-25 (Q15): rows taken off the list (URRR: ROV is URRP)
+                         "remove": {"A320": ["URRR"]}},
              verification_status=V.DRAFT, severity=Sev.ADVISORY),
     ]
 
