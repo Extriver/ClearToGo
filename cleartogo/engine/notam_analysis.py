@@ -135,6 +135,53 @@ _CONTACT = re.compile(r"\b(TEL|PHONE|TELEPHONE|FAX|E-?MAIL|EMAIL|WEBSITE|HANDLIN
 _AMEND_PUB = re.compile(r"^\s*AMEND\s+(PUBLICATIONS?|PUB|AIP)\b")
 _MOVEMENT = re.compile(r"^\s*(TWY|TWYS|TAXIWAYS?|TAXILANE|TXL|APRON|APN|STAND|STANDS|RAMP|PARKING|PRKG|HELIPAD)\b")
 _PAPI = re.compile(r"\b(PAPI|APAPI|VASI|VASIS)\b")
+_COPTER = re.compile(r"\bCOPTER\b")
+# an operational effect stated in the text: then the NOTAM keeps its normal handling / review
+_OBST_EFFECT = re.compile(r"\b(RWY\s*\d{2}[LCR]?(/\d{2}[LCR]?)?\s+(IS\s+)?(CLSD|CLOSED)|THR|THRESHOLD|DISPLACED|TORA|TODA|"
+                          r"ASDA|LDA|DECLARED|APCH|APPROACH|IAP|SID|STAR|ODP|PROC\w*|MINIMA|MNM|MDA|DA|DH|MDH|OCA|"
+                          r"OCH|GLIDE|GP|PAPI|NA)\b")
+_NO_PENALTY_EQUIP = re.compile(r"\b(RLLS|LEAD[- ]?IN\s+LI?GH?TS?|LEAD[- ]?IN\s+LGT\w*|IM|INNER\s+MARKER)\b")
+# FAA approach procedure NOTAM: 'IAP <AIRPORT>, <CITY>. ILS OR LOC RWY 13L, AMDT 18D... RNAV (GPS) RWY 31R, ...'
+_IAP_HEAD = re.compile(r"^\s*(?:[A-Z]{3,4}\s+)?IAP\b")
+_IAP_APCH = re.compile(r"\b((?:ILS|LOC|LDA|SDF|RNAV|RNP|GPS|GLS|VOR|NDB|TACAN)[A-Z0-9 /()-]*?)\s+RWY\s+(\d{1,2}[LCR]?)\b")
+_FAMILIES = (("ILS", "LOC", "LLZ", "LDA", "SDF", "GLS"), ("RNAV", "RNP", "GPS", "GNSS", "LPV", "LNAV", "VNAV"),
+             ("VOR", "TACAN"), ("NDB",))
+
+
+def _family(kind: str) -> set:
+    k = kind.upper()
+    return {i for i, fam in enumerate(_FAMILIES) if any(re.search(rf"\b{f}\b", k) for f in fam)}
+
+
+def iap_approaches(text: str) -> list[tuple[set, str]]:
+    """Approaches named by an FAA 'IAP' NOTAM: [(families, runway '04R')]; [] when it is not an IAP NOTAM or no
+    approach could be read (then it stays for review - SYS-002)."""
+    t = " ".join(text.upper().split())
+    if not _IAP_HEAD.match(t) or "COPTER" in t:
+        return []
+    out = []
+    for kind, rwy in _IAP_APCH.findall(t):
+        fam = _family(kind)
+        if fam:
+            out.append((fam, rwy.zfill(3) if rwy[-1] in "LCR" else rwy.zfill(2)))
+    return out
+
+
+def iap_concerns(text: str, used: list[tuple[str, str]]) -> Optional[bool]:
+    """Does this IAP NOTAM concern one of the approaches used for the minima (approach type, runway)?
+    True / False, or None when it cannot be decided (not an IAP NOTAM, approaches not read, nothing used)."""
+    named = iap_approaches(text)
+    if not named or not used:
+        return None
+    for typ, rwy in used:
+        r = (rwy or "").upper()
+        r = r.zfill(3) if r and r[-1] in "LCR" else r.zfill(2)
+        fam = _family(typ)
+        if any(rw == r and (f & fam) for f, rw in named):
+            return True
+    return False
+# FAA departure procedure NOTAMs: 'SID ...', 'ODP ...', 'DP ...', '... TAKEOFF MINIMUMS AND (OBSTACLE) DEPARTURE ...'
+_DEP_PROC = re.compile(r"^\s*(?:[A-Z]{3,4}\s+)?(SID|ODP|DP)\b|^\s*(?:[A-Z]{3,4}\s+)?\S.*\bTAKE-?OFF\s+MINIMUMS\b")
 
 
 def operator_not_relevant(n: Notam, cfg: Optional[dict]) -> str:
@@ -151,6 +198,22 @@ def operator_not_relevant(n: Notam, cfg: Optional[dict]) -> str:
     if (cfg.get("non_minima_lights_not_relevant") and n.category == NotamCategory.LIGHTING
             and not equipment_outages(n) and not _PAPI.search(text) and not names_minima_light(n)):
         return "lights not used for landing minima"
+    # operator 2026-12-25: helicopter-only procedures; departure procedures away from the departure airport
+    if cfg.get("copter_procedures_not_relevant") and _COPTER.search(text):
+        return "helicopter (COPTER) procedure"
+    if (cfg.get("departure_procedures_only_at_departure") and cfg.get("airport_role")
+            and cfg["airport_role"] != "DEPARTURE" and _DEP_PROC.match(text)):
+        return "departure procedure (SID / ODP / take-off minimums) - used only at the departure airport"
+    # operator 2026-12-25: an obstacle / crane NOTAM that states no runway, distance, approach or procedure effect
+    if (cfg.get("obstacles_info_unless_operational") and n.category == NotamCategory.OBSTACLE
+            and not _OBST_EFFECT.search(text)):
+        return "obstacle / crane - no runway, declared distance, approach or procedure effect stated"
+    # operator 2026-12-25 (Q58): equipment the OM-A landing-minima penalty table does not list (RLLS lead-in lights,
+    # inner marker) - checked against that table: no penalty = no effect on the minima
+    if (cfg.get("no_penalty_equipment_no_effect") and _NO_PENALTY_EQUIP.search(text) and _OUT_WORDS.search(text)
+            and not equipment_outages(n) and not _OBST_EFFECT.search(_NO_PENALTY_EQUIP.sub("", text))
+            and n.category in (NotamCategory.LIGHTING, NotamCategory.APPROACH_AID, NotamCategory.RUNWAY_OTHER)):
+        return "no OM-A landing-minima penalty for this equipment (RLLS / inner marker) - no effect on the minima"
     if cfg.get("publication_contact_not_relevant") and not _OPERATIONAL.search(text):
         if _AMEND_PUB.search(text):
             return "publication amendment (services / contacts)"

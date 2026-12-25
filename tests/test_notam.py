@@ -255,3 +255,44 @@ def test_caution_marks_only_the_operator_categories():
     for text, caution in cases.items():
         n = parse_notam(f"A0001/26 NOTAMN\nA) XAAA B) 2612010000 C) 2612312359\nE) {text}")
         assert (n.category in CAUTION) is caution, (text, n.category)
+
+
+def test_inner_marker_outage_is_not_an_ils_outage():
+    # FAA 'NAV ILS RWY 22L IM U/S' = inner marker: the ILS stays usable, no CAUTION 'ILS INOP' (2026-12-25)
+    from cleartogo.parsers.notam import NotamCategory, parse_notam
+    n = parse_notam("A0001/26 NOTAMN A) XAAA B) 2612161330 C) 2612181330 E) NAV ILS RWY 22L IM U/S")
+    assert n.category == NotamCategory.APPROACH_AID and n.runways == ["22L"]
+    assert parse_notam("A0002/26 NOTAMN A) XAAA B) 2612161330 C) 2612181330 E) NAV ILS RWY 22L U/S").category \
+        == NotamCategory.ILS_OUTAGE
+
+
+def test_taxiway_closure_naming_runways_does_not_close_the_runways():
+    # 'TWY E BTN APCH END RWY 22R AND APCH END RWY 22L CLSD': the taxiway is closed, not 22L / 22R (2026-12-25)
+    from cleartogo.parsers.notam import NotamCategory, parse_notam
+    for e in ("TWY E BTN APCH END RWY 22R AND APCH END RWY 22L CLSD",
+              "TWY FB BTN RWY 04L/22R AND RWY 04R/22L, TWY Y BTN TWY E AND RWY 13L/31R CLSD"):
+        n = parse_notam(f"A0001/26 NOTAMN A) XAAA B) 2612161407 C) 2612161530 E) {e}")
+        assert n.category == NotamCategory.TAXIWAY and n.runways == [], e
+    n = parse_notam("A0002/26 NOTAMN A) XAAA B) 2612161407 C) 2612161530 E) RWY 04L/22R CLSD")
+    assert n.category == NotamCategory.RUNWAY_CLOSURE and n.runways == ["04L", "22R"]
+
+
+def test_copter_and_departure_procedures_operator_decision():
+    # operator 2026-12-25 (OPR-NOTAM-002): COPTER procedures not relevant; SID / ODP only at the departure airport
+    from cleartogo.engine.notam_analysis import operator_not_relevant
+    from cleartogo.parsers.notam import parse_notam
+    from cleartogo.rules.library import default_rules
+    cfg = next(r for r in default_rules() if r.rule_id == "OPR-NOTAM-002").parameters
+
+    def n(e):
+        return parse_notam(f"A0001/26 NOTAMN A) XAAA B) 2612010000 C) 2712312359 E) {e}")
+    copter = n("XAA IAP XRAY INTL. COPTER RNAV (GPS) 027, ORIG-C... LNAV MDA 680/HAS 647.")
+    sid = n("SID XRAY INTL. XRAY FIVE DEPARTURE... NOTE: COATE DEPARTURES NA.")
+    odp = n("ODP XRAY INTL. TAKEOFF MINIMUMS AND (OBSTACLE) DEPARTURE PROCEDURES AMDT 9A... ADD...")
+    iap = n("IAP XRAY INTL. ILS OR LOC RWY 13L, AMDT 18D... S-ILS 13L DA 278/HAT 265 ALL CATS.")
+    dest, dep = dict(cfg, airport_role="DESTINATION"), dict(cfg, airport_role="DEPARTURE")
+    assert operator_not_relevant(copter, dest).startswith("helicopter")
+    assert operator_not_relevant(sid, dest).startswith("departure procedure")
+    assert operator_not_relevant(odp, dest).startswith("departure procedure")
+    assert operator_not_relevant(sid, dep) == "" and operator_not_relevant(odp, dep) == ""   # at departure: review
+    assert operator_not_relevant(iap, dest) == ""                                            # approaches stay

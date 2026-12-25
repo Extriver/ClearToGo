@@ -1690,6 +1690,29 @@ def check_rff(ctx: AirportContext) -> CheckResult:
 # ---------------------------------------------------------------- NOTAMs
 
 
+def _iap_not_used(ctx: AirportContext, eff) -> None:
+    """Operator 2026-12-25 (OPR-NOTAM-002 'iap_only_approach_used'): an FAA approach procedure NOTAM (IAP) for an
+    approach that is NOT the one the minima are built on is information; one for the approach used, or one whose
+    approach cannot be read, stays for review (SYS-002)."""
+    from .notam_analysis import iap_concerns
+    r = ctx.rules.get("OPR-NOTAM-002")
+    if not (r and r.is_active and (r.parameters or {}).get("iap_only_approach_used")):
+        return
+    labels = set((ctx.flags.get("planning_min") or {}).get("approaches") or [])
+    aps = ctx.airport.approaches if ctx.airport else []
+    used = [(ap.approach_type, ap.runway) for ap in aps if ap.label in labels]
+    if not used:
+        return
+    for item in eff.items:
+        if item.status != Status.CONDITIONAL or item.handled_by or item.notam.requires_manual_review:
+            continue
+        if iap_concerns(item.notam.text or item.notam.raw, used) is False:
+            item.status = Status.VALID
+            item.handled_by = "Approach procedure (not the approach used for the minima)"
+            item.note = ("Approach procedure NOTAM for another approach - the minima use "
+                         + ", ".join(sorted(labels)) + " (operator 2026-12-25, OPR-NOTAM-002).")
+
+
 def check_notams(ctx: AirportContext) -> CheckResult:
     r = CheckResult(CheckCategory.NOTAM, Status.VALID, rule_refs=["SYS-002", "DEMO-NOTAM-001", "SYS-001"])
     ctx.rules.get("SYS-002")
@@ -1707,6 +1730,7 @@ def check_notams(ctx: AirportContext) -> CheckResult:
         r.status = Status.UNKNOWN
         r.reasons.append("NOTAM analysis not available (assessment period unknown).")
         return r
+    _iap_not_used(ctx, eff)
     statuses = []
     for item in eff.items:
         statuses.append(item.status)

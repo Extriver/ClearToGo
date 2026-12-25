@@ -15,7 +15,7 @@ from html import escape
 from pathlib import Path
 from typing import Optional
 
-from PySide6.QtCore import QDate, QDateTime, Qt, QTime, QTimer
+from PySide6.QtCore import QDate, QDateTime, Qt, QTime, QTimer, Signal
 from PySide6.QtGui import QIntValidator, QKeySequence, QShortcut
 from PySide6.QtWidgets import (
     QAbstractItemView,
@@ -348,6 +348,16 @@ class ApproachEntryDialog(QDialog):
         self.accept()
 
 
+class _ClickFrame(QFrame):
+    """A line of the left column that opens its airport when clicked (layout A, 2026-12-25)."""
+    clicked = Signal()
+
+    def mouseReleaseEvent(self, e) -> None:  # noqa: N802 - Qt API
+        if e.button() == Qt.MouseButton.LeftButton and self.rect().contains(e.position().toPoint()):
+            self.clicked.emit()
+        super().mouseReleaseEvent(e)
+
+
 def _clear_layout(layout) -> None:
     """Remove every item now (hidden and detached at once, deleted later)."""
     while layout.count():
@@ -377,6 +387,15 @@ PLAY_ICON = '<path d="M7 4l12 8-12 8z" fill="{c}"/>'
 
 PACKAGES_FOLDER_KEY = "packages/folder"
 PACKAGES_AUTO_KEY = "packages/auto"
+ARCHIVE_FOLDER_KEY = "packages/archive_folder"
+
+
+def archive_folder() -> Optional[Path]:
+    """Settings > Flight packages > Archive folder: where the packages of archived flights are moved (operator
+    2026-12-25). None = not set (packages stay in the packages folder)."""
+    from ..theme import app_settings
+    v = str(app_settings().value(ARCHIVE_FOLDER_KEY, "") or "").strip()
+    return Path(v) if v else None
 
 
 def packages_folder(auto_only: bool = True) -> Optional[Path]:
@@ -830,56 +849,94 @@ class DispatchFlowPage(QWidget):
         self.detail.setOpenLinks(False)
         self.detail.anchorClicked.connect(self._detail_link)
         self.full_calc = False  # summary by default; 'Show full calculation' switches to the audit table
+        # NOTAMs tab: the list with a filter of the kinds to show above it (operator 2026-12-25)
+        self.notam_tab = QWidget()
+        ntv = QVBoxLayout(self.notam_tab)
+        ntv.setContentsMargins(0, 4, 0, 0)
+        ntv.setSpacing(4)
+        nrow = QHBoxLayout()
+        nrow.setContentsMargins(6, 0, 6, 0)
+        self.notam_filter_btn = QPushButton()
+        self.notam_filter_btn.setToolTip("Tick the kinds of NOTAMs to list. CAUTION NOTAMs are always listed; the "
+                                         "checks and the items to review are not changed by the filter.")
+        self.notam_filter_menu = QMenu(self.notam_filter_btn)
+        self.notam_filter_btn.setMenu(self.notam_filter_menu)
+        self._build_notam_filter()
+        nrow.addWidget(self.notam_filter_btn)
+        nrow.addStretch(1)
+        ntv.addLayout(nrow)
+        ntv.addWidget(self.notam_view, 1)
         for w, title in ((self.taf_view, "TAF"), (self.notam_view, "NOTAMs"), (self.checks_view, "Checks"),
                          (self.approaches_view, "Approaches"), (self.detail, "Calculation")):
             w.setObjectName("DetailCalc")
-            self.info_tabs.addTab(w, title)
-        self._temp_tab_index = self.info_tabs.addTab(self._build_temp_tab(), "Temperature")
+            self.info_tabs.addTab(self.notam_tab if w is self.notam_view else w, title)
+        self._temp_tab = self._build_temp_tab()
+        self.info_tabs.addTab(self._temp_tab, "Temperature")
         # the flight package summary (SIGWX, winds, closures, ...) as a tab of the flight (redesign 2026-12-24);
         # read when the tab is opened (a package takes seconds to read)
         self._pkg_holder = QWidget()
         QVBoxLayout(self._pkg_holder).setContentsMargins(0, 0, 0, 0)
         self._pkg_view_for: tuple = ()
-        self._pkg_tab_index = self.info_tabs.addTab(self._pkg_holder, "Flight package")
-        self.info_tabs.setTabVisible(self._pkg_tab_index, False)
+        # the first tab (operator 2026-12-25); shown only when the flight has a package
+        self.info_tabs.insertTab(0, self._pkg_holder, "Flight package")
+        self.info_tabs.setTabVisible(0, False)
+        self.info_tabs.setCurrentWidget(self.taf_view)
         self.info_tabs.currentChanged.connect(self._tab_shown)
         # 'Larger view': hide the timeline / table so the tabs get the full height (operator 2026-12-04)
         self.expand_btn = QPushButton("Larger view")
         self.expand_btn.setObjectName("RowButton")
         self.expand_btn.setCheckable(True)
-        self.expand_btn.setToolTip("Hide the route timeline / airport table to give the result the full height. "
-                                   "Click again to show it.")
+        self.expand_btn.setToolTip("Hide the route timeline and the left column to give the airport the whole screen. "
+                                   "Click again to show them.")
         self.expand_btn.toggled.connect(self._toggle_large)
         self.info_tabs.setCornerWidget(self.expand_btn, Qt.Corner.TopRightCorner)
         dv.addWidget(self.info_tabs, 1)
-        # redesign 2026-12-24: verdict + to-do, route timeline, evidence - one column that scrolls
-        det.setMinimumHeight(560)
+        # layout A (operator 2026-12-25): the route timeline across the top; below it the LEFT column (verdict with
+        # the NO-GO reasons, the airports of the flight, advice) and on the RIGHT the chosen airport with its tabs -
+        # always on screen, no page scrolling to reach the TAF / NOTAMs
+        det.setMinimumHeight(420)
         self.det_frame = det
-        content = QWidget()
-        content.setObjectName("FlowContent")
-        cl_ = QVBoxLayout(content)
+        left_col = QWidget()
+        left_col.setObjectName("FlowContent")
+        cl_ = QVBoxLayout(left_col)
         cl_.setContentsMargins(0, 0, 6, 0)
-        cl_.setSpacing(12)
+        cl_.setSpacing(10)
         cl_.addWidget(self.verdict_bar)
-        # 'To review before dispatch' checklist under the verdict (operator 2026-12-25, option A)
+        # the airports of the flight, each once, with the items to review and a 'Reviewed' tick
         self.review_frame = QFrame()
         self.review_frame.setObjectName("Card")
         rv_ = QVBoxLayout(self.review_frame)
-        rv_.setContentsMargins(16, 10, 16, 8)
+        rv_.setContentsMargins(12, 10, 12, 8)
         rv_.setSpacing(0)
         self.review_frame.hide()
         self.review_ticks: dict = {}
+        self._airport_rows: dict = {}
         cl_.addWidget(self.review_frame)
-        cl_.addWidget(route_box)
-        cl_.addWidget(det, 1)
+        cl_.addStretch(1)
         self.body_sa = QScrollArea()
         self.body_sa.setObjectName("FlowScroll")
         self.body_sa.setWidgetResizable(True)
         self.body_sa.setFrameShape(QFrame.Shape.NoFrame)
         self.body_sa.setHorizontalScrollBarPolicy(Qt.ScrollBarPolicy.ScrollBarAlwaysOff)
-        self.body_sa.setWidget(content)
+        self.body_sa.setWidget(left_col)
         self.body_sa.setStyleSheet("QScrollArea#FlowScroll, QWidget#FlowContent { background: transparent; }")
-        root.addWidget(self.body_sa, 1)
+        self.body_sa.setMinimumWidth(330)
+        self.flow_split = QSplitter(Qt.Orientation.Horizontal)
+        self.flow_split.setChildrenCollapsible(False)
+        self.flow_split.addWidget(self.body_sa)
+        self.flow_split.addWidget(det)
+        self.flow_split.setStretchFactor(0, 0)
+        self.flow_split.setStretchFactor(1, 1)
+        self.flow_split.setSizes([400, 900])
+        content = QWidget()
+        content.setObjectName("FlowContent")
+        content.setStyleSheet("QWidget#FlowContent { background: transparent; }")
+        vl_ = QVBoxLayout(content)
+        vl_.setContentsMargins(0, 0, 0, 0)
+        vl_.setSpacing(10)
+        vl_.addWidget(route_box)
+        vl_.addWidget(self.flow_split, 1)
+        root.addWidget(content, 1)
         self.d_use.hide()
         self.d_chart.hide()
         self.d_enter.hide()
@@ -2396,7 +2453,11 @@ class DispatchFlowPage(QWidget):
             rules = self.services.repo.load_ruleset()
         except Exception:
             return base
-        return approach_category(base, region, self._vref(), rules)[0]
+        vref = self._vref()
+        if vref is None:                          # default Vref of the aircraft type (operator 2026-12-25)
+            ac = self.services.repo.get_aircraft(self.aircraft.currentData() or "")
+            vref = ac.default_vref_kt if ac else None
+        return approach_category(base, region, vref, rules)[0]
 
     @staticmethod
     def _chart_text(ch: ApproachChart, cat: str) -> str:
@@ -3091,9 +3152,10 @@ class DispatchFlowPage(QWidget):
         self.detail.clear()
         for w in (self.taf_view, self.notam_view, self.checks_view, self.approaches_view):
             w.clear()
-        self.info_tabs.setTabText(3, "Approaches")
-        self.info_tabs.setTabText(1, "NOTAMs")
-        self.info_tabs.setTabText(2, "Checks")
+        self.info_tabs.setTabText(self._tab_i("approaches"), "Approaches")
+        self.info_tabs.setTabText(self._tab_i("notams"), "NOTAMs")
+        self.info_tabs.setTabText(self._tab_i("checks"), "Checks")
+        self._mark_checks_tab(None)
         self._empty_state()
         self.flight_list.clearSelection()
         if open_drawer:
@@ -3277,20 +3339,23 @@ class DispatchFlowPage(QWidget):
         self._render_checklist(checklist)
 
     def _render_checklist(self, checklist: list) -> None:
-        """'To review before dispatch' (operator 2026-12-25, option A): one thin line per airport, its tags and a
-        'Reviewed' tick (= the existing 'Checked' ticks for all its open items)."""
-        from ...palette import status_bg as _sbg
+        """Left column (layout A, operator 2026-12-25): every airport of the flight once - status, roles, why NOT
+        SUITABLE or what to review, and a 'Reviewed' tick (= the existing 'Checked' ticks of all its open items).
+        Click a line = that airport on the right. The advice (tankering) below."""
+        from ...engine.flight_todo import airport_list
         lay = self.review_frame.layout()
         _clear_layout(lay)
         self.review_ticks = {}
-        self.review_frame.setVisible(bool(checklist))
-        if not checklist:
+        self._airport_rows = {}
+        items = airport_list(self.rows)
+        advice = [x for x in checklist if x["row"] < 0]
+        self.review_frame.setVisible(bool(items or advice))
+        if not (items or advice):
             return
-        tickable = [x for x in checklist if x["can_tick"]]
+        tickable = [x for x in items if x["can_tick"]]
         head = QHBoxLayout()
-        t_ = QLabel("TO REVIEW BEFORE DISPATCH")
-        t_.setStyleSheet(f"color:{pal('muted')}; font-weight:700; font-size:8.5pt; letter-spacing:0.5px; "
-                         "background:transparent; padding-bottom:4px;")
+        t_ = QLabel("AIRPORTS")
+        t_.setObjectName("ListHead")
         head.addWidget(t_)
         head.addStretch(1)
         if tickable:
@@ -3298,84 +3363,112 @@ class DispatchFlowPage(QWidget):
             c_.setObjectName("Muted")
             head.addWidget(c_)
         lay.addLayout(head)
-        colours = {"check": (status_color(Status.CONDITIONAL), pal("border")),
-                   "notam": (pal("muted"), pal("border")),
-                   "caution": (status_color(Status.INVALID), _sbg(Status.INVALID)),
-                   "advice": (status_color(Status.CONDITIONAL), pal("border"))}
-        for n, it in enumerate(checklist):
-            row = QFrame()
-            row.setObjectName("ReviewRow")
-            row.setStyleSheet(f"QFrame#ReviewRow {{ background:transparent; border:none; "
-                              f"border-top:1px solid {pal('border') if n else 'transparent'}; }}")
-            h = QHBoxLayout(row)
-            h.setContentsMargins(0, 5, 0, 5)
-            h.setSpacing(8)
-            cb = QCheckBox()
-            cb.setToolTip("Reviewed: ticks 'Checked' on every open item of this airport (see Checks).")
-            cb.setChecked(it["reviewed"])
-            cb.setEnabled(it["can_tick"])
-            if not it["can_tick"]:
-                cb.setVisible(False)
-                sp = QWidget()
-                sp.setFixedWidth(cb.sizeHint().width())
-                h.addWidget(sp)
-            else:
-                cb.toggled.connect(lambda on, k=it["row"]: self.review_airport(k, on))
-                h.addWidget(cb)
-                self.review_ticks[it["icao"] + "|" + it["role"]] = cb
-            dim = it["reviewed"]
-            ic = QLabel(it["icao"])
-            ic.setFixedWidth(46)
-            ic.setStyleSheet(f"font-weight:700; color:{pal('muted') if dim else pal('text')}; background:transparent;")
-            h.addWidget(ic)
-            ro = QLabel(it["title"])
-            ro.setFixedWidth(150 if it["icao"] else 196)
-            ro.setStyleSheet(f"color:{pal('muted')}; background:transparent;")
-            if not it["icao"]:
-                ic.hide()
-            h.addWidget(ro)
-            for text, kind, tip in it["tags"]:
-                fg, bd = colours[kind]
-                if dim:
-                    fg = pal("muted")
-                tg = QLabel(text)
-                tg.setToolTip(tip)
-                tg.setStyleSheet(f"color:{fg}; background:{pal('panel')}; border:1px solid {bd}; border-radius:9px; "
-                                 "padding:1px 8px; font-size:8.5pt;")
-                h.addWidget(tg)
-            if dim:
-                done = QLabel("reviewed")
-                done.setStyleSheet(f"color:{status_color(Status.VALID)}; background:transparent; font-size:8.5pt;")
-                h.addWidget(done)
-            h.addStretch(1)
-            op = QPushButton("Open \u203a")
-            op.setObjectName("LinkButton")
-            op.setCursor(Qt.CursorShape.PointingHandCursor)
-            if it["row"] < 0:
-                op.clicked.connect(lambda _c=False: self.show_item(-1, "temperature"))
-            else:
-                what = "notams" if any(t[1] in ("notam", "caution") for t in it["tags"]) and not any(
-                    t[1] == "check" for t in it["tags"]) else "checks"
-                op.clicked.connect(lambda _c=False, k=it["row"], w=what: self.show_item(k, w))
-            h.addWidget(op)
+        lay.addSpacing(4)
+        colours = {"check": status_color(Status.CONDITIONAL), "notam": pal("muted"),
+                   "caution": status_color(Status.INVALID), "advice": status_color(Status.CONDITIONAL)}
+        icons = {Status.INVALID: "\u2717", Status.UNKNOWN: "?", Status.CONDITIONAL: "!", Status.VALID: "\u2713"}
+        for it in items:
+            st = it["status"]
+            if st == Status.CONDITIONAL and it["reviewed"]:
+                st = Status.VALID
+            row = _ClickFrame()
+            row.setObjectName("AirportRow")
+            row.setCursor(Qt.CursorShape.PointingHandCursor)
+            row.setToolTip("Open this airport on the right (TAF, NOTAMs, checks, minima)")
+            row.clicked.connect(lambda k=it["row"]: self.select_airport(k))
+            g = QGridLayout(row)
+            g.setContentsMargins(8, 6, 8, 6)
+            g.setHorizontalSpacing(8)
+            g.setVerticalSpacing(1)
+            ic = QLabel(icons.get(st, ""))
+            ic.setFixedWidth(14)
+            ic.setStyleSheet(f"color:{status_color(st)}; font-weight:800; background:transparent;")
+            g.addWidget(ic, 0, 0, Qt.AlignmentFlag.AlignTop)
+            name = QLabel(f"<b>{escape(it['icao'])}</b>&nbsp; <span style='color:{pal('muted')};'>"
+                          f"{escape(it['title'])}</span>")
+            name.setTextFormat(Qt.TextFormat.RichText)
+            name.setWordWrap(True)
+            name.setStyleSheet("background:transparent;")
+            g.addWidget(name, 0, 1)
+            lines = []
+            if it["reason"]:
+                lines.append(f"<span style='color:{status_color(it['status'])};'>{escape(it['reason'])}</span>")
+            if it["tags"]:
+                lines.append(" &middot; ".join(
+                    f"<span style='color:{pal('muted') if it['reviewed'] else colours[k]};'>{escape(t)}</span>"
+                    for t, k, _tip in it["tags"]))
+            if it["reviewed"]:
+                lines.append(f"<span style='color:{status_color(Status.VALID)};'>reviewed</span>")
+            if lines:
+                d_ = QLabel("<br>".join(lines))
+                d_.setTextFormat(Qt.TextFormat.RichText)
+                d_.setWordWrap(True)
+                d_.setStyleSheet("background:transparent; font-size:8.5pt;")
+                d_.setToolTip("\n".join(tip for _t, _k, tip in it["tags"]))
+                g.addWidget(d_, 1, 1)
+            if it["can_tick"]:
+                cb = QCheckBox()
+                cb.setToolTip("Reviewed: ticks 'Checked' on every open item of this airport (all its roles - see "
+                              "Checks).")
+                cb.setChecked(it["reviewed"])
+                cb.toggled.connect(lambda on, ks=tuple(it["rows"]): self.review_airport(ks, on))
+                g.addWidget(cb, 0, 2, Qt.AlignmentFlag.AlignTop)
+                self.review_ticks[it["icao"] + "|" + it["roles"][0]] = cb
+            g.setColumnStretch(1, 1)
             lay.addWidget(row)
+            self._airport_rows[it["icao"]] = (row, it["rows"])
+        for it in advice:
+            lay.addSpacing(6)
+            h_ = QLabel("ADVICE")
+            h_.setObjectName("ListHead")
+            lay.addWidget(h_)
+            adv = _ClickFrame()
+            adv.setObjectName("AirportRow")
+            adv.setCursor(Qt.CursorShape.PointingHandCursor)
+            adv.clicked.connect(lambda: self.show_item(-1, "temperature"))
+            av = QVBoxLayout(adv)
+            av.setContentsMargins(8, 6, 8, 6)
+            txt = QLabel(f"<b>{escape(it['title'])}</b><br><span style='color:{colours['advice']};'>"
+                         + "<br>".join(escape(t) for t, _k, _tip in it["tags"]) + "</span>")
+            txt.setTextFormat(Qt.TextFormat.RichText)
+            txt.setWordWrap(True)
+            txt.setStyleSheet("background:transparent; font-size:8.5pt;")
+            av.addWidget(txt)
+            lay.addWidget(adv)
+        self._mark_airport_row()
 
-    def review_airport(self, row: int, on: bool) -> None:
-        """'Reviewed' tick: acknowledge (or un-acknowledge) every open 'to check' item of the airport, then re-decide
-        the results without recalculating (same as ticking each 'Checked' in Checks)."""
+    def _mark_airport_row(self) -> None:
+        """Highlight the airport shown on the right in the left column."""
+        for _icao, (frame, rows) in getattr(self, "_airport_rows", {}).items():
+            try:
+                on = self.sel in rows
+                frame.setStyleSheet(
+                    f"QFrame#AirportRow {{ background:{pal('sel') if on else 'transparent'}; border:none; "
+                    f"border-left:3px solid {pal('accent') if on else 'transparent'}; border-radius:6px; }}"
+                    f"QFrame#AirportRow:hover {{ background:{pal('sel') if on else pal('hover')}; }}")
+            except RuntimeError:  # replaced by a new list
+                pass
+
+    def review_airport(self, rows, on: bool) -> None:
+        """'Reviewed' tick: acknowledge (or un-acknowledge) every open 'to check' item of the airport - of all its
+        roles (one checklist line per airport) - then re-decide the results without recalculating (same as ticking
+        each 'Checked' in Checks)."""
         from ...engine.flow import flow_summary
-        if not (0 <= row < len(self.rows)) or self.last is None:
+        rows = [rows] if isinstance(rows, int) else list(rows)
+        rows = [k for k in rows if 0 <= k < len(self.rows)]
+        if not rows or self.last is None:
             return
-        r = self.rows[row]
-        key = f"{r.icao}|{r.role}"
-        if on:
-            now = datetime.now(UTC).strftime("%d %H%MZ")
-            for c in r.conditions:
-                if c not in r.acknowledged:
-                    self.acks.setdefault(key, {})[c] = now
-        else:
-            for c in r.acknowledged:
-                self.acks.get(key, {}).pop(c, None)
+        now = datetime.now(UTC).strftime("%d %H%MZ")
+        for k in rows:
+            r = self.rows[k]
+            key = f"{r.icao}|{r.role}"
+            if on:
+                for c in r.conditions:
+                    if c not in r.acknowledged:
+                        self.acks.setdefault(key, {})[c] = now
+            else:
+                for c in r.acknowledged:
+                    self.acks.get(key, {}).pop(c, None)
         sel = (self.rows[self.sel].icao, self.rows[self.sel].role) if 0 <= self.sel < len(self.rows) else None
         self.rows = flow_summary(self.last, self._ack_sets())
         self._show_rows()
@@ -3385,43 +3478,43 @@ class DispatchFlowPage(QWidget):
         self._save_flow()
 
     def _todo_card(self, it: dict) -> QFrame:
+        """One reason under the verdict - stacked (chip + airport, reason, buttons) to fit the left column (layout A,
+        operator 2026-12-25)."""
         from ...palette import status_bg as _sbg
         st = Status(it["status"])
         card = QFrame()
         card.setObjectName("TodoCard")
         card.setStyleSheet(f"QFrame#TodoCard {{ background:{pal('panel')}; border:1px solid {pal('border')}; "
                            f"border-left:4px solid {status_color(st)}; border-radius:8px; }}")
-        h = QHBoxLayout(card)
-        h.setContentsMargins(12, 8, 10, 8)
-        h.setSpacing(12)
+        v = QVBoxLayout(card)
+        v.setContentsMargins(10, 8, 10, 8)
+        v.setSpacing(4)
         word = {"advice": "ADVICE", "caution": "CAUTION"}.get(it["kind"]) or {
             Status.INVALID: "NOT SUITABLE", Status.UNKNOWN: "NO DATA", Status.CONDITIONAL: "CHECK"}.get(st, st.value)
+        top = QHBoxLayout()
+        top.setSpacing(8)
         chip = QLabel(word)
         chip.setAlignment(Qt.AlignmentFlag.AlignCenter)
-        chip.setFixedSize(104, 22)
+        chip.setFixedHeight(20)
         chip.setStyleSheet(f"background:{_sbg(st)}; color:{status_color(st)}; font-weight:700; font-size:8pt; "
-                           "border-radius:11px;")
-        cv = QVBoxLayout()
-        cv.addWidget(chip)
-        cv.addStretch(1)
-        h.addLayout(cv)
-        tv = QVBoxLayout()
-        tv.setSpacing(1)
+                           "border-radius:10px; padding:0 8px;")
+        top.addWidget(chip)
         title = QLabel(it["title"])
         title.setObjectName("TodoTitle")
+        title.setWordWrap(True)
+        top.addWidget(title, 1)
+        v.addLayout(top)
         main_text, _, caution = it["text"].partition("\nCAUTION NOTAM: ")
         text = QLabel(main_text)
         text.setWordWrap(True)
         text.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
-        tv.addWidget(title)
-        tv.addWidget(text)
+        v.addWidget(text)
         if caution:      # closures in force during the window: red line under the reason (mockup 2026-12-25)
             cl = QLabel("CAUTION NOTAM: " + caution)
             cl.setWordWrap(True)
             cl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
             cl.setStyleSheet(f"color:{status_color(Status.INVALID)}; background:transparent;")
-            tv.addWidget(cl)
-        h.addLayout(tv, 1)
+            v.addWidget(cl)
         row = it["row"]
         buttons = []
         if it["kind"] in ("airport", "caution"):
@@ -3430,20 +3523,22 @@ class DispatchFlowPage(QWidget):
                 "details": ("Show details", "checks"), "temperature": ("Details", "temperature")}[it["action"]]
         buttons.append((main[0], lambda _c=False, k=row, a=main[1]: self.show_item(k, a),
                         it["action"] == "replace"))
+        br = QHBoxLayout()
+        br.setSpacing(6)
         for label, fn, primary in buttons:
             b_ = QPushButton(label)
-            b_.setFixedWidth(150)
             if primary:
                 b_.setObjectName("Primary")
             b_.clicked.connect(fn)
-            h.addWidget(b_, 0, Qt.AlignmentFlag.AlignVCenter)
+            br.addWidget(b_)
+        br.addStretch(1)
+        v.addLayout(br)
         return card
 
     def show_item(self, row: int, what: str) -> None:
         """A 'to resolve' card's button: the airport (or the temperature) below, on the right tab."""
         if what == "temperature":
             self.info_tabs.setCurrentIndex(self._temp_tab_index)
-            self.body_sa.ensureWidgetVisible(self.det_frame, 0, 0)
             return
         if not (0 <= row < len(self.rows)):
             return
@@ -3451,11 +3546,44 @@ class DispatchFlowPage(QWidget):
         if what == "replace":
             self.find_replacement()
             return
-        tab = {"taf": self.taf_view, "notams": self.notam_view, "checks": self.checks_view}.get(what)
+        tab = {"taf": self.taf_view, "notams": self.notam_tab, "checks": self.checks_view}.get(what)
         if tab is not None:
             self.info_tabs.setCurrentWidget(tab)
-        target = self.timeline_frame if what == "taf" else self.det_frame
-        self.body_sa.ensureWidgetVisible(target, 0, 40)
+        # layout A: the airport and its tabs are always on screen (right side) - nothing to scroll to
+
+    def _mark_checks_tab(self, st) -> None:
+        """A coloured dot on the Checks tab when the airport has checks (an icon: the theme's tab colours stay)."""
+        from PySide6.QtGui import QColor, QIcon, QPainter, QPixmap
+        i = self._tab_i("checks")
+        if st is None:
+            self.info_tabs.setTabIcon(i, QIcon())
+            self.info_tabs.setTabToolTip(i, "")
+            return
+        pm = QPixmap(12, 12)
+        pm.fill(Qt.GlobalColor.transparent)
+        p_ = QPainter(pm)
+        p_.setRenderHint(QPainter.RenderHint.Antialiasing)
+        p_.setPen(Qt.PenStyle.NoPen)
+        p_.setBrush(QColor(status_color(st)))
+        p_.drawEllipse(1, 1, 10, 10)
+        p_.end()
+        self.info_tabs.setTabIcon(i, QIcon(pm))
+        self.info_tabs.setTabToolTip(i, "Failed checks - open to see why" if st == Status.INVALID
+                                     else "Items to check - open to review them")
+
+    # tabs found by their widget, never by position (the Flight package tab is first and may be hidden)
+    @property
+    def _temp_tab_index(self) -> int:
+        return self.info_tabs.indexOf(self._temp_tab)
+
+    @property
+    def _pkg_tab_index(self) -> int:
+        return self.info_tabs.indexOf(self._pkg_holder)
+
+    def _tab_i(self, name: str) -> int:
+        w = {"notams": self.notam_tab, "checks": self.checks_view, "approaches": self.approaches_view,
+             "calculation": self.detail, "taf": self.taf_view}[name]
+        return self.info_tabs.indexOf(w)
 
     def _refresh_package_tab(self) -> None:
         paths = tuple(self._package_paths)
@@ -3502,6 +3630,7 @@ class DispatchFlowPage(QWidget):
 
     def _toggle_large(self, on: bool) -> None:
         self.route_box.setVisible(not on)
+        self.body_sa.setVisible(not on)
         self.expand_btn.setText("Show airport table" if on else "Larger view")
 
     def resizeEvent(self, e) -> None:  # noqa: N802 - Qt API
@@ -3535,6 +3664,7 @@ class DispatchFlowPage(QWidget):
         now = datetime.now(timezone.utc)
         arch = {f["id"]: is_archived(f.get("sta"), now, f.get("archived")) for f in flows}
         archived = [f for f in flows if arch[f["id"]]]
+        self._move_archived_packages(archived)
         active = [f for f in flows if not arch[f["id"]]]
         active.sort(key=lambda f: (f["std"] is None, f["std"] or now))   # next departure first
         self.active_btn.setText(f"Active ({len(active)})")
@@ -3555,6 +3685,36 @@ class DispatchFlowPage(QWidget):
                 self.flight_list.setCurrentItem(it)
         self.flight_list.verticalScrollBar().setValue(keep_scroll)  # the minute refresh does not jump the list
         self._filter_flights(self.flight_search.text())
+
+    def _move_archived_packages(self, archived: list) -> None:
+        """Archived flights: their package moves from the packages folder to the archive folder (operator
+        2026-12-25), and the flight keeps pointing at its files. A file in use is tried again at the next look."""
+        from ...data.package_inbox import archive_package
+        dest, root = archive_folder(), packages_folder(auto_only=False)
+        if dest is None or root is None or not root.is_dir():
+            return
+        moved, failed = [], []
+        for f in archived:
+            st = self.services.repo.get_flow(f["id"]) or {}
+            if not st.get("package") or st.get("package_archived"):
+                continue
+            try:
+                new = archive_package(st, root, dest)
+            except OSError as exc:
+                failed.append(f"{f.get('flight_number') or f['id']}: {exc}")
+                continue
+            if new is None:
+                continue
+            self.services.repo.update_flow_state(f["id"], {"package": new, "package_archived": str(dest)})
+            moved.append(f.get("flight_number") or str(f["id"]))
+            if f["id"] == self.flow_id:
+                self._package_paths = list(new)
+                self._refresh_package_tab()
+        if moved:
+            self.main.status(f"Archive folder: package of {', '.join(moved)} moved to {dest}.")
+        if failed and failed != getattr(self, "_archive_failed", None):
+            self.main.status("Archive folder: not moved yet (tried again in a minute) - " + "; ".join(failed))
+        self._archive_failed = failed
 
     def _filter_flights(self, text: str) -> None:
         t = (text or "").strip().upper()
@@ -3639,6 +3799,7 @@ class DispatchFlowPage(QWidget):
         self.sel = i
         for k, card in enumerate(self.cards):
             card.set_selected(k == i)
+        self._mark_airport_row()
         self.timeline.set_selected(i)
         self.flight_tl.select_row(i)
         row = self.rows[i]
@@ -3724,6 +3885,57 @@ class DispatchFlowPage(QWidget):
                     "&#9432; Explanation</a></p>" + html)
             html += "<p><a href='#full'>Show full calculation (every step, for audit)</a></p>"
         self.detail.setHtml(html)
+
+    # ---- NOTAMs tab filter (operator 2026-12-25): kinds to list, kept in the user settings
+    NOTAM_FILTER_KEY = "notams/hidden_groups"
+
+    def hidden_notam_groups(self) -> frozenset:
+        from ...engine.notam_view import DEFAULT_HIDDEN
+        from ..theme import app_settings
+        if not app_settings().contains(self.NOTAM_FILTER_KEY):
+            return DEFAULT_HIDDEN               # never changed: only the kinds relevant for dispatch
+        v = app_settings().value(self.NOTAM_FILTER_KEY, "") or ""
+        return frozenset(x for x in (v if isinstance(v, list) else str(v).split(",")) if x)
+
+    def set_hidden_notam_groups(self, groups) -> None:
+        from ..theme import app_settings
+        groups = set(groups) - {"closure"}
+        app_settings().setValue(self.NOTAM_FILTER_KEY, ",".join(sorted(groups)))
+        for key, cb in getattr(self, "notam_filter_boxes", {}).items():
+            if key != "closure" and cb.isChecked() == (key in groups):
+                cb.blockSignals(True)
+                cb.setChecked(key not in groups)
+                cb.blockSignals(False)
+        self._notam_filter_text()
+        if 0 <= self.sel < len(self.rows):
+            self._fill_info_tabs(self.rows[self.sel])
+
+    def _notam_filter_text(self) -> None:
+        n = len(self.hidden_notam_groups() - {"closure"})
+        self.notam_filter_btn.setText(f"Filter: {n} kind(s) hidden" if n else "Filter: all kinds")
+
+    def _build_notam_filter(self) -> None:
+        """The filter drop-down: one tick box per kind (QWidgetAction, so the list stays open while ticking)."""
+        from PySide6.QtWidgets import QWidgetAction
+        from ...engine.notam_view import GROUPS
+        hidden = self.hidden_notam_groups()
+        m = self.notam_filter_menu
+        a_all = m.addAction("Show all kinds")
+        a_all.triggered.connect(lambda _c=False: self.set_hidden_notam_groups(set()))
+        m.addSeparator()
+        self.notam_filter_boxes = {}
+        for key, title, _cats in GROUPS:
+            cb = QCheckBox(title + ("  (CAUTION - always listed)" if key == "closure" else ""))
+            cb.setChecked(key == "closure" or key not in hidden)
+            cb.setEnabled(key != "closure")
+            cb.setStyleSheet("QCheckBox { padding: 4px 12px; }")
+            cb.toggled.connect(lambda on, k=key: self.set_hidden_notam_groups(
+                (self.hidden_notam_groups() - {k}) if on else (self.hidden_notam_groups() | {k})))
+            wa = QWidgetAction(m)
+            wa.setDefaultWidget(cb)
+            m.addAction(wa)
+            self.notam_filter_boxes[key] = cb
+        self._notam_filter_text()
 
     def _notam_link(self, url) -> None:
         """'Full NOTAM' link: the complete NOTAM as pasted (all fields), readable and copyable.
@@ -4158,18 +4370,21 @@ class DispatchFlowPage(QWidget):
         from ...reports.html_report import notam_section, taf_section
         a = row.assessment
         self.taf_view.setHtml(resolve(taf_section(a)) if a is not None else "")
-        self.notam_view.setHtml(resolve(notam_section(a, decode=True, show_all=getattr(self, "_notams_all", False)))
+        self.notam_view.setHtml(resolve(notam_section(a, decode=True, show_all=getattr(self, "_notams_all", True),
+                                                      hidden_groups=self.hidden_notam_groups()))
                                 if a is not None else "")
         v = relevant_notams(a) if a is not None else None
         if v is None:
-            self.info_tabs.setTabText(1, "NOTAMs")
+            self.info_tabs.setTabText(self._tab_i("notams"), "NOTAMs")
         else:  # operator 2026-12-24: the count is the CAUTION NOTAMs, then all
             cau, tot = len(v["caution"]), len(v["all"])
-            self.info_tabs.setTabText(1, f"NOTAMs ({cau} caution / {tot})" if cau else f"NOTAMs ({tot})")
-            self.info_tabs.setTabToolTip(1, f"{cau} CAUTION (closures, declared distances, curfew, ILS), "
+            self.info_tabs.setTabText(self._tab_i("notams"), f"NOTAMs ({cau} caution / {tot})" if cau else f"NOTAMs ({tot})")
+            self.info_tabs.setTabToolTip(self._tab_i("notams"), f"{cau} CAUTION (closures, declared distances, curfew, ILS), "
                                             f"{len(v['review'])} with no automatic check, {tot} in all")
         why, cond = self._check_items(row)
-        self.info_tabs.setTabText(2, f"Checks ({len(why) + len(cond)})")
+        self.info_tabs.setTabText(self._tab_i("checks"), f"Checks ({len(why) + len(cond)})")
+        # highlighted when there are checks (operator 2026-12-25): red dot = failed, amber = to check
+        self._mark_checks_tab(Status.INVALID if why else Status.CONDITIONAL if cond else None)
         self._checks_row = row
         html = []
         if row.status != Status.VALID and row.assessment is not None:
@@ -4207,7 +4422,7 @@ class DispatchFlowPage(QWidget):
         from ...engine.flow import approach_overview
         if row.role == "DEP" or row.assessment is None:
             self.d_use_menu.clear()
-            self.info_tabs.setTabText(3, "Approaches")
+            self.info_tabs.setTabText(self._tab_i("approaches"), "Approaches")
             self.approaches_view.setHtml(f"<p style='color:{pal('muted')};'>Departure: only the take-off minimum "
                                          "is checked.</p>")
             return
@@ -4253,8 +4468,8 @@ class DispatchFlowPage(QWidget):
                         f"<a href='edit:{c.id}' style='color:{accent};'>Edit</a></td></tr>")
         self._fill_use_menu(row, ov, chart_id, missing)
         n_ok = sum(1 for o in ov if o["status"] in ("USED", "usable"))
-        self.info_tabs.setTabText(3, f"Approaches ({n_ok}/{len(ov) + len(missing)})")
-        self.info_tabs.setTabToolTip(3, f"{n_ok} usable of {len(ov) + len(missing)} saved approaches")
+        self.info_tabs.setTabText(self._tab_i("approaches"), f"Approaches ({n_ok}/{len(ov) + len(missing)})")
+        self.info_tabs.setTabToolTip(self._tab_i("approaches"), f"{n_ok} usable of {len(ov) + len(missing)} saved approaches")
         if not rows:
             self.approaches_view.setHtml(f"<p style='color:{muted};'>No approach saved for {escape(row.icao)} "
                                          "- use Enter approach.</p>")

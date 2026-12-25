@@ -81,6 +81,9 @@ AIRCRAFT_FIELDS = [
     FieldSpec("min_runway_width_m", "Min runway width (m)", "int"),
     FieldSpec("required_rff_category", "Required RFF category (fallback if not in OM-A)", "int"),
     FieldSpec("approach_category", "ICAO approach category (A-D)", "choice", choices=["", "A", "B", "C", "D"]),
+    FieldSpec("default_vref_kt", "Default Vref (kt) - USA / Canada approach category", "int",
+              tooltip="Typical landing Vref of the type, used when a flight has no Vref entered (the flight's own "
+                      "Vref always wins). USA / Canada: Vref up to 140 kt = CAT C, above = CAT D."),
     FieldSpec("oma_family", "OM-A table key (aircraft family, or blank)",
               tooltip="Links the type to OM-A tables (RFFS, crosswind, fleet list)."),
     FieldSpec("data_source", "Data source (AFM / OM-B reference)", required=True),

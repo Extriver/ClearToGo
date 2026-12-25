@@ -143,6 +143,7 @@ class AircraftTypeRow(Base):
     data_source: Mapped[str] = mapped_column(String(200), default="")
     approach_category: Mapped[str] = mapped_column(String(2), default="")
     oma_family: Mapped[str] = mapped_column(String(10), default="")
+    default_vref_kt: Mapped[Optional[int]] = mapped_column(Integer, nullable=True)   # operator 2026-12-25
 
 
 class RuleRow(Base):

@@ -196,10 +196,13 @@ class FlightSummaryView(QWidget):
         roles = roles or {}
         f = pkg.flight
         lay = QVBoxLayout(self)
-        lay.setContentsMargins(0, 0, 0, 0)
+        # a gap under the flight's own tab bar: the second-level tabs must not cover it (operator 2026-12-25)
+        lay.setContentsMargins(6, 8, 6, 0)
         self.tabs = QTabWidget()
         self.tabs.setObjectName("SubTabs")  # second-level tabs: underlined, not boxed (operator 2026-12-24)
         self.tabs.setDocumentMode(True)
+        # no base line under / over the bar: it showed as a line broken by the selected tab (operator 2026-12-25)
+        self.tabs.tabBar().setDrawBase(False)
         lay.addWidget(self.tabs)
         std, sta = f.get("std_dt"), f.get("sta_dt")
         self.views: dict[str, QTextBrowser] = {}

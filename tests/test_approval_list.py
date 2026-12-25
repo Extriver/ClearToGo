@@ -202,3 +202,37 @@ def test_repository_imports_an_excel_list(tmp_path):
     res = repo.import_approval_list("XY10", f, "FICTIONAL")
     assert res["rows"] == 2 and repo.approval_families_loaded() == ["XY10"]
     assert repo.get_airport("EGLL").type_approvals["XY10"]["markings"] == []
+
+
+def test_operator_removes_duplicates_and_adds_notes():
+    # operator 2026-12-25 (Q15): duplicates listed by mistake dropped (first row kept); notes are information only
+    from cleartogo.data.approval_list import operator_fixes
+    es = [E(1, "XAAA", "AAA"), E(2, "XBBB", "BBB"), E(3, "XAAA", "AAA"), E(4, "XCCC", "CC")]
+    es.append(E(5, "XEEE", ""))
+    operator_fixes(es, [["XCCC", "CC", "XCCC", "CCC", "fictional IATA"]], ["XAAA"], {"XBBB": "closed in 2020"},
+                   ["XEEE"])
+    validate(es)
+    assert [e.row for e in es] == [1, 2, 4, 5] and not any(e.issues for e in es)   # XEEE: no IATA, not an issue
+    assert "no IATA code" in es[3].note and validate([E(6, "XFFF", "")])[0].issues == ["IATA code missing"]
+    assert es[1].note == "OPERATOR NOTE: closed in 2020" and es[2].iata == "CCC"
+
+
+def test_a_new_pack_corrects_the_stored_list_without_a_new_import(tmp_path, monkeypatch):
+    from cleartogo.core.enums import RuleSourceType
+    from cleartogo.rules.rule import Rule, RuleSet
+    repo = Repository(Database(tmp_path / "r.db"))
+    es = validate([E(1, "XAAA", "AA"), E(2, "XBBB", "BBB"), E(3, "XBBB", "BBB"), E(4, "XDDD", "DDD")])
+    repo.store_approval_list("XY10", es, "FICTIONAL", "list.pdf", "abc")
+    monkeypatch.setattr(repo, "load_ruleset", lambda: RuleSet([]))
+    assert repo.reapply_approval_fixes() == 0                       # no fixes: nothing touched
+    rule = Rule("OPR-APL-001", "test", "", RuleSourceType.DISPATCHER, "Airports",
+                parameters={"corrections": {"XY10": [["XAAA", "AA", "XAAA", "AAA", "fictional"]]},
+                            "remove_duplicates": {"XY10": ["XBBB"]}, "notes": {"XY10": {"XDDD": "closed"}}})
+    monkeypatch.setattr(repo, "load_ruleset", lambda: RuleSet([rule]))
+    assert repo.reapply_approval_fixes() == 1
+    rows = repo.approval_entries("XY10")
+    assert [(r.row_no, r.iata, r.needs_review) for r in rows] == [(1, "AAA", False), (2, "BBB", False),
+                                                                    (4, "DDD", False)]
+    assert "closed" in rows[2].note
+    assert repo.reapply_approval_fixes() == 0                       # applied once only
+    assert len([x for x in repo.approval_lists() if x.aircraft_family == "XY10"]) == 2   # old list kept inactive

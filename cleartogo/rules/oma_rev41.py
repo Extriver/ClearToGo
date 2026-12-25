@@ -702,15 +702,31 @@ def oma_rules() -> list[Rule]:
         # operator corrections of the authorised airports lists (company data, never in the installer)
         Rule("OPR-APL-001", "Authorised airports lists - operator corrections applied at import",
              "Operator 2026-11-16: rows of the type lists whose source document is wrong (columns swapped, ICAO "
-             "truncated, wrong IATA) are corrected when the list PDF is imported. The source values are kept in the "
-             "entry note. Rows: [source ICAO, source IATA, ICAO, IATA, reason] per aircraft family.",
+             "truncated, wrong IATA) are corrected when the list PDF is imported (and in the stored list when a new "
+             "OM-A pack arrives). The source values are kept in the entry note. Rows: [source ICAO, source IATA, ICAO, "
+             "IATA, reason] per aircraft family; remove_duplicates: ICAO codes listed twice by mistake (first row "
+             "kept); notes: information added to an entry (operator 2026-12-25).",
              Src.DISPATCHER, "Airports", source_document="Operator confirmation (dispatcher, 2026-11-16)",
              logic_ref="data.approval_list.parse_pdf",
              parameters={"corrections": {"A320": [
                              ["PEK", "ZBA", "ZBAA", "PEK", "columns swapped and ICAO truncated in source - Beijing Capital"],
                              ["PVG", "ZSP", "ZSPD", "PVG", "columns swapped and ICAO truncated in source - Shanghai Pudong"],
                              ["SZX", "ZGS", "ZGSZ", "SZX", "columns swapped and ICAO truncated in source - Shenzhen"],
-                             ["UCFM", "FRU", "UCFM", "BSZ", "IATA for UCFM is BSZ (operator)"]]}},
+                             ["UCFM", "FRU", "UCFM", "BSZ", "IATA for UCFM is BSZ (operator)"],
+                             # operator 2026-12-25 (register Q15)
+                             ["HYD", "VOHS", "VOHS", "HYD", "columns swapped in source - Hyderabad"],
+                             ["OJAI", "AM", "OJAI", "AMM", "IATA for OJAI (Amman Queen Alia) is AMM"],
+                             ["HHMS", "MS", "HHMS", "ASM", "IATA for HHMS (Asmara) is ASM"],
+                             ["EPWA", "WA", "EPWA", "WAW", "IATA for EPWA (Warsaw Chopin) is WAW"],
+                             ["EKVG", "FAO", "EKVG", "FAE", "FAO is Faro (LPFR); IATA for EKVG (Vagar) is FAE"],
+                             ["EGPD", "GDN", "EGPD", "ABZ", "IATA for EGPD (Aberdeen) is ABZ (GDN is Gdansk)"],
+                             ["LRIQ", "FLR", "LIRQ", "FLR", "ICAO for Florence (FLR) is LIRQ"]]},
+                         # operator 2026-12-25 (Q15): listed twice by mistake - the first row kept
+                         "remove_duplicates": {"A320": ["EGBB", "UWKD", "LDPL", "ENTC"]},
+                         "notes": {"A320": [["EDDT", "Berlin Tegel - closed in 2020 (operator 2026-12-25)"],
+                                            ["EYKI", "Kaisiadorys, Lithuania - civil airport (operator 2026-12-25)"]]},
+                         # operator 2026-12-25 (Q15): airports with no IATA code (a missing IATA is not an issue)
+                         "no_iata": {"A320": ["EYKI"]}},
              verification_status=V.DRAFT, severity=Sev.ADVISORY),
     ]
 

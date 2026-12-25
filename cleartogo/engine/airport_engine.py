@@ -157,7 +157,13 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
     # published minima (Approach Minima Database) for the aircraft category; EDTO: category C (OM-A 10.5.1.7.2)
     cat = "C" if role == AirportRole.EDTO_ALTERNATE else (aircraft.approach_category if aircraft else "")
     # USA / Canada (operator sheet OPR-USCAN-001, 2026-12-16): Vref up to 140 kt CAT C, above CAT D - every role
-    cat, cat_note = region_rules.approach_category(cat, airport.region if airport else "", flight.vref_kt, rules)
+    vref = flight.vref_kt
+    vref_default = vref is None and aircraft is not None and aircraft.default_vref_kt is not None
+    if vref_default:
+        vref = aircraft.default_vref_kt          # operator 2026-12-25: default Vref of the aircraft type
+    cat, cat_note = region_rules.approach_category(cat, airport.region if airport else "", vref, rules)
+    if vref_default and cat_note:
+        cat_note = cat_note.replace(f"Vref {vref} kt", f"Vref {vref} kt (default of the aircraft type {aircraft.code})", 1)
     airport, supplied = apply_charts(airport, cat)
     forced = ""
     if role != AirportRole.DEPARTURE:
@@ -193,13 +199,14 @@ def assess_airport(flight: Flight, role: AirportRole, icao: str, airport: Option
         window_assumed=assumed,
     )
     if cat_note:
-        ctx.flags["approach_category"] = {"category": cat, "note": cat_note, "vref": flight.vref_kt}
+        ctx.flags["approach_category"] = {"category": cat, "note": cat_note, "vref": vref,
+                                          "vref_default": vref_default}
     if start and end:
         try:
             ctx.notam_effects = analyze_notams(
                 notams, icao, start, end,
                 informational_categories=rules.param("DEMO-NOTAM-001", "informational_categories", []),
-                operator_relevance=_opr_notam(rules))
+                operator_relevance=({**_opr_notam(rules), "airport_role": role.name} if _opr_notam(rules) else None))
         except Exception as exc:
             failures.append(internal_error_check("NOTAM analysis", exc))
     try:

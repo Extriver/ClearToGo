@@ -1020,14 +1020,15 @@ See git history and `docs/ARCHITECTURE.md`.
 ## Information required from you (next)
 1. **Review the DRAFT OM-A rules** (Operational Rules page plus `docs/OMA_REQUIREMENTS_REGISTER.md`) and answer
    questions Q1–Q12.
-2. **Base tailwind limit** for the A320 and A330 with its source (Q8), and any fleet-directive wind limits.
+2. ~~Base tailwind limit (Q8)~~ - closed 2026-11-16 from the A320 / A330 FCOMs (rules FCOM-A320-LIM-01 /
+   FCOM-A330-LIM-01, per registration). Still welcome: any fleet-directive wind limits.
 3. Authorised airports: use (Q14); A320 corrections (Q15); A330 pair-table meaning (Q16); A330 entry corrections
    (Q17); A/B/C categories; the USA Special PIC list.
 4. **Airport data source** for the airports you dispatch to (Jeppesen minima, runway lighting, RFFS category),
    from an authorised source.
 5. **Priority** for the next OM-A sections (suggested order: fuel 10.1.8, failed equipment and LVP 10.4, en-route
    alternates 10.1.5.5).
-6. Company policy on maximum METAR/TAF age (not in the OM-A).
+6. Company policy on maximum METAR age (not in the OM-A). TAF: closed 2026-12-25 - used within its own validity period, no separate age limit. Q32 / Q40 closed 2026-12-25: round up (note 4 not in use since 2026-12-16).
 
 ## Roadmap
 - **Phase 2 (continue):** next OM-A sections and operator verification of DRAFT rules. Airport minima are entered
@@ -1114,6 +1115,35 @@ See git history and `docs/ARCHITECTURE.md`.
       'Reviewed' tick = the existing 'Checked' acknowledgement of all its open items; NOT SUITABLE reasons can
       never be ticked). A CHECK flight shows only the amber line + the checklist. Closures: an airport is NOT
       SUITABLE only when no usable runway / approach is left (existing engine); otherwise CAUTION tag.
+    - Archive folder (operator 2026-12-25, Settings > Flight packages): when a flight is archived (STA passed or by
+      hand) its package moves from the packages folder to the archive folder (`package_inbox.archive_package`:
+      sub-folder whole, loose files into '<FLIGHT>_<DATE>/'; only packages inside the packages folder; nothing
+      overwritten; a file in use is retried at the next minute). The flight keeps pointing at its files; its package
+      key is kept so newer files still update the same flight. Empty = nothing moves.
+    - NOTAMs tab filter (operator 2026-12-25 'lights are important - a filter where I tick which NOTAMs to show'):
+      'Filter' drop-down above the list with one tick per kind (`notam_view.GROUPS`, kept in the user settings).
+      Unticked kinds are not listed but counted by ID and kind; CAUTION kinds (closures, hours) are always listed;
+      display only - checks, review items and the report are unchanged. Default (operator 2026-12-25, 'show all the notams, and mark the relevant ones'): every kind ticked (`notam_view.DEFAULT_HIDDEN` empty) and the tab opens on ALL NOTAMs, relevant first - badges CAUTION / PENALTY / TO REVIEW, the rest marked INFO and greyed with 'no effect: <reason>'; 'Show relevant only' link for the short view.
+    - TAF box (operator 2026-12-25, 'below minima = NO GO, according to the OM-A table'): a group the OM-A 10.1.7.4 table makes APPLICABLE and below minima = red 'fails' (NO GO, unchanged); a group below minima that the table says 'may be disregarded' (dual approval SOM + PIC; persistent TEMPO at the destination also note 1) = amber with that condition (CHECK, unchanged). Display only. DEMO-WX-001: no separate TAF age - its own validity.
+    - Q15 A320 list corrections (operator 2026-12-25) in OPR-APL-001 (`oma_rev41.py` - NEW OM-A PACK NEEDED): corrections, `remove_duplicates`, `notes`, `no_iata` (`approval_list.operator_fixes`); `Repository.reapply_approval_fixes` corrects the STORED list at start and after an OM-A pack import (no PDF re-import; old list kept inactive). EYKI = Kaisiadorys, no IATA. Open: URRR, EZNV.
+    - Second-level tabs (flight package: Overview / Winds ...) no longer cover the flight's tab bar (gap above, own pane offset). Smooth animations (operator 2026-12-25): `ui/animations.py` - a page shown in a stack (tab change, navigation) fades in (170 ms), buttons pulse when pressed (150 ms); the effect is removed at the end; Settings > Appearance 'Smooth animations' (off by default in headless runs). Setup Builder knows the new OPR-APL-001 keys (remove_duplicates, notes rows [ICAO, note], no_iata).
+    - Flight screen LAYOUT A (operator 2026-12-25, mockup choice): route timeline across the top; below it a splitter - LEFT column (`body_sa`): verdict with the NO-GO reason cards (stacked to fit) and the AIRPORTS list (`flight_todo.airport_list`: every airport once, worst first, reason / items to review, 'Reviewed' tick, click = open; advice below) replacing the wide 'To review before dispatch' box; RIGHT: the chosen airport (tiles, checks) with its tabs, always on screen (no page scrolling). 'Larger view' hides the timeline and the left column.
+    - Second-level tabs: tab bar base line off (`setDrawBase(False)`) - it showed as a line broken by the selected tab (Night mode). Checks tab highlighted (operator 2026-12-25): red dot = failed checks, amber = items to check (`_mark_checks_tab`, an icon so the theme's tab colours stay).
+    - Flight package tab moved first in the flight tabs (operator 2026-12-25); tabs are found by widget (`_tab_i`), never by position.
+    - 'To review before dispatch': one line per AIRPORT (operator 2026-12-25, 'why 2 separate KJFK?') - an airport with two roles (destination + EDTO airport) keeps both checks (different time windows) but is listed once, its NOTAMs counted once by id; the tick reviews every role.
+    - FIX: FAA 'NAV ILS RWY 22L IM U/S' (inner marker) was read as an ILS outage (ILS treated unusable + CAUTION
+      'ILS INOP'); now a marker NOTAM (no OM-A penalty for the inner marker) that stays for review.
+    - FIX: taxiway closures naming runways as boundaries ('TWY E BTN APCH END RWY 22R AND APCH END RWY 22L CLSD')
+      were read as RUNWAY closures (runways dropped from the calculation, false CAUTION / possible NOT SUITABLE);
+      the subject (first word TWY / APRON / RAMP / STAND) now decides: taxiway NOTAM.
+    - OPR-NOTAM-002 extended (operator 2026-12-25): COPTER procedures not relevant; SID / ODP / take-off minimums
+      NOTAMs relevant only at the departure airport. IAP amendments, RLLS and markers stay for review.
+    - Fewer needless CHECKs (operator 2026-12-25, OPR-NOTAM-002 (7)-(9), Q58): FAA IAP NOTAMs only for the approach
+      the minima use (`checks._iap_not_used`, `notam_analysis.iap_concerns`; approach not read = review); obstacle /
+      crane NOTAMs information unless a runway / distance / approach / procedure effect is stated (more obstacle
+      words recognised); RLLS / inner marker = no OM-A penalty = no effect. Default Vref per aircraft type
+      (Airport Database > aircraft, `AircraftType.default_vref_kt`, additive column; kept by the fleet sync): used
+      for the USA / Canada approach category when the flight has no Vref - no 'Vref not entered' item then.
     - Temperature chart: the mouse shows the model temperature at that time (straight line between hourly values).
     - Header toolbar = option A 'segmented toolbar' (operator 2026-12-25): Edit flight / Re-check / NAT tracks / More in
       one bar with drawn icons, Calculate (play icon) on its own; the NAT answer colours that segment's text + icon.

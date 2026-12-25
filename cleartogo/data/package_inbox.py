@@ -221,6 +221,61 @@ def scan(repo, folder: str | Path, now: Optional[datetime] = None, mtime_now: Op
     return res
 
 
+def _inside(path: Path, root: Path) -> bool:
+    try:
+        path.resolve().relative_to(root.resolve())
+        return True
+    except ValueError:
+        return False
+
+
+def _free_name(target: Path) -> Path:
+    """target, or 'target (2)', 'target (3)' ... when it already exists (nothing in the archive is overwritten)."""
+    if not target.exists():
+        return target
+    n = 2
+    while (target.parent / f"{target.name} ({n})").exists():
+        n += 1
+    return target.parent / f"{target.name} ({n})"
+
+
+def archive_package(state: dict, packages_root: str | Path, archive_root: str | Path) -> Optional[list[str]]:
+    """Move an archived flight's package out of the packages folder into the archive folder (operator 2026-12-25).
+
+    A package sub-folder is moved whole; loose files go into '<archive>/<FLIGHT>_<DATE>/'. Only packages inside the
+    packages folder are moved (files imported from elsewhere stay where they are); nothing is overwritten.
+    Returns the new paths for the flight (``state['package']``), or None when there is nothing to move. Raises OSError
+    when a file cannot be moved (e.g. open in another program) - the files already moved are listed in the error."""
+    import shutil
+    root, arch = Path(packages_root), Path(archive_root)
+    paths = [Path(p) for p in (state.get("package") or []) if p]
+    if not paths or not root.is_dir() or _inside(arch, root) or _inside(root, arch):
+        return None
+    if not all(p.exists() and _inside(p, root) and p.resolve() != root.resolve() for p in paths):
+        return None
+    arch.mkdir(parents=True, exist_ok=True)
+    if len(paths) == 1 and paths[0].is_dir():
+        dest = _free_name(arch / paths[0].name)
+        shutil.move(str(paths[0]), str(dest))
+        return [str(dest)]
+    files = [p for p in paths if p.is_file()]
+    if not files:
+        return None
+    key = str(state.get("package_key") or "")
+    name = key.split("|")[-1] if "|" in key else (files[0].parent.name if files[0].parent.resolve() != root.resolve()
+                                                   else (state.get("flight_no") or "package"))
+    dest = _free_name(arch / re.sub(r'[<>:"/\\|?*]', "_", name))
+    dest.mkdir(parents=True)
+    moved = []
+    for f in files:
+        shutil.move(str(f), str(dest / f.name))
+        moved.append(str(dest / f.name))
+    old_dir = files[0].parent
+    if old_dir.resolve() != root.resolve() and old_dir.is_dir() and not any(old_dir.iterdir()):
+        old_dir.rmdir()                     # the emptied package sub-folder
+    return moved
+
+
 def default_folder() -> Path:
     """Default packages folder: '<data folder>/flight_packages' (changeable in Settings > Flight packages)."""
     from ..config import data_dir

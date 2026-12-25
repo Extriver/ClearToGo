@@ -120,7 +120,8 @@ def chart_to_domain(c: ApproachChartRow, icao: str) -> ApproachChart:
 def aircraft_to_domain(row: AircraftTypeRow) -> AircraftType:
     return AircraftType(row.code, row.name, row.engine_count, row.max_crosswind_kt, row.max_tailwind_kt,
                         row.min_runway_length_m, row.min_runway_width_m, row.required_rff_category,
-                        row.is_demo, row.data_source, row.approach_category or "", row.oma_family or "")
+                        row.is_demo, row.data_source, row.approach_category or "", row.oma_family or "",
+                        getattr(row, "default_vref_kt", None))
 
 
 def rule_to_domain(row: RuleRow) -> Rule:
@@ -248,16 +249,59 @@ class Repository:
         """Import an 'Authorized Airports' list (PDF, Excel .xlsx or CSV) for one aircraft family; replaces the active
         list for that family."""
         from .approval_list import parse_pdf
-        # the operator's corrections of its own lists come from the OM-A pack (rule OPR-APL-001), not the program
-        fixes = (self.load_ruleset().param("OPR-APL-001", "corrections", {}) or {}).get(family.strip().upper())
-        fixes = fixes if isinstance(fixes, list) else None
+        fixes, dedupe, notes, none = self._approval_fixes(family)
         if Path(path).suffix.lower() == ".pdf":
-            entries = parse_pdf(path, family, fixes)
+            entries = parse_pdf(path, family, fixes, dedupe, notes, none)
         else:  # Excel / CSV list (2026-12-11)
             from .approval_list import parse_table
-            entries = parse_table(path, fixes)
+            entries = parse_table(path, fixes, dedupe, notes, none)
         digest = hashlib.sha256(path.read_bytes()).hexdigest()
         return self.store_approval_list(family, entries, title or path.stem, str(path), digest)
+
+    def _approval_fixes(self, family: str) -> tuple:
+        """(corrections, remove_duplicates, notes, no_iata) for one family - the operator's fixes of its own lists come from the
+        OM-A pack (rule OPR-APL-001), never from the program."""
+        rs = self.load_ruleset()
+        fam = family.strip().upper()
+
+        def get(name, kind):
+            v = (rs.param("OPR-APL-001", name, {}) or {})
+            v = v.get(fam) if isinstance(v, dict) else None
+            return v if isinstance(v, kind) else None
+        return get("corrections", list), get("remove_duplicates", list), (get("notes", list) or get("notes", dict)), get("no_iata", list)
+
+    def reapply_approval_fixes(self) -> int:
+        """Apply the current OPR-APL-001 fixes to the lists already stored (operator 2026-12-25: a new OM-A pack corrects
+        the list without importing the PDF again). A list changes only if the fixes change something; the old list is
+        kept inactive (as on a new import). Returns the number of lists updated."""
+        from .approval_list import ApprovalEntry, operator_fixes, validate
+        done = 0
+        for lst in [x for x in self.approval_lists() if x.active]:
+            fixes, dedupe, notes, none = self._approval_fixes(lst.aircraft_family)
+            if not (fixes or dedupe or notes or none):
+                continue
+            rows = [r for r in self.approval_entries(lst.aircraft_family) if r.list_id == lst.id]
+            if not rows:
+                continue
+            icaos = [r.icao for r in rows if r.icao]
+            flag_dup = any("duplicate entry" in i for r in rows for i in (r.issues or [])) or len(icaos) == len(set(icaos))
+            entries = []
+            for r in sorted(rows, key=lambda r: r.row_no):
+                m = r.marking or ""
+                entries.append(ApprovalEntry(row=r.row_no, raw_icao=r.raw_icao, raw_iata=r.raw_iata,
+                                             red="RED TEXT" in m,
+                                             shading="LIGHT GREY" if "LIGHT GREY" in m else "GREY" if "GREY" in m else "",
+                                             source_ref=r.source_ref or "", note=r.note or ""))
+            validate(operator_fixes(entries, fixes, dedupe, notes, none), flag_duplicates=flag_dup)
+            old = [(r.row_no, r.icao, r.iata, list(r.issues or []), r.note or "") for r in sorted(rows, key=lambda r: r.row_no)]
+            new = [(e.row, e.icao, e.iata, list(e.issues), e.note) for e in entries]
+            if old == new:
+                continue
+            note = f"operator corrections (OPR-APL-001) re-applied {_now():%Y-%m-%d}"
+            self.store_approval_list(lst.aircraft_family, entries, lst.title, lst.source_file, lst.sha256,
+                                     notes=f"{lst.notes}; {note}" if lst.notes else note)
+            done += 1
+        return done
 
     def store_approval_list(self, family: str, entries: list, title: str, source: str, digest: str,
                             notes: str = "") -> dict[str, Any]:
@@ -490,6 +534,16 @@ class Repository:
                 st["archived"] = bool(archived)
             r.state = st
 
+    def update_flow_state(self, flow_id: int, updates: dict) -> None:
+        """Change some state values of a saved flight (e.g. its package paths after the archive move) without
+        changing its saved time."""
+        with self.db.session() as s:
+            r = s.get(FlowFlightRow, flow_id)
+            if r is not None:
+                st = dict(r.state or {})
+                st.update(updates)
+                r.state = st
+
     def get_flow(self, flow_id: int) -> Optional[dict[str, Any]]:
         with self.db.session() as s:
             r = s.get(FlowFlightRow, flow_id)
@@ -528,7 +582,7 @@ class Repository:
                 s.add(row)
             for f in ("name", "engine_count", "max_crosswind_kt", "max_tailwind_kt", "min_runway_length_m",
                       "min_runway_width_m", "required_rff_category", "is_demo", "data_source",
-                      "approach_category", "oma_family"):
+                      "approach_category", "oma_family", "default_vref_kt"):
                 setattr(row, f, getattr(a, f))
 
     def delete_aircraft(self, code: str) -> None:

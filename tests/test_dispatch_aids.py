@@ -261,3 +261,47 @@ def test_calculate_in_the_edit_panel_passes_no_fetcher(qapp, tmp_path, monkeypat
     p.calc_now.click()
     assert seen == [None]
     win.close()
+
+
+# ------------------------------------------------------------------ operator 2026-12-25: fewer needless CHECKs
+def _faa(nid: str, icao: str, e: str) -> str:
+    return f"{nid} NOTAMN A) {icao} B) {NOW:%y%m%d%H%M} C) {NOW + timedelta(hours=30):%y%m%d%H%M} E) {e}"
+
+
+def test_only_notams_that_matter_are_left_to_review(qapp, tmp_path, monkeypatch):
+    notams = "\n\n".join([
+        _faa("A0001/26", "KJFK", "IAP XRAY INTL, XRAY CITY. ILS OR LOC RWY 4R, AMDT 16B... S-ILS 4R DA 217/HAT 204."),
+        _faa("A0002/26", "KJFK", "IAP XRAY INTL, XRAY CITY. ILS OR LOC RWY 31R, AMDT 16B... S-ILS 31R DA 217."),
+        _faa("A0003/26", "KJFK", "RWY 13L RLLS U/S"),
+        _faa("A0004/26", "KJFK", "NAV ILS RWY 22L IM U/S"),
+        _faa("A0005/26", "KJFK", "CRANE ERECTED 2NM N OF AD UP TO 245FT AMSL"),
+        _faa("A0006/26", "KJFK", "CRANE 300FT AGL ON FINAL, RWY 13L THR DISPLACED 300M")])
+    win, p = _flow(tmp_path, monkeypatch, notams=notams)
+    jfk = _row(p, "KJFK")
+    review = " ".join(c for c in jfk.conditions if "to review" in c)
+    assert "A0001/26" in review                                   # amendment of the approach used (ILS 04R)
+    assert "A0006/26" in review                                   # crane with a runway effect
+    for nid in ("A0002/26", "A0003/26", "A0004/26", "A0005/26"):  # other approach / no OM-A penalty / obstacle
+        assert nid not in review, nid
+    items = {i["id"]: i for i in jfk.assessment.notam_items}
+    assert items["A0002/26"]["handled_by"].startswith("Approach procedure (not the approach used")
+    assert "no OM-A landing-minima penalty" in items["A0003/26"]["not_relevant"]
+    assert items["A0005/26"]["not_relevant"].startswith("obstacle / crane")
+
+
+def test_default_vref_of_the_aircraft_type_clears_the_approach_category_item(qapp, tmp_path, monkeypatch):
+    win, p = _flow(tmp_path, monkeypatch)
+    assert any("Approach category (USA)" in c for c in _row(p, "KJFK").conditions)
+    repo = p.services.repo
+    ac = repo.get_aircraft(p.aircraft.currentData())
+    ac.default_vref_kt = 135
+    repo.save_aircraft(ac)
+    assert repo.get_aircraft(ac.code).default_vref_kt == 135
+    p.run()
+    jfk = _row(p, "KJFK")
+    assert not any("Approach category" in c for c in jfk.conditions)
+    note = jfk.assessment.flags["approach_category"]
+    assert note["vref"] == 135 and note["vref_default"] and "default of the aircraft type" in note["note"]
+    p.vref.setText("150")                                          # the flight's own Vref wins
+    p.run()
+    assert _row(p, "KJFK").assessment.flags["approach_category"]["category"] == "D"

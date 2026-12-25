@@ -38,6 +38,38 @@ CAUTION = {NotamCategory.RUNWAY_CLOSURE, NotamCategory.DECLARED_DISTANCES, Notam
            NotamCategory.AERODROME_HOURS, NotamCategory.ILS_OUTAGE}
 DEPARTURE_PROC = "SID / STAR / ODP"  # FAA procedure NOTAMs (not a NotamCategory)
 RELEVANT.append((DEPARTURE_PROC, "SID / STAR / ODP"))
+# NOTAMs tab filter (operator 2026-12-25 'a filter scroll-down where I tick which NOTAMs to show'): display only -
+# the checks, the review items and the CAUTION NOTAMs are never affected (CAUTION NOTAMs are always shown)
+GROUPS = [
+    ("runway", "Runway restrictions / length", {NotamCategory.RUNWAY_OTHER, NotamCategory.DECLARED_DISTANCES}),
+    ("ils", "ILS / LOC / GP", {NotamCategory.ILS_OUTAGE}),
+    ("markers", "Markers / RVR", {NotamCategory.APPROACH_AID}),
+    ("lights", "Lights / PAPI", {NotamCategory.LIGHTING}),
+    ("navaid", "Navaids (VOR / DME / NDB)", {NotamCategory.NAVAID_OUTAGE}),
+    ("gnss", "GNSS / RNP", {NotamCategory.GNSS}),
+    ("procedure", "Approach procedures / minima", {NotamCategory.APPROACH_PROCEDURE, NotamCategory.MINIMA_CHANGE}),
+    ("sid", "SID / STAR / ODP", {DEPARTURE_PROC}),
+    ("taxiway", "Taxiways / aprons", {NotamCategory.TAXIWAY}),
+    ("obstacle", "Obstacles / cranes", {NotamCategory.OBSTACLE}),
+    ("airspace", "Airspace", {NotamCategory.AIRSPACE}),
+    ("rff", "RFF / fuel / de-icing", {NotamCategory.RFF, NotamCategory.FUEL, NotamCategory.DEICING}),
+    ("comms", "Communication / ATS", {NotamCategory.COMMUNICATION}),
+    ("closure", "Airport / runway closures, hours", {NotamCategory.AERODROME_CLOSURE, NotamCategory.AERODROME_HOURS,
+                                                     NotamCategory.RUNWAY_CLOSURE}),
+    ("unknown", "Not interpreted", {NotamCategory.UNKNOWN}),
+    ("other", "Other", set()),
+]
+GROUP_TITLE = {k: t for k, t, _c in GROUPS}
+# kinds not listed until the dispatcher ticks them. Operator 2026-12-25: 'show all the NOTAMs, mark the relevant
+# ones, keep the option to filter' - nothing hidden by default
+DEFAULT_HIDDEN: frozenset = frozenset()   # operator 2026-12-25 (later): show all NOTAMs by default, relevant marked
+
+
+def notam_group(cat) -> str:
+    """Filter group of a NOTAM category (see GROUPS); 'other' for anything not listed."""
+    return next((k for k, _t, cats in GROUPS if cat in cats), "other")
+
+
 _RANK = {c: i for i, (c, _) in enumerate(RELEVANT)}
 _LABEL = dict(RELEVANT)
 
@@ -81,13 +113,22 @@ def relevant_notams(a: AirportAssessment, limit_text: int = 120) -> Optional[dic
         cat, label = _label(n)
         text_all = " ".join((n.text or n.raw).split())
         inactive = row.get("activity") == "NOT ACTIVE"
-        every.append({"id": row.get("id", "?"), "label": label, "rank": _RANK.get(cat, 99),
+        used_ = set((a.flags.get("planning_min") or {}).get("approaches") or [])
+        pens_ = (a.flags.get("notam_penalties") or {}).get(row.get("id", "?"), [])
+        handled_ = row.get("handled_by") or ""
+        # INFO (operator 2026-12-25): in force but no effect on this flight - the reason is shown, greyed
+        info = row.get("not_relevant") or (handled_ if handled_.startswith("Approach procedure (not") else "")
+        if not info and not inactive and not is_flagged(row) and not pens_ and (
+                cat == NotamCategory.LIGHTING and not equipment_outages(n) or cat not in _RANK):
+            info = "no effect on the dispatch checks"
+        every.append({"review": is_flagged(row) and not inactive, "info": "" if inactive else info,
+                      "penalties": [dict(p, used=p["approach"] in used_) for p in pens_],"id": row.get("id", "?"), "label": label, "rank": _RANK.get(cat, 99), "group": notam_group(cat),
                       "validity": row.get("validity", ""), "possible": row.get("activity") == "POSSIBLY ACTIVE",
                       "inactive": inactive, "caution": cat in CAUTION and not inactive and row.get("type") != "CANCEL",
                       "closure": cat in (NotamCategory.AERODROME_CLOSURE, NotamCategory.RUNWAY_CLOSURE),
                       "why": ("; ".join(row.get("review_reasons") or []) or "no automatic check for this type")
                       if is_flagged(row) else "",
-                      "penalties": [], "text": _preview(text_all, limit_text), "cut": len(text_all) > limit_text})
+                      "text": _preview(text_all, limit_text), "cut": len(text_all) > limit_text})
         if inactive:
             continue  # not in force during the window, cancelled or replaced
         if row.get("not_relevant"):  # operator decision OPR-NOTAM-002
@@ -97,6 +138,7 @@ def relevant_notams(a: AirportAssessment, limit_text: int = 120) -> Optional[dic
         used = set((a.flags.get("planning_min") or {}).get("approaches") or [])
         pens = (a.flags.get("notam_penalties") or {}).get(row.get("id", "?"), [])
         entry = {"id": row.get("id", "?"), "label": label, "rank": -1 if pens else _RANK.get(cat, 99),
+                 "group": notam_group(cat),
                  "penalties": [dict(p, used=p["approach"] in used) for p in pens],
                  "validity": row.get("validity", ""), "possible": row.get("activity") == "POSSIBLY ACTIVE",
                  "review": bool(row.get("manual_review")),
@@ -119,7 +161,9 @@ def relevant_notams(a: AirportAssessment, limit_text: int = 120) -> Optional[dic
         items.append(entry)
     items.sort(key=lambda x: (x["rank"], x["id"]))
     review.sort(key=lambda x: (x["rank"], x["id"]))
-    every.sort(key=lambda x: (x["inactive"], not x["caution"], x["rank"], x["id"]))
+    # relevant first: CAUTION, penalty, to review, the other relevant ones; then INFO; not in force last
+    every.sort(key=lambda x: (x["inactive"], not x["caution"], not x["penalties"], not x["review"], bool(x["info"]),
+                              x["rank"], x["id"]))
     caution = sorted([e for e in review + items if e.get("caution")], key=lambda x: (x["rank"], x["id"]))
     penalty = [e for e in items if e.get("penalties") and not e.get("caution")]
     return {"review": review, "items": items, "hidden": hidden,

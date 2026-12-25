@@ -162,7 +162,8 @@ QLabel#KpiLabel {{ color: {p['muted']}; font-size: 8.5pt; font-weight: 500; }}
 QLabel#KpiValue {{ font-family: '{HEAD}'; font-weight: 700; font-size: 20pt; }}
 QFrame#HomeCard {{ background-color: {p['panel']}; border: 1px solid {p['border']}; border-radius: {r + 4}px; }}
 /* ---- flights board / flight screen / Reference (redesign 2026-12-24) ---- */
-QTabWidget#SubTabs::pane {{ border: none; border-top: 1px solid {p['border']}; background-color: {p['panel']}; }}
+QTabWidget#SubTabs::pane {{ border: none; border-top: 1px solid {p['border']}; background-color: {p['panel']}; top: 0px; }}
+QTabWidget#SubTabs > QTabBar {{ background: {p['panel']}; }}
 QTabWidget#SubTabs > QTabBar::tab {{ background: transparent; border: none; border-bottom: 2px solid transparent;
     border-radius: 0; color: {p['muted']}; padding: 4px 12px; margin-right: 6px; margin-top: 2px; font-size: 8.5pt;
     font-weight: 500; }}

@@ -130,7 +130,7 @@ def test_dispatch_flow_end_to_end(qapp, tmp_path, monkeypatch):
     p.set_route_view("table", save=False)
     assert p.route_stack.currentIndex() == 1 and p.view_table.isChecked()
     p.set_route_view("timeline", save=False)
-    assert p.route_stack.currentIndex() == 0 and p.info_tabs.tabText(4) == "Calculation"
+    assert p.route_stack.currentIndex() == 0 and p.info_tabs.tabText(p._tab_i("calculation")) == "Calculation"
     # departure: take-off tile, chart button, no 'Change approach' (only the take-off minimum is checked)
     p.select_airport(0)
     assert p.rows[0].role == "DEP" and p.gauge_box.count() == 1
@@ -670,7 +670,8 @@ def test_uninterpreted_notams_listed_for_review(qapp, tmp_path, monkeypatch):
     assert any(c.startswith("NOTAM A0777/26 to review: SOMETHING UNUSUAL ABOUT THE APRON SIGNS")
                for c in lclk.other_conditions)  # one item per NOTAM (can be ticked 'Checked')
     p.select_airport(p.rows.index(lclk))
-    text = p.notam_view.toPlainText()  # NOTAMs tab: CAUTION first; the other NOTAMs are named, never hidden
+    p._notam_link(QUrl("notams:caution"))  # 'Show relevant only' (the tab opens on all NOTAMs, operator 2026-12-25)
+    text = p.notam_view.toPlainText()  # CAUTION first; the other NOTAMs are named, never hidden
     assert "CAUTION (0)" in text and "A0777/26" in text and "1 with no automatic check" in text
     p._notam_link(QUrl("notams:all"))  # 'Show all': every NOTAM with its full text
     text = p.notam_view.toPlainText()
@@ -713,14 +714,17 @@ def test_relevant_notams_under_taf(qapp, tmp_path, monkeypatch):
     assert list(review)[0] == "A0003/26" and all(it.get("why") for it in v["review"])
     assert v["hidden"] == 1
     p.select_airport(p.rows.index(lclk))
-    text = p.notam_view.toPlainText()  # default: CAUTION NOTAMs (closure, declared distances...) with text
+    p._notam_link(QUrl("notams:caution"))  # 'Show relevant only' (default = all NOTAMs, operator 2026-12-25)
+    text = p.notam_view.toPlainText()  # CAUTION NOTAMs (closure, declared distances...) with text
     assert "CAUTION (2)" in text and "RWY 04/22 CLSD" in text and "RWY 22 TORA 2500M LDA 2300M" in text
     assert "SOMETHING UNUSUAL ABOUT SIGNS" not in text and "TWY B CLSD" not in text
     assert "4 other NOTAM(s) not marked CAUTION" in text and "A0005/26" in text  # named, never hidden (SYS-002)
     p._notam_link(QUrl("notams:all"))  # 'Show all': every NOTAM, the expired one marked as not in force
     text = p.notam_view.toPlainText()
-    assert all(s in text for s in ("SOMETHING UNUSUAL ABOUT SIGNS", "TWY B CLSD", "AD CLSD", "not in force"))
-    assert "Show CAUTION only" in text or "CAUTION only" in text
+    assert all(s in text for s in ("SOMETHING UNUSUAL ABOUT SIGNS", "AD CLSD", "not in force"))
+    # taxiways are unticked in the default filter (operator 2026-12-25): counted, not listed
+    assert "TWY B CLSD" in text and "INFO" in text  # default: every NOTAM listed, taxiway marked INFO
+    assert "Show relevant only" in text
     win.close()
 
 
@@ -889,7 +893,8 @@ def test_reasons_box_one_line_and_checks_tab(qapp, tmp_path, monkeypatch):
     p._fill_info_tabs(row)
     box = p.d_action.text()  # one line only: headline + count
     assert "No usable runway" in box and "7 item(s) - open Checks" in box and "ILS RWY 16 not used" not in box
-    assert p.info_tabs.tabText(2) == "Checks (7)"
+    assert p.info_tabs.tabText(p._tab_i("checks")) == "Checks (7)"
+    assert not p.info_tabs.tabIcon(p._tab_i("checks")).isNull()      # highlighted (operator 2026-12-25)
     checks = p.checks_view.toPlainText()
     assert "ILS RWY 16 not used" in checks and "1 NOTAM(s) in force need manual review" in checks
     p._toggle_action()  # link in the box opens the Checks tab
@@ -934,7 +939,7 @@ def test_approaches_tab_lists_all_with_status(qapp, tmp_path, monkeypatch):
     assert ov["ILS RWY 22L (CAT C)"]["status"] == "usable"
     assert ov["ILS RWY 33L (CAT C)"]["status"] == "NOT USABLE" and "closed" in ov["ILS RWY 33L (CAT C)"]["reason"]
     text = p.approaches_view.toPlainText()
-    assert p.info_tabs.tabText(3) == "Approaches (2/4)"
+    assert p.info_tabs.tabText(p._tab_i("approaches")) == "Approaches (2/4)"
     assert "RNAV RWY 15R" in text and "minima missing for this aircraft category" in text
     # 'Edit' link opens that approach
     opened = []
@@ -1866,3 +1871,30 @@ def test_edto_type_defaults_to_180_min_for_approved_aircraft(qapp, tmp_path):
     p.reg.setText("4X-ABI"); p._reg_entered()
     assert p.edto_kind.currentData() == "EDTO 180"
     win.close()
+
+
+def test_notam_filter_hides_kinds_but_never_caution(qapp, tmp_path, monkeypatch):
+    # operator 2026-12-25: a filter of the NOTAM kinds to list; CAUTION always listed; the checks unchanged
+    from test_dispatch_aids import _flow
+    notams = ("A0001/26 NOTAMN A) KBOS B) 2601010000 C) 2712312359 E) TWY A1 CLSD\n\n"
+              "A0002/26 NOTAMN A) KBOS B) 2601010000 C) 2712312359 E) RWY 15R/33L CLSD\n\n"
+              "A0003/26 NOTAMN A) KBOS B) 2601010000 C) 2712312359 E) RWY 04R RLLS U/S")
+    win, p = _flow(tmp_path, monkeypatch, notams=notams)
+    k = next(i for i, r in enumerate(p.rows) if r.icao == "KBOS")
+    p.select_airport(k)
+    before = [list(r.conditions) for r in p.rows]
+    from PySide6.QtCore import QUrl
+    p._notam_link(QUrl("notams:all"))
+    # default (operator 2026-12-25): every NOTAM listed, the relevant ones marked first, the taxiway INFO
+    assert all(cb.isChecked() for cb in p.notam_filter_boxes.values())
+    text = p.notam_view.toPlainText()
+    assert "A0001/26" in text and "INFO" in text and p.notam_filter_btn.text() == "Filter: all kinds"
+    assert text.index("A0002/26") < text.index("A0001/26")          # CAUTION (closure) before INFO
+    p.notam_filter_boxes["taxiway"].setChecked(False)
+    text = p.notam_view.toPlainText()
+    assert "not listed by your filter (Taxiways / aprons): A0001/26" in text
+    assert "A0002/26" in text and "Filter: 1 kind(s) hidden" == p.notam_filter_btn.text()
+    assert not p.notam_filter_boxes["closure"].isEnabled()          # CAUTION kinds cannot be unticked
+    assert [list(r.conditions) for r in p.rows] == before            # display only
+    p.set_hidden_notam_groups(set())
+    assert p.notam_filter_boxes["taxiway"].isChecked() and "A0001/26 " in p.notam_view.toPlainText()

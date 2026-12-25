@@ -164,6 +164,13 @@ def taf_section(a: AirportAssessment) -> str:
             style = "background-color:var(--invalid_bg); color:var(--invalid); font-weight:bold;"
             mark = ("<span style='color:var(--invalid);'>&#215; fails" + (f": needs {escape(need)}" if need else "")
                     + "</span>")
+        elif g["relevant"] and worst.get(norm(g["raw"])) == "CONDITIONAL":
+            # below minima, but the OM-A 10.1.7.4 table says 'may be disregarded' (dual approval SOM + PIC; at the
+            # destination for persistent TEMPO also note 1) - amber; an 'applicable' group below minima is red
+            # (NO GO) above (operator 2026-12-25: 'according to the OMA table')
+            style = "background-color:var(--cond_bg); color:var(--cond); font-weight:bold;"
+            mark = ("<span style='color:var(--cond);'>&#9888; below minima" + (f" ({escape(need)})" if need else "")
+                    + " - may be disregarded only with SOM + PIC approval (OM-A 10.1.7.4)</span>")
         elif g["relevant"]:
             style = "background-color:var(--sel); color:var(--text); font-weight:bold;"
             mark = "<span style='color:var(--accent);'>&#9658; in window</span>"
@@ -212,14 +219,24 @@ def _notam_rows(entries: list, edge: str, show_why: bool, highlight: str = "", d
             for p_ in pens)
         label = (f"<span style='background:var(--cond_bg); color:var(--cond); font-weight:bold;'>&nbsp;PENALTY&nbsp;"
                  f"</span><br>{escape(it['label'])}" if pens else escape(it["label"]))
+        if it.get("review"):  # no automatic check: the dispatcher reviews it (SYS-002)
+            label = (f"<span style='background:var(--cond_bg); color:var(--cond); font-weight:bold;'>&nbsp;TO REVIEW"
+                     f"&nbsp;</span><br>{label}")
+        elif it.get("info") and not pens and not it.get("caution"):   # no effect on this flight: greyed
+            label = (f"<span style='background:var(--panel2); color:var(--muted); font-weight:bold;'>&nbsp;INFO"
+                     f"&nbsp;</span><br>{label}")
         if it.get("caution"):  # operator 2026-12-24: CAUTION only on these categories
             cc = "invalid" if it.get("closure") else "cond"
             label = (f"<span style='background:var(--{cc}_bg); color:var(--{cc}); font-weight:bold;'>&nbsp;CAUTION"
                      f"&nbsp;</span><br>{label}")
         bg = " style='background:var(--cond_bg);'" if any(p_.get("used") for p_ in pens) else ""
         row_edge, text_col = edge, ""
+        info_line = ""
         if it.get("inactive"):
             row_edge, text_col = "var(--muted)", " color:var(--muted);"
+        elif it.get("info") and not pens and not it.get("caution") and not it.get("review"):
+            row_edge, text_col = "var(--muted)", " color:var(--muted);"
+            info_line = f"<br><span style='color:var(--muted);'>no effect: {escape(it['info'])}</span>"
         elif it.get("closure"):  # runway / aerodrome closure in red (operator 2026-12-13)
             bg = " style='background:var(--invalid_bg);'"
             row_edge, text_col = "var(--invalid)", " color:var(--invalid); font-weight:bold;"
@@ -238,7 +255,7 @@ def _notam_rows(entries: list, edge: str, show_why: bool, highlight: str = "", d
                     f"<td><b>{escape(it['id'])}</b>{mark} "
                     f"<span style='color:var(--muted);'>{escape(it['validity'])}"
                     f"{escape(tag)}</span><br><span style='font-family:Consolas,monospace;{text_col}'>"
-                    f"{escape(it['text'])}</span>{more}{pen}{why}</td></tr>")
+                    f"{escape(it['text'])}</span>{more}{pen}{why}{info_line}</td></tr>")
     return "<table width='100%' cellspacing='0' cellpadding='4' border='0'>" + "".join(rows) + "</table>"
 
 
@@ -266,22 +283,43 @@ def rwycc_section(a: AirportAssessment, decode: bool = False) -> str:
             "<table cellspacing='0' cellpadding='3'>" + "".join(rows) + "</table>")
 
 
-def notam_section(a: AirportAssessment, highlight: str = "", decode: bool = False, show_all: bool = False) -> str:
+def notam_section(a: AirportAssessment, highlight: str = "", decode: bool = False, show_all: bool = False,
+                  hidden_groups: frozenset = frozenset()) -> str:
     """NOTAMs tab (operator 2026-12-24): by default only the NOTAMs marked CAUTION (runway / airport closure,
     declared distances, curfew / hours, ILS inoperative) and those that raised a minimum (penalty); every other NOTAM
     is counted and named by ID with 'Show all NOTAMs' - never hidden silently (SYS-002). ``show_all``: every NOTAM
-    of the airport, the CAUTION ones marked. Display only: the checks are unchanged."""
-    from ..engine.notam_view import relevant_notams
+    of the airport, the CAUTION ones marked. ``hidden_groups``: kinds the dispatcher unticked in the filter
+    (operator 2026-12-25, `notam_view.GROUPS`) - not listed, but counted with their kinds; CAUTION NOTAMs are always
+    listed. Display only: the checks are unchanged."""
+    from ..engine.notam_view import GROUP_TITLE, relevant_notams
     v = relevant_notams(a)
     rc = rwycc_section(a, decode)
     if v is None:
         return rc + "<h3>NOTAMs</h3><p style='color:var(--muted);'>No NOTAMs provided for this airport.</p>"
+    caution_ids = {e["id"] for e in v["caution"]}
+
+    def keep(entries):
+        return [e for e in entries if e["id"] in caution_ids or e.get("group", "other") not in hidden_groups]
+
+    def filtered_note(entries):
+        gone = [e for e in entries if e not in keep(entries)]
+        if not gone:
+            return ""
+        kinds = ", ".join(dict.fromkeys(GROUP_TITLE.get(e.get("group", "other"), "Other") for e in gone))
+        return (f"<p style='color:var(--muted);'>{len(gone)} NOTAM(s) not listed by your filter ({escape(kinds)}): "
+                + ", ".join(escape(e["id"]) for e in gone[:30]) + (" ..." if len(gone) > 30 else "")
+                + " - change the filter above the list to see them.</p>")
     parts = [rc]
     if show_all:
-        parts.append(f"<h3>All NOTAMs ({len(v['all'])}) <span style='font-size:small; color:var(--muted);'>"
-                     "CAUTION = runway / airport closure, TORA / TODA / LDA change, curfew / hours, ILS inoperative"
-                     "</span> &nbsp;<a href='notams:caution' style='font-size:small;'>Show CAUTION only</a></h3>")
-        parts.append(_notam_rows(v["all"], "var(--accent)", True, highlight, decode))
+        n_rel = sum(1 for e in v["all"] if not e.get("inactive") and (e.get("caution") or e.get("penalties")
+                                                                        or e.get("review") or not e.get("info")))
+        parts.append(f"<h3>All NOTAMs ({len(v['all'])}) - {n_rel} relevant, marked first "
+                     "<span style='font-size:small; color:var(--muted);'>CAUTION = runway / airport closure, TORA / "
+                     "TODA / LDA change, curfew / hours, ILS inoperative · PENALTY = raised a minimum · TO REVIEW = "
+                     "no automatic check · INFO = no effect on this flight (greyed)</span> &nbsp;"
+                     "<a href='notams:caution' style='font-size:small;'>Show relevant only</a></h3>")
+        parts.append(_notam_rows(keep(v["all"]), "var(--accent)", True, highlight, decode))
+        parts.append(filtered_note(v["all"]))
         return "".join(parts)
     shown = v["caution"] + v["penalty"]
     parts.append(f"<h3>CAUTION ({len(v['caution'])}) <span style='font-size:small; color:var(--muted);'>runway / "
@@ -289,10 +327,10 @@ def notam_section(a: AirportAssessment, highlight: str = "", decode: bool = Fals
                  "window</span></h3>")
     parts.append(_notam_rows(v["caution"], "var(--accent)", False, highlight, decode) if v["caution"] else
                  "<p style='color:var(--muted);'>No CAUTION NOTAM in force during the window.</p>")
-    if v["penalty"]:
+    if keep(v["penalty"]):
         parts.append("<h3>Used in the minima <span style='font-size:small; color:var(--muted);'>NOTAMs that raised "
-                     "a minimum (penalty)</span></h3>" + _notam_rows(v["penalty"], "var(--cond)", False, highlight,
-                                                                     decode))
+                     "a minimum (penalty)</span></h3>" + _notam_rows(keep(v["penalty"]), "var(--cond)", False,
+                                                                     highlight, decode))
     shown_ids = {e["id"] for e in shown}
     others = [e for e in v["all"] if e["id"] not in shown_ids]
     if others:
@@ -301,6 +339,7 @@ def notam_section(a: AirportAssessment, highlight: str = "", decode: bool = Fals
         parts.append(f"<p style='color:var(--muted);'>{len(others)} other NOTAM(s) not marked CAUTION"
                      + (f" ({len(review)} with no automatic check - see them in 'Show all')" if review else "")
                      + f": {ids}<br><a href='notams:all'><b>Show all NOTAMs ({len(v['all'])})</b></a></p>")
+    parts.append(filtered_note(v["penalty"]))
     return "".join(parts)
 
 

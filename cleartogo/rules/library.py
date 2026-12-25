@@ -226,13 +226,22 @@ def _phase1_rules() -> list[Rule]:
              "minima, RFF, hours or closures always remains relevant. (3) Taxiway / apron / stand / ramp NOTAMs and "
              "(4) lights that are not landing-minima equipment (runway status lights, guard lights, lead-on / off "
              "lights, windcone, apron / stand lights) are not relevant. ALS / HIRL / REIL / RCL / TDZL / markers / "
-             "RVR (OM-A minima penalties) and PAPI / VASI remain relevant.",
-             Src.DISPATCHER, "NOTAM", source_document="Operator decision (dispatcher, 2026-11-17)",
+             "RVR (OM-A minima penalties) and PAPI / VASI remain relevant. Operator decision 2026-12-25: (5) "
+             "helicopter (COPTER) procedures are not relevant; (6) departure procedures (SID, ODP, take-off "
+             "minimums) are relevant only at the departure airport; (7) an FAA approach procedure NOTAM (IAP) is "
+             "reviewed only when it concerns the approach the minima are built on (same runway and approach type) - "
+             "for another approach it is information; (8) obstacle / crane NOTAMs are information unless they state "
+             "a runway, declared distance, approach or procedure effect; (9) equipment that the OM-A landing-minima "
+             "penalty table does not list (RLLS lead-in lights, inner marker) has no effect on the minima (Q58). "
+             "NOTAMs that cannot be interpreted always remain for review (SYS-002).",
+             Src.DISPATCHER, "NOTAM", source_document="Operator decisions (dispatcher, 2026-11-17 / 2026-12-25)",
              logic_ref="notam_analysis.operator_not_relevant",
              parameters={"fleet_fuel": "JET A-1", "other_fuel_tokens": ["100LL", "AVGAS", "MOGAS", "UL91", "91UL"],
                          "jet_fuel_tokens": ["JET A-1", "JET A1", "JETA1", "JET-A1", "JET A", "JET FUEL", "JET"],
                          "publication_contact_not_relevant": True, "taxiway_apron_not_relevant": True,
-                         "non_minima_lights_not_relevant": True},
+                         "non_minima_lights_not_relevant": True, "copter_procedures_not_relevant": True,
+                         "departure_procedures_only_at_departure": True, "iap_only_approach_used": True,
+                         "obstacles_info_unless_operational": True, "no_penalty_equipment_no_effect": True},
              verification_status=V.DRAFT, severity=Sev.ADVISORY),
         Rule("OPR-LGT-001", "Airport lighting assumed serviceable unless NOTAM",
              "Operator decision 2026-11-18: all airport / approach lights are taken as present and working unless a "
@@ -254,12 +263,13 @@ def _phase1_rules() -> list[Rule]:
 
         # ------------------------------------------------------------- weather (DEMO)
         Rule("DEMO-WX-001", "Weather report freshness limits",
-             "Maximum age of a METAR and of a TAF for use in an assessment, and how far ahead of "
-             "the assessed period a METAR is considered representative. " + DEMO_NOTE,
+             "Maximum age of a METAR for use in an assessment, and how far ahead of the assessed period a "
+             "METAR is considered representative. A TAF has no separate age limit: it is used within its own "
+             "validity period (operator 2026-12-25: 'the TAF shows its validity in the TAF itself'). " + DEMO_NOTE,
              Src.DISPATCHER, "Weather", logic_ref="WeatherCheck",
-             parameters={"metar_max_age_min": 90, "taf_max_age_h": 12, "metar_applicable_within_min": 120},
+             parameters={"metar_max_age_min": 90, "metar_applicable_within_min": 120},
              verification_status=V.DEMO, severity=Sev.RESTRICTIVE,
-             required_information="Airline policy on maximum age of METAR/TAF used for dispatch."),
+             required_information="Airline policy on maximum age of a METAR used for dispatch."),
         Rule("DEMO-WX-002", "Arrival weather assessment window",
              "Time window around the ETA in which forecast conditions are evaluated at the destination. "
              + DEMO_NOTE,

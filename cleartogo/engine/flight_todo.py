@@ -118,11 +118,14 @@ def review_list(rows: list, tankering=None) -> list[dict]:
     """The 'To review before dispatch' checklist (operator 2026-12-25, mockup option A): one line per airport that is
     not NO-GO but has something to look at.
 
-    [{row, icao, role, title, tags: [(text, kind, tooltip)], open: [...], reviewed, can_tick}]
+    [{row, rows, icao, role, roles, title, tags: [(text, kind, tooltip)], open: [...], reviewed, can_tick}]
+    (`rows` = every row of the airport - one line per airport, all its roles; `row` = the first)
     kind 'check' (amber) / 'notam' (count of NOTAMs to review) / 'caution' (red) / 'advice'. `open` = the open
     'to check' texts - ticking 'Reviewed' acknowledges exactly those (the existing 'Checked' mechanism, so only
     CONDITIONAL items; reasons for NOT SUITABLE / NO DATA never appear here). `reviewed` = everything ticked."""
-    out = []
+    # one line per AIRPORT (operator 2026-12-25: 'why 2 separate KJFK?'): an airport with two roles (e.g.
+    # destination + EDTO airport) keeps its two checks - different time windows - but is reviewed once
+    per: dict = {}
     for i, r in enumerate(rows):
         if r.status in (Status.INVALID, Status.UNKNOWN) or r.status not in ORDER:
             continue
@@ -133,11 +136,20 @@ def review_list(rows: list, tankering=None) -> list[dict]:
         caution = (v or {}).get("caution") or []
         if not (open_ or acked or caution):
             continue
-        tags, seen = [], set()
-        shown = open_ or acked
-        notams = [c for c in shown if _NOTAM_ITEM.match(str(c))]
-        for c in shown:
-            if c in notams:
+        g = per.setdefault(r.icao, {"rows": [], "roles": [], "open": [], "acked": [], "caution": {}})
+        g["rows"].append(i)
+        g["roles"].append(r.role)
+        g["open"] += open_
+        g["acked"] += acked
+        g["shown"] = g.get("shown", []) + (open_ or acked)
+        for e in caution:
+            g["caution"].setdefault(e["id"], e)
+    out = []
+    for icao, g in per.items():
+        tags, seen, notams = [], set(), {}
+        for c in g["shown"]:
+            if _NOTAM_ITEM.match(str(c)):
+                notams.setdefault(str(c).split()[1], " ".join(str(c).split()))   # once per NOTAM id
                 continue
             t = _tag(tidy(c))
             if t not in seen:
@@ -145,13 +157,16 @@ def review_list(rows: list, tankering=None) -> list[dict]:
                 tags.append((t, "check", tidy(c)))
         if notams:
             tags.append((f"{len(notams)} NOTAM{'s' if len(notams) > 1 else ''} to review", "notam",
-                         "\n".join(" ".join(str(x).split()) for x in notams)))
+                         "\n".join(notams.values())))
+        caution = list(g["caution"].values())
         if caution:
             tags.append((f"{len(caution)} CAUTION", "caution",
                          "\n".join(f"{e['id']} {_notam_short(e['text']) or e['label']}" for e in caution)))
-        out.append({"row": i, "icao": r.icao, "role": r.role, "title": ROLE_LONG.get(r.role, r.role.lower()),
-                    "tags": tags, "open": open_, "acked": acked, "reviewed": bool(acked) and not open_,
-                    "can_tick": bool(open_ or acked)})
+        out.append({"row": g["rows"][0], "rows": g["rows"], "icao": icao, "role": g["roles"][0],
+                    "roles": g["roles"],
+                    "title": " + ".join(ROLE_LONG.get(x, x.lower()) for x in g["roles"]),
+                    "tags": tags, "open": g["open"], "acked": g["acked"],
+                    "reviewed": bool(g["acked"]) and not g["open"], "can_tick": bool(g["open"] or g["acked"])})
     out.sort(key=lambda x: (x["reviewed"], not x["can_tick"], -sum(t[1] == "check" for t in x["tags"])))
     if tankering is not None and getattr(tankering, "status", Status.VALID) != Status.VALID:
         wet = " Visible moisture forecast at landing." if tankering.moisture else ""
@@ -159,6 +174,40 @@ def review_list(rows: list, tankering=None) -> list[dict]:
                     "tags": [(str(tankering.verdict), "advice", f"{tankering.verdict}.{wet}".replace("..", "."))]
                     + ([("Visible moisture", "advice", wet.strip())] if wet else []),
                     "open": [], "acked": [], "reviewed": False, "can_tick": False})
+    return out
+
+
+def airport_list(rows: list) -> list[dict]:
+    """The airports of the flight for the left column of the flight screen (layout A, operator 2026-12-25): every
+    airport ONCE (all its roles), worst status first, in route order within a status.
+
+    [{icao, rows, row, roles, title, status, reason, tags, open, acked, reviewed, can_tick}] - `reason` = why it is
+    NOT SUITABLE / NO DATA (short), `tags` / ticks as in `review_list` (the items to review). Display only."""
+    review = {x["icao"]: x for x in review_list(rows) if x["icao"]}
+    why = {x["row"]: x["text"] for x in todo_items(rows) if x["kind"] == "airport"}
+    groups: dict = {}
+    for i, r in enumerate(rows):
+        if r.status not in ORDER:
+            continue
+        g = groups.setdefault(r.icao, {"rows": [], "roles": [], "statuses": []})
+        g["rows"].append(i)
+        g["roles"].append(r.role)
+        g["statuses"].append(r.status)
+    out = []
+    for n, (icao, g) in enumerate(groups.items()):
+        st = min(g["statuses"], key=ORDER.get)
+        reason = ""
+        if st in (Status.INVALID, Status.UNKNOWN):
+            k = next(i for i, x in zip(g["rows"], g["statuses"]) if x == st)
+            reason = why.get(k, "").split("\n", 1)[0]
+            reason = reason if len(reason) <= 90 else reason[:90].rsplit(" ", 1)[0] + "..."
+        rv = review.get(icao) or {}
+        out.append({"icao": icao, "rows": g["rows"], "row": g["rows"][0], "roles": g["roles"],
+                    "title": " + ".join(ROLE_LONG.get(x, x.lower()) for x in g["roles"]), "status": st,
+                    "reason": reason, "tags": rv.get("tags", []), "open": rv.get("open", []),
+                    "acked": rv.get("acked", []), "reviewed": rv.get("reviewed", False),
+                    "can_tick": rv.get("can_tick", False), "order": n})
+    out.sort(key=lambda x: (ORDER[x["status"]], x["order"]))
     return out
 
 
@@ -200,5 +249,5 @@ def flight_result(rows: list, tankering=None) -> dict:
             "windows": wins}
 
 
-__all__ = ["LABEL", "ROLE_LONG", "caution_notams", "flight_result", "overall", "review_list", "split_by_verdict",
+__all__ = ["LABEL", "ROLE_LONG", "airport_list", "caution_notams", "flight_result", "overall", "review_list", "split_by_verdict",
            "tidy", "todo_items"]

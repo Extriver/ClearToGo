@@ -37,6 +37,7 @@ class ApprovalEntry:
     issues: list[str] = field(default_factory=list)
     source_ref: str = ""  # e.g. file name for multi-file lists
     note: str = ""  # informational (e.g. pairing in a 4-column table) - not an issue
+    no_iata: bool = False  # the operator confirmed the airport has no IATA code (OPR-APL-001 'no_iata')
 
     @property
     def marking(self) -> str:
@@ -60,7 +61,8 @@ def validate(entries: list[ApprovalEntry], flag_duplicates: bool = True) -> list
             if IATA_RE.match(b):
                 e.iata = b
             elif not b:
-                e.issues.append("IATA code missing")
+                if not e.no_iata:
+                    e.issues.append("IATA code missing")
             elif ICAO_RE.match(b):
                 e.issues.append(f"second column '{b}' looks like an ICAO code")
             else:
@@ -95,7 +97,9 @@ def validate(entries: list[ApprovalEntry], flag_duplicates: bool = True) -> list
     return entries
 
 
-def parse_pdf(path: Path, family: Optional[str] = None, corrections: Optional[list] = None) -> list[ApprovalEntry]:
+def parse_pdf(path: Path, family: Optional[str] = None, corrections: Optional[list] = None,
+              remove_duplicates: Optional[list] = None, notes: Optional[dict] = None,
+              no_iata: Optional[list] = None) -> list[ApprovalEntry]:
     """Extract rows (with red text and shading) from an ICAO/IATA table PDF.
 
     ``corrections``: the operator's corrections for this list - rows [source ICAO, source IATA, ICAO, IATA, reason]
@@ -142,9 +146,7 @@ def parse_pdf(path: Path, family: Optional[str] = None, corrections: Optional[li
                               red=any(c == 0xFF0000 for _, _, c in cells))
             e.shading = _shading(pix, zoom, x0, x1, yc)
             entries.append(e)
-    if corrections:
-        apply_corrections(entries, corrections_table(corrections),
-                          lambda e: (e.raw_icao.strip().upper(), e.raw_iata.strip().upper()))
+    operator_fixes(entries, corrections, remove_duplicates, notes, no_iata)
     return validate(entries)
 
 
@@ -196,6 +198,47 @@ def apply_corrections(entries: list[ApprovalEntry], table: dict, key_fn) -> list
             note = f"OPERATOR CORRECTION: {corr[2]} (source document: '{e.raw_icao}' / '{e.raw_iata}')"
             e.note = f"{e.note}; {note}" if e.note else note
             e.raw_icao, e.raw_iata = corr[0], corr[1]
+    return entries
+
+
+def operator_fixes(entries: list[ApprovalEntry], corrections: Optional[list] = None,
+                   remove_duplicates: Optional[list] = None, notes=None,
+                   no_iata: Optional[list] = None) -> list[ApprovalEntry]:
+    """The operator's fixes of its own list (rule OPR-APL-001, OM-A pack), before validation. Mutates and returns.
+
+    ``corrections``: rows [source ICAO, source IATA, ICAO, IATA, reason]; ``remove_duplicates``: ICAO codes listed twice
+    by mistake - the first row is kept, the later copies dropped (operator 2026-12-25); ``notes``: rows [ICAO, text]
+    (or {ICAO: text}) added to
+    the entry note (information only, e.g. an airport that has closed); ``no_iata``: ICAO codes of airports that have no
+    IATA code (operator-confirmed - a missing IATA is then not an issue)."""
+    if corrections:
+        apply_corrections(entries, corrections_table(corrections),
+                          lambda e: (e.raw_icao.strip().upper(), e.raw_iata.strip().upper()))
+    dup = {str(x).strip().upper() for x in (remove_duplicates or []) if isinstance(x, str)}
+    if dup:
+        seen: set[str] = set()
+        kept = []
+        for e in entries:
+            k = e.raw_icao.strip().upper()
+            if k in dup and k in seen:
+                continue
+            seen.add(k)
+            kept.append(e)
+        entries[:] = kept
+    none = {str(x).strip().upper() for x in (no_iata or []) if isinstance(x, str)}
+    if isinstance(notes, list):
+        notes = {str(r[0]).strip().upper(): str(r[1]) for r in notes
+                 if isinstance(r, (list, tuple)) and len(r) >= 2 and r[0]}
+    for e in entries:
+        if e.raw_icao.strip().upper() in none and not e.raw_iata.strip():
+            e.no_iata = True
+            if "no IATA code" not in e.note:
+                e.note = f"{e.note}; OPERATOR: no IATA code" if e.note else "OPERATOR: no IATA code"
+        n = (notes or {}).get(e.raw_icao.strip().upper()) if isinstance(notes, dict) else None
+        if isinstance(n, str) and n.strip():
+            text = f"OPERATOR NOTE: {n.strip()}"
+            if text not in e.note:
+                e.note = f"{e.note}; {text}" if e.note else text
     return entries
 
 
@@ -341,7 +384,8 @@ def _code_columns(rows: list[list[str]]) -> tuple[int, list[tuple[int, int]]]:
     return -1, [(icao, iata if iata >= 0 and share(iata, IATA_RE) >= 0.6 else -1)]
 
 
-def parse_table(path: Path, corrections: Optional[list] = None) -> list[ApprovalEntry]:
+def parse_table(path: Path, corrections: Optional[list] = None, remove_duplicates: Optional[list] = None,
+                notes: Optional[dict] = None, no_iata: Optional[list] = None) -> list[ApprovalEntry]:
     """Entries of an Excel / CSV authorised airports list (validated, corrections applied like a PDF list)."""
     entries: list[ApprovalEntry] = []
     multi_pair = False
@@ -364,7 +408,5 @@ def parse_table(path: Path, corrections: Optional[list] = None) -> list[Approval
     if not found_any:
         raise ValueError("No ICAO column was found. The list needs a column headed 'ICAO' (and 'IATA'), or a column "
                          "of 4-letter ICAO codes.")
-    if corrections:
-        apply_corrections(entries, corrections_table(corrections),
-                          lambda e: (e.raw_icao.strip().upper(), e.raw_iata.strip().upper()))
+    operator_fixes(entries, corrections, remove_duplicates, notes, no_iata)
     return validate(entries, flag_duplicates=not multi_pair)

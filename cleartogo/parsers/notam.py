@@ -126,7 +126,8 @@ KEYWORD_RULES: list[tuple[re.Pattern, NotamCategory]] = [
      NotamCategory.RUNWAY_CLOSURE),
     (re.compile(r"\b(TORA|TODA|ASDA|LDA|DECLARED\s+DIST)"), NotamCategory.DECLARED_DISTANCES),
     # marker beacons / RVR equipment before the ILS rule: 'ILS RWY 26 OM U/S' is not an ILS outage
-    (re.compile(r"\b(OM|MM|OUTER\s+MARKER|MIDDLE\s+MARKER|INNER\s+MARKER|RVR)\b.*\b" + OUT_WORDS + r"\b"),
+    # markers before the ILS line: FAA "NAV ILS RWY 22L IM U/S" is the INNER MARKER, not the ILS (2026-12-25)
+    (re.compile(r"\b(OM|MM|IM|OUTER\s+MARKER|MIDDLE\s+MARKER|INNER\s+MARKER|RVR)\b.*\b" + OUT_WORDS + r"\b"),
      NotamCategory.APPROACH_AID),
     (re.compile(r"\b(ILS|LOC|LLZ|LOCALI[SZ]ER|GP|GS|GLIDE\s?PATH|GLIDE\s?SLOPE)\b.*\b" + FACILITY_OUT + r"\b"),
      NotamCategory.ILS_OUTAGE),
@@ -135,7 +136,8 @@ KEYWORD_RULES: list[tuple[re.Pattern, NotamCategory]] = [
      NotamCategory.LIGHTING),
     (re.compile(r"\b(RFF|RESCUE|FIRE\s?FIGHTING)\b"), NotamCategory.RFF),
     (re.compile(r"\b(FUEL|JET\s?A-?1?|AVTUR)\b"), NotamCategory.FUEL),
-    (re.compile(r"\b(CRANE|OBST|OBSTACLE)\b"), NotamCategory.OBSTACLE),
+    (re.compile(r"\b(CRANE|CRANES|OBST|OBSTACLE|OBSTRUCTION|DRILLING\s+TOWER|MAST|ANTENNA|WIND\s+TURBINES?|"
+                r"CHIMNEY|TOWER\s+ERECTED)\b"), NotamCategory.OBSTACLE),
     (re.compile(r"\b(MNM|MINIMA|OCA|OCH|MDA|DA/H)\b"), NotamCategory.MINIMA_CHANGE),
     (re.compile(r"\b(IAP|INSTRUMENT\s+APCH|APCH\s+PROC|RNP|RNAV)\b"), NotamCategory.APPROACH_PROCEDURE),
     (re.compile(r"\b(GNSS|GPS|RAIM)\b"), NotamCategory.GNSS),
@@ -492,6 +494,11 @@ def _classify(n: Notam) -> None:
         n.requires_manual_review = True
         n.review_reasons.append("Operational significance could not be determined automatically")
 
+    # 'TWY E BTN APCH END RWY 22R AND APCH END RWY 22L CLSD' closes the TAXIWAY: the subject is the first word,
+    # a runway named only as a boundary is not closed (2026-12-25: KJFK runways were taken as closed)
+    if n.category == NotamCategory.RUNWAY_CLOSURE and re.match(
+            r"^\s*(?:[A-Z]{3,4}\s+)?(TWY|TWYS|TAXIWAYS?|TAXILANES?|TL|APRONS?|APN|RAMPS?|STANDS?)\b", text):
+        n.category, n.runways = NotamCategory.TAXIWAY, []
     # 'RWY 12 CLSD FOR TKOF ONLY' does not close the runway for landing -> restriction for review
     if n.category == NotamCategory.RUNWAY_CLOSURE and re.search(
             r"\bCLSD\s+(FOR\s+)?(TKOF|TAKE-?OFF|DEP|DEPARTURES?)\b", text):

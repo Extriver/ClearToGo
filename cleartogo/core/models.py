@@ -290,6 +290,9 @@ class AircraftType:
     data_source: str = ""
     approach_category: str = ""  # ICAO aircraft approach category (A-D)
     oma_family: str = ""  # key into OM-A tables, e.g. "A320" / "A330"
+    # typical landing Vref entered by the operator (operator 2026-12-25): used for the USA / Canada approach category
+    # when the flight has no Vref of its own; the flight's Vref always wins
+    default_vref_kt: Optional[int] = None
 
 
 # --------------------------------------------------------------------------- flight input

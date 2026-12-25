@@ -253,7 +253,54 @@ def test_flight_archived_and_restored_by_hand(qapp, tmp_path, monkeypatch):
 
 def test_refresh_adds_flown_flights_to_the_archive(tmp_path):
     repo = FakeRepo()
-    _write_package(tmp_path / "OLD", flight="XY456", dof=datetime.now(UTC) - timedelta(days=1))
+    # two days back: the overnight flight (STD 19xxZ, STA 07xxZ next day) has surely landed whatever the hour
+    _write_package(tmp_path / "OLD", flight="XY456", dof=datetime.now(UTC) - timedelta(days=2))
     assert pi.scan(repo, tmp_path).skipped and not repo.rows            # automatic look: not added
     res = pi.scan(repo, tmp_path, flown_too=True)                         # Refresh: added, to the archive
     assert res.added == [] and res.to_archive[0].startswith("XY456 XAAA-XBBB (STA ") and len(repo.rows) == 1
+
+
+def test_archive_package_moves_folders_and_loose_files(tmp_path):
+    root, arch = tmp_path / "packages", tmp_path / "archive"
+    sub = _write_package(root / "XY123")
+    new = pi.archive_package({"package": [str(sub)]}, root, arch)              # a package sub-folder: moved whole
+    assert new == [str(arch / "XY123")] and not sub.exists() and (arch / "XY123").is_dir()
+    sub2 = _write_package(root / "XY123")                                        # same name again: nothing overwritten
+    assert pi.archive_package({"package": [str(sub2)]}, root, arch) == [str(arch / "XY123 (2)")]
+    _write_package(root, flight="XY124")                                         # loose files in the folder itself
+    files = sorted(str(f) for f in root.iterdir() if f.is_file())
+    new = pi.archive_package({"package": files, "package_key": f"{root}|XY124_23DEC2026"}, root, arch)
+    assert len(new) == 4 and all(p.startswith(str(arch / "XY124_23DEC2026")) for p in new)
+    assert not any(f.is_file() for f in root.iterdir())
+    outside = _write_package(tmp_path / "Downloads" / "XY125")                   # imported from elsewhere: stays
+    assert pi.archive_package({"package": [str(outside)]}, root, arch) is None and outside.exists()
+    assert pi.archive_package({"package": [str(_write_package(root / "XY126"))]}, root, root / "arch") is None
+
+
+def test_archived_flight_package_moves_to_the_archive_folder(qapp, tmp_path, monkeypatch):
+    from test_dispatch_aids import _flow
+    from cleartogo.ui.pages import dispatch_flow as df
+    from cleartogo.ui.theme import app_settings
+    win, p = _flow(tmp_path, monkeypatch)
+    root, arch = tmp_path / "packages", tmp_path / "archive"
+    sub = _write_package(root / "XY777")
+    monkeypatch.setattr(df, "packages_folder", lambda auto_only=True: root)
+    landed = (datetime.now(UTC) - timedelta(minutes=10)).replace(microsecond=0)
+    repo = p.services.repo
+    fid = repo.save_flow(None, {"flight_no": "XY777", "dep": "XAAA", "dest": "XBBB", "sta": landed.isoformat(),
+                                "package": [str(sub)], "package_key": str(sub.resolve())}, {})
+    p.refresh_flights()                                         # no archive folder set: nothing moves
+    assert sub.exists()
+    app_settings().setValue(df.ARCHIVE_FOLDER_KEY, str(arch))
+    p.refresh_flights()                                         # the minute look: archived -> moved
+    st = repo.get_flow(fid)
+    assert not sub.exists() and st["package"] == [str(arch / "XY777")] and st["package_archived"] == str(arch)
+    assert st["package_key"] == str(sub.resolve())               # newer files for it still update this flight
+    p.refresh_flights()                                         # moved once only
+    assert (arch / "XY777").is_dir() and not (arch / "XY777 (2)").exists()
+    settings = win.page("Settings")
+    monkeypatch.setattr(df.QMessageBox, "warning", lambda *a, **k: None)
+    settings.choose_archive_folder(str(root / "inside"))         # inside the packages folder: refused
+    assert app_settings().value(df.ARCHIVE_FOLDER_KEY) == str(arch)
+    settings.choose_archive_folder(clear=True)
+    assert df.archive_folder() is None and "not set" in settings.arch_folder_lbl.text()

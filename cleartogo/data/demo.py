@@ -239,6 +239,10 @@ def seed_reference_data(repo) -> dict[str, int]:
             repo.save_airport(a)  # fictional demo records are refreshed to the current definition
     added_ac = sync_oma_aircraft(repo, demo_aircraft())
     added_rules = repo.sync_default_rules()
+    try:  # the operator's list corrections from the OM-A pack reach the stored lists (OPR-APL-001)
+        repo.reapply_approval_fixes()
+    except Exception:  # never stop the start for this
+        pass
     return {"airports": added_ap, "aircraft": added_ac, "rules": added_rules}
 
 
@@ -256,5 +260,7 @@ def sync_oma_aircraft(repo, extra: Optional[list[AircraftType]] = None) -> int:
         elif _builtin_fleet_record(cur) and cur != ac:
             if cur.max_tailwind_kt is not None:
                 ac.max_tailwind_kt = cur.max_tailwind_kt
+            if cur.default_vref_kt is not None:          # the operator's default Vref is kept too
+                ac.default_vref_kt = cur.default_vref_kt
             repo.save_aircraft(ac)
     return added

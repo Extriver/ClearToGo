@@ -52,6 +52,11 @@ class SettingsPage(QWidget):
         note = QLabel("Day is easier to read in a bright room; Night for low light. Saved for this Windows user.")
         note.setObjectName("Muted")
         gal.addWidget(note)
+        from ..animations import enabled as _anim_on, set_enabled as _anim_set
+        self.anim_cb = QCheckBox("Smooth animations (fade between tabs, button press)")
+        self.anim_cb.setChecked(_anim_on())
+        self.anim_cb.toggled.connect(_anim_set)
+        gal.addWidget(self.anim_cb)
         lay.addWidget(ga)
         g = QGroupBox("Application")
         f = QFormLayout(g)
@@ -92,8 +97,27 @@ class SettingsPage(QWidget):
         pk_open.clicked.connect(self._open_packages_folder)
         pk_now.clicked.connect(self._scan_packages_now)
         gpl.addLayout(hbox(pk_choose, pk_open, pk_now, None))
+        # operator 2026-12-25: archived flights' packages are moved out of the packages folder
+        an = QLabel("Archive folder: when a flight moves to the Archive (its STA has passed, or archived by hand), its "
+                    "package is moved here from the packages folder. Empty = the packages stay where they are.")
+        an.setWordWrap(True)
+        gpl.addWidget(an)
+        self.arch_folder_lbl = QLabel()
+        self.arch_folder_lbl.setObjectName("Muted")
+        self.arch_folder_lbl.setWordWrap(True)
+        self.arch_folder_lbl.setTextInteractionFlags(Qt.TextInteractionFlag.TextSelectableByMouse)
+        self.arch_folder_lbl.setSizePolicy(QSizePolicy.Policy.Ignored, QSizePolicy.Policy.Preferred)
+        gpl.addWidget(self.arch_folder_lbl)
+        ar_choose, ar_open, ar_clear = (QPushButton("Choose archive folder..."), QPushButton("Open archive folder"),
+                                        QPushButton("Do not move"))
+        ar_choose.clicked.connect(lambda: self.choose_archive_folder())
+        ar_open.clicked.connect(self._open_archive_folder)
+        ar_clear.clicked.connect(lambda: self.choose_archive_folder(clear=True))
+        self.arch_open_btn, self.arch_clear_btn = ar_open, ar_clear
+        gpl.addLayout(hbox(ar_choose, ar_open, ar_clear, None))
         lay.addWidget(gp)
         self._show_packages_folder()
+        self._show_archive_folder()
         gt = QGroupBox("Jeppesen Trip Kit (approach charts)")
         gtl = QVBoxLayout(gt)
         tn = QLabel("Download the approach charts of the authorised airports with the company's Jeppesen trip kit "
@@ -302,7 +326,12 @@ class SettingsPage(QWidget):
         added = self.services.repo.sync_default_rules()
         from ...data.demo import sync_oma_aircraft
         sync_oma_aircraft(self.services.repo)
-        self.main.status(f"OM-A rules imported: {pack.summary} ({added} rule changes).")
+        try:  # list corrections in the pack (OPR-APL-001) applied to the stored authorised airports lists
+            lists = self.services.repo.reapply_approval_fixes()
+        except Exception:
+            lists = 0
+        self.main.status(f"OM-A rules imported: {pack.summary} ({added} rule changes"
+                         + (f", {lists} authorised airports list(s) corrected" if lists else "") + ").")
         self.refresh()
         if hasattr(self.main, "refresh_integrity"):
             self.main.refresh_integrity()
@@ -483,6 +512,45 @@ class SettingsPage(QWidget):
             app_settings().setValue(PACKAGES_FOLDER_KEY, str(Path(folder)))
             self._show_packages_folder()
             self._scan_packages_now()
+
+    def _show_archive_folder(self) -> None:
+        from .dispatch_flow import archive_folder
+        folder = archive_folder()
+        self.arch_folder_lbl.setText(f"Archive folder: {folder}" if folder else "Archive folder: not set")
+        self.arch_open_btn.setEnabled(folder is not None)
+        self.arch_clear_btn.setEnabled(folder is not None)
+
+    def choose_archive_folder(self, folder: str = "", clear: bool = False) -> None:
+        from ..theme import app_settings
+        from .dispatch_flow import ARCHIVE_FOLDER_KEY, archive_folder, packages_folder
+        if clear:
+            app_settings().setValue(ARCHIVE_FOLDER_KEY, "")
+            self._show_archive_folder()
+            return
+        if not folder:
+            cur = archive_folder()
+            folder = QFileDialog.getExistingDirectory(self, "Archive folder", str(cur) if cur else "")
+        if not folder:
+            return
+        new, pk = Path(folder).resolve(), packages_folder(auto_only=False)
+        if pk is not None and (new == pk.resolve() or pk.resolve() in new.parents or new in pk.resolve().parents):
+            QMessageBox.warning(self, "Archive folder", "Choose a folder outside the flight packages folder "
+                                "(and not one that contains it).")
+            return
+        new.mkdir(parents=True, exist_ok=True)
+        app_settings().setValue(ARCHIVE_FOLDER_KEY, str(new))
+        self._show_archive_folder()
+        page = self.main.page("Dispatch Flow") if hasattr(self.main, "page") else None
+        if page is not None:
+            page.refresh_flights()          # flights already archived move now
+
+    def _open_archive_folder(self) -> None:
+        import os
+        from .dispatch_flow import archive_folder
+        folder = archive_folder()
+        if folder is not None:
+            folder.mkdir(parents=True, exist_ok=True)
+            os.startfile(str(folder))  # noqa: S606 - Windows Explorer on the user's own folder
 
     def _open_packages_folder(self) -> None:
         import os
