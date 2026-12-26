@@ -92,6 +92,20 @@ def _label(n) -> tuple[object, str]:
     return cat, "NOT INTERPRETED" if cat == NotamCategory.UNKNOWN else str(getattr(cat, "value", cat)).upper()
 
 
+def _title_of(n) -> str:
+    """The decoder's one line ('RWY 09/27 closed'); where it cannot say more than the text, the start of the
+    NOTAM's own words (never guessed - parsers/notam_decode)."""
+    try:
+        from ..parsers.notam_decode import decode
+        d = decode(n)
+        title, plain = d.title.strip(), " ".join(d.plain_text.split())
+        if plain and not plain.lower().startswith(title.lower().rstrip(".")):
+            return _preview(f"{title} \u00b7 {plain}", 72)
+        return title or _preview(plain, 110)
+    except Exception:  # noqa: BLE001 - display only: fall back to the NOTAM's own words
+        return _preview(" ".join((n.text or n.raw or "").split()), 80)
+
+
 def _preview(text: str, limit: int) -> str:
     """Short preview cut at a word boundary (operator 2026-11-18: full NOTAM behind 'Read more')."""
     if len(text) <= limit:
@@ -128,7 +142,9 @@ def relevant_notams(a: AirportAssessment, limit_text: int = 120) -> Optional[dic
                       "closure": cat in (NotamCategory.AERODROME_CLOSURE, NotamCategory.RUNWAY_CLOSURE),
                       "why": ("; ".join(row.get("review_reasons") or []) or "no automatic check for this type")
                       if is_flagged(row) else "",
-                      "text": _preview(text_all, limit_text), "cut": len(text_all) > limit_text})
+                      "text": _preview(text_all, limit_text), "cut": len(text_all) > limit_text,
+                      # compact list (operator 2026-12-26, option A): the decoder's one-line title, the whole text
+                      "title": _title_of(n), "full": text_all, "raw": row.get("raw", "")})
         if inactive:
             continue  # not in force during the window, cancelled or replaced
         if row.get("not_relevant"):  # operator decision OPR-NOTAM-002
@@ -146,7 +162,7 @@ def relevant_notams(a: AirportAssessment, limit_text: int = 120) -> Optional[dic
                  "closure": cat in (NotamCategory.AERODROME_CLOSURE, NotamCategory.RUNWAY_CLOSURE),
                  "caution": cat in CAUTION and row.get("type") != "CANCEL",
                  "text": _preview(text, limit_text),
-                 "cut": len(text) > limit_text}
+                 "cut": len(text) > limit_text, "title": _title_of(n), "full": text, "raw": row.get("raw", "")}
         if is_flagged(row):
             reasons = list(row.get("review_reasons") or [])
             entry["why"] = "; ".join(reasons) if reasons else "no automatic check for this type - review its impact"

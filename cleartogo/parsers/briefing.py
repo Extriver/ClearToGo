@@ -133,7 +133,12 @@ def _station(raw: str) -> str:
     return toks[0].upper() if toks and re.match(r"^[A-Z][A-Z0-9]{3}$", toks[0].upper()) else ""
 
 
-def split_briefing(text: str, airports: list[str], reference: Optional[datetime] = None) -> BriefingResult:
+def split_briefing(text: str, airports: list[str], reference: Optional[datetime] = None,
+                   windows: Optional[dict[str, tuple[datetime, datetime]]] = None) -> BriefingResult:
+    """Per-airport METAR / TAF / NOTAM / runway text. Several TAFs of one airport: the newest is used - with
+    ``windows`` (ICAO -> period the airport is assessed) the newest TAF that COVERS that period, so a newer TAF that
+    starts after the period (e.g. downloaded after the departure time) never replaces the one valid for it
+    (operator 2026-12-26). No TAF covers it -> the newest, as before (the checks then say it does not cover)."""
     reference = reference or datetime.now(timezone.utc)
     pb_notes = []
     blocks = None
@@ -149,6 +154,7 @@ def split_briefing(text: str, airports: list[str], reference: Optional[datetime]
     res = BriefingResult(per_airport={c: {"metar": "", "taf": "", "notam": "", "runways": ""} for c in codes})
     metars: dict[str, list[tuple[Optional[datetime], str]]] = {}
     tafs: dict[str, list[tuple[Optional[datetime], str]]] = {}
+    taf_cover: dict[str, bool] = {}  # raw TAF -> covers its airport's period (only with ``windows``)
     notams: dict[str, list[str]] = {}
     for kind, raw in (blocks if blocks is not None else _blocks(text)):
         if kind == "RUNWAYS":
@@ -164,7 +170,10 @@ def split_briefing(text: str, airports: list[str], reference: Optional[datetime]
             if kind == "METAR":
                 metars.setdefault(st, []).append((parse_metar(raw, reference).observed_at, raw))
             else:
-                tafs.setdefault(st, []).append((parse_taf(raw, reference).issued_at, raw))
+                t_ = parse_taf(raw, reference)
+                tafs.setdefault(st, []).append((t_.issued_at, raw))
+                if windows and st in windows:
+                    taf_cover[raw] = t_.covers(*windows[st])
         elif kind == "NOTAM":
             n = parse_notam(raw)
             hits = [c for c in codes if n.applies_to(c)]
@@ -194,7 +203,17 @@ def split_briefing(text: str, airports: list[str], reference: Optional[datetime]
         if c in metars:
             res.per_airport[c]["metar"] = latest(metars[c], "METAR", c)
         if c in tafs:
-            res.per_airport[c]["taf"] = latest(tafs[c], "TAF", c)
+            items = tafs[c]
+            covering = [x for x in items if taf_cover.get(x[1])]
+            if covering and len(covering) < len(items):
+                # only some TAFs cover the airport's period: the newest of those (operator 2026-12-26)
+                known = [x for x in covering if x[0] is not None] or covering
+                best = max(known, key=lambda x: (x[0] or reference, bool(re.search(r"\b(COR|AMD)\b", x[1]))))
+                res.notes.append(f"{c}: {len(items)} TAFs pasted - the newest one valid for the assessed period "
+                                 f"is used ({len(items) - len(covering)} not covering the period not used).")
+                res.per_airport[c]["taf"] = best[1]
+            else:
+                res.per_airport[c]["taf"] = latest(items, "TAF", c)
         if c in notams:
             res.per_airport[c]["notam"] = "\n\n".join(notams[c])
     return res

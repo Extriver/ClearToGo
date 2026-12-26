@@ -12,7 +12,7 @@ A zero-length window (destination "at ETA") is represented as [t, t + 1 min].
 from __future__ import annotations
 
 from datetime import datetime, timedelta
-from typing import Optional
+from typing import Callable, Optional
 
 from ..core.enums import AirportRole
 from ..core.models import Flight
@@ -128,3 +128,22 @@ def assessment_window(flight: Flight, role: AirportRole, rules: RuleSet, icao: s
     notes.append(f"Alternate period (OM-A 10.1.5.1.2, operator policy): destination {arr} {flight.eta:%H:%MZ} -{b} min "
                  f"to +{a} min = {start:%d %H:%MZ} - {end:%d %H:%MZ}.")
     return start, end, notes, False
+
+
+def taf_periods(flight: Flight, rules: RuleSet, isolated: Callable[[str], bool] = lambda _c: False
+                ) -> dict[str, tuple[datetime, datetime]]:
+    """ICAO -> the whole period its TAF must cover (all its roles together), for choosing among several pasted /
+    downloaded TAFs of one airport (operator 2026-12-26). Airports without a known period are left out."""
+    from .flight_engine import flight_roles
+    out: dict[str, tuple[datetime, datetime]] = {}
+    for icao, role in flight_roles(flight):
+        try:
+            start, end, _n, _a = assessment_window(flight, role, rules, icao, isolated=isolated(icao))
+        except Exception:  # noqa: BLE001 - the airport's own check reports a window problem
+            continue
+        if start is None or end is None:
+            continue
+        if icao in out:
+            start, end = min(start, out[icao][0]), max(end, out[icao][1])
+        out[icao] = (start, end)
+    return out

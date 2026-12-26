@@ -788,8 +788,19 @@ def check_wind(ctx: AirportContext) -> CheckResult:
                         xw_ok = False
                     else:
                         t_xw_ok = False
+        # Q35 (operator 2026-12-26): destination gusts 'may be disregarded' (10.1.7.4) - always shown to the
+        # dispatcher; gusts above the limits are a CHECK item ('may be disregarded'), never a NO-GO
+        g_xw = g_tw = 0.0
+        if not include_gusts:
+            for wind, _label, pol in winds:
+                if pol == "APPLICABLE" and wind.gust_kt:
+                    gx, gt, _n = worst_components(wind, hdg, True)
+                    g_xw, g_tw = max(g_xw, gx), max(g_tw, gt)
+        gust_over = (g_xw > rw_limit or (rw_tw is not None and g_tw > rw_tw)) if (g_xw or g_tw) else False
         notes.update(rw_notes)
         txt = (f"RWY {rw.designator}: XW {worst['APPLICABLE'][0]:.0f} kt / TW {worst['APPLICABLE'][1]:.0f} kt")
+        if g_xw or g_tw:
+            txt += f"; with gusts XW {g_xw:.0f} / TW {g_tw:.0f} kt"
         if temp_policy:
             txt += f"; temporary XW {worst['TEMP'][0]:.0f} / TW {worst['TEMP'][1]:.0f} kt"
         if notes:
@@ -806,6 +817,10 @@ def check_wind(ctx: AirportContext) -> CheckResult:
         else:
             rs = Status.VALID
             txt += " - OK"
+        if gust_over and rs in (Status.VALID, Status.CONDITIONAL):
+            rs = Status.CONDITIONAL
+            txt += (" - gusts exceed the limits: may be disregarded at destination (OM-A 10.1.7.4; "
+                    f"{DUAL_APPROVAL})")
         if reported_used and rs == Status.VALID:
             # a reported condition is an observation: it may change before the time of use
             rs = Status.CONDITIONAL

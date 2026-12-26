@@ -13,6 +13,7 @@ APP_NAME = "ClearToGo"
 APP_TAGLINE = "dispatch compliance check"
 APP_SHORT_NAME = "ClearToGo"
 ENGINE_VERSION = "phase2-0.2.0 (OM-A draft rules)"
+AUTHOR = "Aviv Cohen"  # credit shown in Settings > Application (operator 2026-12-26)
 
 DISCLAIMER = (
     "DECISION-SUPPORT TOOL - NOT AN APPROVED DISPATCH RELEASE SYSTEM. "

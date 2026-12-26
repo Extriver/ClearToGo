@@ -203,7 +203,103 @@ def notam_anchor(notam_id: str) -> str:
     return "notam-" + re.sub(r"[^A-Za-z0-9]", "_", notam_id or "")
 
 
-def _notam_rows(entries: list, edge: str, show_why: bool, highlight: str = "", decode: bool = False) -> str:
+def _short_validity(v: str) -> str:
+    """'01 Oct 2026 00:01Z -> 31 Dec 2026 20:59Z' -> '01 Oct 00:01Z → 31 Dec 20:59Z'."""
+    import re
+    return re.sub(r"(\d{2} [A-Z][a-z]{2}) \d{4} ", r"\1 ", v or "").replace(" -> ", " \u2192 ")
+
+
+_SEP = "border-bottom:1px solid var(--border);"
+
+
+def _sep(is_open: bool) -> str:
+    return "" if is_open else f" style='{_SEP}'"
+
+
+def _notam_compact(entries: list, show_why: bool, highlight: str = "", expanded=frozenset()) -> str:
+    """NOTAMs tab, compact list (operator 2026-12-26, mockup option A): one line per NOTAM - effect chip, ID, the
+    decoder's one-line summary, validity, chevron. Click the line = the whole NOTAM, its effect and Decode / Copy
+    text open under it (no 'Read more' link). No effect = greyed. In the program only; reports keep _notam_rows."""
+    from urllib.parse import quote
+    rows = []
+
+    def chip(word, key):
+        return (f"<span style='background:var(--{key}_bg); color:var(--{key}); font-weight:bold; "
+                f"font-size:small;'>&nbsp;{word}&nbsp;</span>")
+    for it in entries:
+        pens = it.get("penalties") or []
+        info = it.get("info") and not pens and not it.get("caution") and not it.get("review")
+        if it.get("inactive"):
+            c = ("<span style='background:var(--panel2); color:var(--muted); font-weight:bold; font-size:small;'>"
+                 "&nbsp;NOT IN FORCE&nbsp;</span>")
+        elif it.get("caution"):
+            c = chip("CAUTION", "invalid" if it.get("closure") else "cond")
+        elif pens:
+            c = chip("PENALTY", "cond")
+        elif it.get("review"):
+            c = chip("TO REVIEW", "cond")
+        elif info:
+            c = ("<span style='background:var(--panel2); color:var(--muted); font-weight:bold; font-size:small;'>"
+                 "&nbsp;NO EFFECT&nbsp;</span>")
+        else:
+            c = (f"<span style='color:var(--muted); font-weight:bold; font-size:small;'>"
+                 f"{escape(it.get('label', ''))}</span>")
+        nid = it["id"]
+        is_open = nid in expanded or (highlight and nid == highlight)
+        href = f"toggle:{quote(nid, safe='')}"
+        dim = it.get("inactive") or info
+        col = "var(--muted)" if dim else ("var(--invalid)" if it.get("closure") else "var(--text)")
+        weight = "normal" if dim else "600"
+        summary = it.get("title") or it.get("text", "")
+        bg = " style='background:var(--sel);'" if highlight and nid == highlight else (
+            " style='background:var(--hover);'" if is_open else "")
+        mark = " &nbsp;<b style='color:var(--accent);'>&#9664; from Checks</b>" if highlight and nid == highlight else ""
+        tag = " (possibly in force)" if it.get("possible") and not it.get("inactive") else ""
+        rows.append(
+            f"<tr{bg}><td width='108' valign='middle'{_sep(is_open)}><a name='{notam_anchor(nid)}'></a>{c}</td>"
+            f"<td width='86' valign='middle'{_sep(is_open)}><a href='{href}' style='color:var(--text); text-decoration:none;'>"
+            f"<b>{escape(nid)}</b></a></td>"
+            f"<td valign='middle'{_sep(is_open)}><a href='{href}' style='color:{col}; font-weight:{weight}; text-decoration:none;'>"
+            f"{escape(summary)}</a>{mark}</td>"
+            f"<td align='right' valign='middle' style='white-space:nowrap; color:var(--muted); {_SEP if not is_open else ''}"
+            f"font-family:Consolas,monospace; font-size:small;'>{escape(_short_validity(it.get('validity', '')))}"
+            f"{escape(tag)}</td>"
+            f"<td width='22' align='center' valign='middle'{_sep(is_open)}><a href='{href}' style='color:var(--muted); "
+            f"text-decoration:none;'>{'&#9662;' if is_open else '&#9656;'}</a></td></tr>")
+        if is_open:
+            effect = []
+            for p_ in pens:
+                effect.append(f"<b style='color:var(--cond);'>&#9650; Penalty applied: {escape(_pen_text(p_))} on "
+                              f"{escape(p_['approach'])}</b>" + (" <span style='color:var(--cond);'>(approach used "
+                              "for the minima)</span>" if p_.get("used") else " <span style='color:var(--muted);'>"
+                              "(other approach, not used)</span>"))
+            if show_why and it.get("why"):
+                effect.append(f"<span style='color:var(--review);'>Why flagged: {escape(it['why'])}</span>")
+            if info:
+                effect.append(f"<span style='color:var(--muted);'>No effect: {escape(it['info'])}</span>")
+            if it.get("inactive"):
+                effect.append("<span style='color:var(--muted);'>Not in force during the window / cancelled.</span>")
+            if not it.get("inactive") and not info and not pens and not it.get("why"):
+                effect.append(f"<span style='color:var(--muted);'>{escape(it.get('label', ''))}</span>")
+            q = quote(nid, safe="")
+            acts = (f"<a href='decode:{q}' style='color:var(--text); text-decoration:none; font-weight:600;'>"
+                    f"Decode</a> &nbsp;&nbsp; <a href='copy:{q}' style='color:var(--text); text-decoration:none; "
+                    "font-weight:600;'>Copy text</a>")
+            rows.append(
+                f"<tr style='background:var(--hover);'><td style='{_SEP}'></td><td colspan='4' style='padding:2px 8px 10px 0; {_SEP}'>"
+                f"<span style='font-family:Consolas,monospace;'>{escape(it.get('full') or it.get('text', ''))}</span>"
+                f"<br>{'<br>'.join(effect)}"
+                f"<table width='100%' cellspacing='0' cellpadding='0'><tr><td></td><td align='right'>{acts}</td></tr>"
+                f"</table></td></tr>")
+    # one thin line between the NOTAMs (Qt rich text: cell borders need border-collapse)
+    return ("<table width='100%' cellspacing='0' cellpadding='6' border='0' style='border-collapse:collapse;'>"
+            + "".join(rows) + "</table>")
+
+
+def _notam_rows(entries: list, edge: str, show_why: bool, highlight: str = "", decode: bool = False,
+                expanded=None) -> str:
+    if expanded is not None:      # the program's NOTAMs tab: compact list (option A, operator 2026-12-26)
+        return _notam_compact(entries, show_why, highlight, expanded)
     rows = []
     for it in entries:
         tag = (" (not in force in the window / cancelled)" if it.get("inactive") else
@@ -284,7 +380,7 @@ def rwycc_section(a: AirportAssessment, decode: bool = False) -> str:
 
 
 def notam_section(a: AirportAssessment, highlight: str = "", decode: bool = False, show_all: bool = False,
-                  hidden_groups: frozenset = frozenset()) -> str:
+                  hidden_groups: frozenset = frozenset(), expanded=None) -> str:
     """NOTAMs tab (operator 2026-12-24): by default only the NOTAMs marked CAUTION (runway / airport closure,
     declared distances, curfew / hours, ILS inoperative) and those that raised a minimum (penalty); every other NOTAM
     is counted and named by ID with 'Show all NOTAMs' - never hidden silently (SYS-002). ``show_all``: every NOTAM
@@ -316,21 +412,22 @@ def notam_section(a: AirportAssessment, highlight: str = "", decode: bool = Fals
         parts.append(f"<h3>All NOTAMs ({len(v['all'])}) - {n_rel} relevant, marked first "
                      "<span style='font-size:small; color:var(--muted);'>CAUTION = runway / airport closure, TORA / "
                      "TODA / LDA change, curfew / hours, ILS inoperative · PENALTY = raised a minimum · TO REVIEW = "
-                     "no automatic check · INFO = no effect on this flight (greyed)</span> &nbsp;"
-                     "<a href='notams:caution' style='font-size:small;'>Show relevant only</a></h3>")
-        parts.append(_notam_rows(keep(v["all"]), "var(--accent)", True, highlight, decode))
+                     "no automatic check · NO EFFECT = no effect on this flight (greyed) · click a NOTAM to open it"
+                     "</span> &nbsp;"
+                     "<a href='notams:caution' style='font-size:small; color:var(--accent);'>Show relevant only</a></h3>")
+        parts.append(_notam_rows(keep(v["all"]), "var(--accent)", True, highlight, decode, expanded))
         parts.append(filtered_note(v["all"]))
         return "".join(parts)
     shown = v["caution"] + v["penalty"]
     parts.append(f"<h3>CAUTION ({len(v['caution'])}) <span style='font-size:small; color:var(--muted);'>runway / "
                  "airport closure, TORA / TODA / LDA change, curfew / hours, ILS inoperative - in force during the "
                  "window</span></h3>")
-    parts.append(_notam_rows(v["caution"], "var(--accent)", False, highlight, decode) if v["caution"] else
+    parts.append(_notam_rows(v["caution"], "var(--accent)", False, highlight, decode, expanded) if v["caution"] else
                  "<p style='color:var(--muted);'>No CAUTION NOTAM in force during the window.</p>")
     if keep(v["penalty"]):
         parts.append("<h3>Used in the minima <span style='font-size:small; color:var(--muted);'>NOTAMs that raised "
                      "a minimum (penalty)</span></h3>" + _notam_rows(keep(v["penalty"]), "var(--cond)", False,
-                                                                     highlight, decode))
+                                                                     highlight, decode, expanded))
     shown_ids = {e["id"] for e in shown}
     others = [e for e in v["all"] if e["id"] not in shown_ids]
     if others:
@@ -595,6 +692,20 @@ def _clean(text: str) -> str:
     return re.sub(r"\s*\[[^\]]*\]", "", text).strip(" .")
 
 
+def _sheet_row_name(desc: str, used: list) -> str:
+    """The USA / Canada penalty row of the chosen option, in the words of the operator sheet."""
+    names = " + ".join(re.sub(r"\s*\(CAT [A-E]\)$", "", u) for u in used)
+    for pat, text in ((r"two facilities", "2 NAVAIDs, add to the HIGHER minima"), (r"one facility", "1 NAVAID"),
+                      (r"usable CAT III ILS", "CAT III"), (r"usable CAT II ILS", "CAT II"),
+                      (r"two precision approaches.*lower minima", "2 precision approaches, add to the LOWER minima"),
+                      (r"two precision approaches", "2 precision approaches"),
+                      (r"one usable precision approach", "1 precision approach"),
+                      (r"non-precision only", "no precision approach")):
+        if re.search(pat, desc):
+            return f"{text} ({names})" if names else text
+    return ""
+
+
 def minima_rows(a: AirportAssessment):
     """Steps of the minimum of the approach used: (chosen calc, planning minimum, rows, checks, hints, calc, wx) or
     None. rows = (step, ceiling, visibility, what happened (HTML), flag 'raised' / ''). Shared by the summary and the
@@ -669,8 +780,12 @@ def minima_rows(a: AirportAssessment):
         # step-down (alternate table, operator 2026-12-24 'we use step down'): the planning value comes from ANOTHER
         # approach - CAT I -> the non-precision minima of the same runway, CAT II / III -> the CAT I RVR. Its own line,
         # BEFORE the captain's minimum (which is applied to the stepped-down minima)
+        # only the standard OM-A table steps down ('CAT I -> non-precision', 'CAT II/III -> CAT I RVR'); the USA /
+        # Canada tables never do (operator 2026-12-26: 'USA and Canada don't work with the step-down method, only the
+        # penalties') - two approaches there are the '2 NAVAIDs' / '2 precision approaches' rows, not a step-down
+        stepped = re.search(r"\((?:CAT I|CAT II|CAT III)\) ->", desc) and not re.search(r"USA|Canada", pm.get("table", ""))
         base = next((c for c in calc if len(used) > 1 and c["approach"] == used[-1]), None) \
-            if a.role.name != "DESTINATION" else None
+            if a.role.name != "DESTINATION" and stepped else None
         if base is not None:
             b_land = base.get("landing") or [None, None]
             lvo = re.search(r"\((CAT II|CAT III)\) ->", desc)
@@ -727,6 +842,9 @@ def minima_rows(a: AirportAssessment):
                     adds.append(f"{plan_c - ref_land[0]:+d} ft")
                 if plan_v != ref_land[1]:
                     adds.append(f"{plan_v - ref_land[1]:+d} m")
+            row_name = _sheet_row_name(desc, used) if re.search(r"USA|Canada", pm.get("table") or "") else ""
+            if row_name:  # USA / Canada: which penalty row was used (operator 2026-12-26: penalties, no step-down)
+                label = f"{label} - {row_name}"
             if base is not None:  # step-down shown on its own line above
                 why = (f"{label}: step-down" + (" + inexperienced captain's minimum" if cap else "")
                        + (f", {' / '.join(adds)}" if adds else ""))

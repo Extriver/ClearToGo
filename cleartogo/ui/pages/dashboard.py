@@ -133,6 +133,20 @@ class MiniTimeline(QWidget):
         x0, x1 = 2.0, self.width() - 2.0
         x = lambda t: x0 + (t - lo).total_seconds() / span * (x1 - x0)  # noqa: E731
         bottom = len(self.wins) * self.ROW
+        for t, name in ((self.std, "STD"), (self.sta, "STA")):
+            if not t:
+                continue
+            xx = x(t)
+            pen = QPen(QColor(pal("muted")), 1, Qt.PenStyle.DashLine)
+            p.setPen(pen)
+            for i in range(len(self.wins)):  # under the bars (drawn first): never across a window or the text lines
+                y = i * self.ROW
+                p.drawLine(QPointF(xx, y + 16), QPointF(xx, y + (self.ROW if i == len(self.wins) - 1 else 30)))
+            p.setFont(f)
+            label = f"{name} {t:%H%M}Z"
+            w = 70
+            left = min(max(xx - w / 2, x0), x1 - w)
+            p.drawText(QRectF(left, bottom + 3, w, 14), Qt.AlignmentFlag.AlignCenter, label)
         for i, (icao, role, st, s, e) in enumerate(self.wins):
             y = i * self.ROW
             a_t, b_t = datetime.fromisoformat(s), datetime.fromisoformat(e)
@@ -153,20 +167,6 @@ class MiniTimeline(QWidget):
             p.setBrush(col)
             a, b = x(a_t), x(b_t)
             p.drawRoundedRect(QRectF(a, y + 18, max(b - a, 6), 8), 3, 3)
-        for t, name in ((self.std, "STD"), (self.sta, "STA")):
-            if not t:
-                continue
-            xx = x(t)
-            pen = QPen(QColor(pal("muted")), 1, Qt.PenStyle.DashLine)
-            p.setPen(pen)
-            for i in range(len(self.wins)):  # through the bars only, never across the text lines
-                y = i * self.ROW
-                p.drawLine(QPointF(xx, y + 16), QPointF(xx, y + (self.ROW if i == len(self.wins) - 1 else 30)))
-            p.setFont(f)
-            label = f"{name} {t:%H%M}Z"
-            w = 70
-            left = min(max(xx - w / 2, x0), x1 - w)
-            p.drawText(QRectF(left, bottom + 3, w, 14), Qt.AlignmentFlag.AlignCenter, label)
         p.end()
 
 

@@ -144,9 +144,19 @@ class MainWindow(QMainWindow):
         install_wheel_guard()  # the mouse wheel never changes a field; it scrolls the page
         self.setWindowTitle(f"{APP_NAME} - {APP_TAGLINE}  v{__version__}")
         self._fit_to_screen()
+        # the application's own title bar (operator 2026-12-26, mockup A + the flight's GO / NO-GO);
+        # Settings > 'Standard Windows title bar' keeps the normal one
+        from .title_bar import TitleBar, prepare_window, use_custom_bar
+        self.title_bar = None
+        if use_custom_bar():
+            prepare_window(self)
 
         root = QWidget()
-        outer = QHBoxLayout(root)
+        column = QVBoxLayout(root)
+        column.setContentsMargins(0, 0, 0, 0)
+        column.setSpacing(0)
+        body = QWidget()
+        outer = QHBoxLayout(body)
         outer.setContentsMargins(0, 0, 0, 0)
         outer.setSpacing(0)
 
@@ -164,8 +174,14 @@ class MainWindow(QMainWindow):
         if icon.exists():
             logo.setPixmap(QPixmap(str(icon)).scaled(QSize(34, 34), Qt.AspectRatioMode.KeepAspectRatio,
                                                      Qt.TransformationMode.SmoothTransformation))
-        sl.addWidget(logo)
-        sl.addSpacing(6)
+        if use_custom_bar():     # the logo is in the title bar
+            self.title_bar = TitleBar(self, QPixmap(str(icon)) if icon.exists() else None)
+            self.title_bar.flight_clicked.connect(lambda: self.navigate("Dispatch Flow"))
+            column.addWidget(self.title_bar)
+        else:
+            sl.addWidget(logo)
+            sl.addSpacing(6)
+        column.addWidget(body, 1)
         self.nav = QListWidget()
         self.nav.setObjectName("Nav")
         self.nav.setItemDelegate(RailDelegate(self.nav))
@@ -250,6 +266,7 @@ class MainWindow(QMainWindow):
         self.clock = QLabel()
         self.clock.setObjectName("Clock")
         sb.addPermanentWidget(self.clock)
+        self.clock.setVisible(self.title_bar is None)   # the UTC clock is in the title bar
         self.navigate("Dashboard")
 
         self._tick()
@@ -304,6 +321,8 @@ class MainWindow(QMainWindow):
 
     def _tick(self) -> None:
         self.clock.setText(datetime.now(timezone.utc).strftime("%d %b %Y  %H:%M:%S UTC"))
+        if self.title_bar is not None:
+            self.title_bar.tick()
 
     def _row_of(self, name: str) -> int:
         """Rail row of a page: the entry it belongs to (Dispatch Flow -> Flights, a database -> Reference)."""
@@ -335,9 +354,40 @@ class MainWindow(QMainWindow):
             self.nav.setCurrentRow(r)
             self.nav.blockSignals(False)
         self.refresh_integrity()
+        if self.title_bar is not None:
+            self.title_bar.set_section(self._section_label(name))
         page = self.pages[idx]
         if hasattr(page, "refresh"):
             page.refresh()
+
+    @staticmethod
+    def _section_label(name: str) -> str:
+        """'Flights' / 'Map' / 'Weather' / 'Settings' / 'Reference  ›  Airport Database'."""
+        rail = RAIL_OF.get(name)
+        if rail is not None:
+            return RAIL[rail][0]
+        return "Reference" if name == "Reference" else f"Reference  \u203a  {name}"
+
+    def set_title_flight(self, text: str, status) -> None:
+        """Dispatch Flow: the open flight and its result in the title bar ('' = none)."""
+        if self.title_bar is not None:
+            self.title_bar.set_flight(text, status)
+
+    def nativeEvent(self, event_type, message):  # noqa: N802 - Qt API
+        if getattr(self, "title_bar", None) is not None:
+            from .title_bar import native_event
+            try:
+                out = native_event(self, self.title_bar, event_type, message)
+            except Exception:  # noqa: BLE001 - never let a window message break the program
+                out = None
+            if out is not None:
+                return out
+        return super().nativeEvent(event_type, message)
+
+    def changeEvent(self, event) -> None:  # noqa: N802 - Qt API
+        super().changeEvent(event)
+        if getattr(self, "title_bar", None) is not None:
+            self.title_bar.buttons["max"].update()
 
     def navigate(self, name: str) -> None:
         """Show a page by name (also pages that have no rail entry of their own); refreshes it."""
@@ -371,6 +421,8 @@ class MainWindow(QMainWindow):
         from .theme import apply_theme
         apply_theme(QApplication.instance(), mode)
         self._theme_btn_text()
+        if self.title_bar is not None:
+            self.title_bar.restyle()
         self.nav.viewport().update()
         self.refresh_integrity()
         for page in self.pages:

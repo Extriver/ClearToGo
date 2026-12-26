@@ -220,10 +220,12 @@ def test_temperature_tab_in_dispatch_flow(tmp_path, monkeypatch):
     assert "NOT RECOMMENDED" in p.temp_verdict.text() and "6 °C" in p.temp_verdict.text()
     assert "MET Norway" in p.temp_view.toPlainText()
     assert p.temp_chart.result.oat_c == 6.0
-    assert not p.tank_badge.isHidden() and p.tank_badge.text().startswith("NOT RECOMMENDED · 6 °C") and not p.tank_key.isHidden()
+    # header design B (operator 2026-12-26): a tankering card - result word, temperature at landing
+    assert not p.tank_card.isHidden() and p.tank_card.value.text() == "Not recommended"
+    assert p.tank_card.sub.text().startswith("6 °C at ")
     dest_card = next(c for c in p.cards if c.row.role == "DEST")
     assert not dest_card.note.isHidden() and "NOT RECOMMENDED" in dest_card.note.text()
-    p.tank_badge.click()
+    p.tank_card.clicked.emit()
     assert p.info_tabs.currentIndex() == p._temp_tab_index
     p.temp_chart.grab()  # paints without error
     p.temp_oat.setText("2")
@@ -233,7 +235,7 @@ def test_temperature_tab_in_dispatch_flow(tmp_path, monkeypatch):
     assert calls == [True, False] and "NOT PERMITTED" in p.temp_verdict.text()
     p.new_flight(confirm=False, open_drawer=False)
     assert p._temp_manual is None and p._temp_fc == {} and p.temp_oat.text() == ""
-    assert p.tank_badge.isHidden()
+    assert p.tank_card.isHidden() and p.route_strip.isHidden()
     win.close()
 
 

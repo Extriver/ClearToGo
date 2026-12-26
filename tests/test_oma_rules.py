@@ -249,6 +249,22 @@ def test_step_down_has_its_own_calculation_line():
             assert names.index("Step-down (alternate table)") < names.index("Inexperienced captain"), rows
 
 
+def test_usa_alternate_shows_penalty_row_not_step_down():
+    """Operator 2026-12-26: USA and Canada do not use the step-down - only the penalty rows. Two ILS to different
+    runways at a USA alternate = '2 NAVAIDs, higher minima', never shown as a step-down."""
+    import re
+    from cleartogo.reports.html_report import minima_rows
+    apps = [Approach("09", "ILS", "ILS 09", 200, 800, [], True, "CAT I"),
+            Approach("27", "ILS", "ILS 27", 250, 1200, [], True, "CAT I")]
+    airports, data = base(ALT1=ap("ALT1", country="United States", apps=apps))
+    fa = run(airports, data, vref_kt=135)
+    a = next(x for x in fa.airports if x.icao == "ALT1")
+    mr = minima_rows(a)
+    rows = [[re.sub(r"<[^>]+>|&nbsp;", "", str(c)) for c in r] for r in mr[2]]
+    assert not any("Step-down" in r[0] for r in rows), rows
+    assert "step-down" not in rows[-1][3] and "2 NAVAIDs" in rows[-1][3], rows
+
+
 def test_caai_cat1_without_npa_is_unknown():
     apps = [Approach("27", "ILS", "ILS 27", 200, 550, [], True, "CAT I")]
     w = _alt_min_case(apps, 9999, 5000)

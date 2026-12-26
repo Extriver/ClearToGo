@@ -2,6 +2,8 @@
 
 * resources/airports_coords.csv - from OurAirports (public domain), airports with a 4-letter ICAO code.
 * resources/coastline_50m.json - Natural Earth 1:50m coastline (public domain), simplified to 0.01 deg.
+* resources/countries_50m.json - Natural Earth admin-0 boundary lines 1:50m + country label points (public domain).
+* resources/navaids.csv - OurAirports navaids (public domain).
 
 Coordinates entered in the airport database take precedence over the bundled file.
 """
@@ -127,4 +129,35 @@ def coastlines() -> list[list[list[float]]]:
     path = RES / "coastline_50m.json"
     if not path.exists():
         return []
+    return json.loads(path.read_text(encoding="utf-8"))
+
+
+@lru_cache(maxsize=1)
+def all_airports() -> list[tuple[str, str, str, float, float]]:
+    """Every bundled airport: (icao, iata, name, lat, lon) - the Map 'Airports' layer (operator 2026-12-26)."""
+    path = RES / "airports_coords.csv"
+    if not path.exists():
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [(r["icao"], r["iata"], r["name"], float(r["lat"]), float(r["lon"])) for r in csv.DictReader(f)]
+
+
+@lru_cache(maxsize=1)
+def all_navaids() -> list[tuple[str, str, str, float, float]]:
+    """Every bundled navaid: (ident, type, name, lat, lon); type VOR / VOR-DME / VORTAC / TACAN / DME / NDB / NDB-DME
+    (OurAirports, public domain) - the Map 'VOR' / 'NDB' layers (operator 2026-12-26)."""
+    path = RES / "navaids.csv"
+    if not path.exists():
+        return []
+    with open(path, encoding="utf-8") as f:
+        return [(r["ident"], r["type"], r["name"], float(r["lat"]), float(r["lon"])) for r in csv.DictReader(f)]
+
+
+@lru_cache(maxsize=1)
+def countries() -> dict:
+    """Country borders and names: {'borders': [[[lon, lat], ...]], 'labels': [[name, lat, lon, rank]]} -
+    resources/countries_50m.json, Natural Earth (public domain), bundled - never downloaded (operator 2026-12-26)."""
+    path = RES / "countries_50m.json"
+    if not path.exists():
+        return {"borders": [], "labels": []}
     return json.loads(path.read_text(encoding="utf-8"))

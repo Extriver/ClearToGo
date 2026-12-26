@@ -11,7 +11,7 @@ from PySide6.QtWidgets import (QApplication, QButtonGroup, QCheckBox, QFileDialo
                                QMessageBox, QPushButton, QRadioButton, QScrollArea, QSizePolicy, QVBoxLayout,
                                QWidget)
 
-from ... import DISCLAIMER, ENGINE_VERSION, __version__
+from ... import AUTHOR, DISCLAIMER, ENGINE_VERSION, __version__
 from ...config import data_dir, oma_library_dir, tripkit_dir
 from ... import palette
 from ...data.demo import seed_reference_data
@@ -57,6 +57,13 @@ class SettingsPage(QWidget):
         self.anim_cb.setChecked(_anim_on())
         self.anim_cb.toggled.connect(_anim_set)
         gal.addWidget(self.anim_cb)
+        from PySide6.QtCore import QSettings as _QS
+        from ..title_bar import NATIVE_KEY
+        self.native_bar_cb = QCheckBox("Standard Windows title bar (instead of the ClearToGo bar) - after a restart")
+        self.native_bar_cb.setChecked(_QS().value(NATIVE_KEY, False, type=bool))
+        self.native_bar_cb.toggled.connect(lambda on: (_QS().setValue(NATIVE_KEY, bool(on)), self.main.status(
+            "Title bar: takes effect the next time ClearToGo starts.")))
+        gal.addWidget(self.native_bar_cb)
         lay.addWidget(ga)
         g = QGroupBox("Application")
         f = QFormLayout(g)
@@ -235,6 +242,12 @@ class SettingsPage(QWidget):
         g3l.addWidget(d)
         lay.addWidget(g3)
         lay.addStretch(1)
+        # credit at the bottom of the page, plain small text (operator 2026-12-26)
+        self.credit_lbl = QLabel(f"ClearToGo was made by {AUTHOR}")
+        self.credit_lbl.setObjectName("Muted")
+        self.credit_lbl.setAlignment(Qt.AlignmentFlag.AlignCenter)
+        self.credit_lbl.setContentsMargins(0, 12, 0, 4)
+        lay.addWidget(self.credit_lbl)
 
     def refresh(self) -> None:
         repo = self.services.repo

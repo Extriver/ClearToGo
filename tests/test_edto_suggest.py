@@ -443,16 +443,25 @@ def test_calculate_downloads_the_latest_tafs_first(tmp_path, monkeypatch):
     assert calls == [["LLBG", "LCLK"]] and not warned
     dest = next(r for r in p.rows if r.role == "DEST")
     assert "SCT040" in dest.assessment.taf_raw  # the calculation used the downloaded (newest) TAF
+    # the download result is shown under the verdict and on the TAF tab (operator 2026-12-26)
+    note = p.taf_note.text()
+    assert p.taf_note.isVisibleTo(p) and f"TAFs updated {now:%d %H%M}Z" in note and "2 new (LLBG, LCLK)" in note
+    assert "TAFs updated" in p.taf_view.toPlainText()
     box = p.wx.toPlainText()
     p.calculate_latest(fetcher=fake)  # same TAFs online -> nothing added
     assert p.wx.toPlainText() == box and len(calls) == 2
+    assert "0 new" in p.taf_note.text() and "2 already the latest" in p.taf_note.text()
 
     def down(codes, url, timeout):
         return TafFetch({}, now, url, ["no connection"], list(codes))
     p.calculate_latest(fetcher=down)
     assert p.wx.toPlainText() == box and not warned and p.rows  # still calculated, no popup
     assert "TAFs NOT updated" in win.statusBar().currentMessage()
+    assert "TAFs NOT updated" in p.taf_note.text() and "no connection" in p.taf_note.text()
+    assert "TAFs NOT updated" in p.taf_view.toPlainText()
     # the header button goes through the same path (offline in tests -> box unchanged)
     p.calc_btn.click()
     assert p.wx.toPlainText() == box
+    p.new_flight(confirm=False, open_drawer=False)  # another flight: the note goes
+    assert not p.taf_note.isVisibleTo(p)
     win.close()

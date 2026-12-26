@@ -535,32 +535,26 @@ class DispatchFlowPage(QWidget):
         self.sub_lbl.setObjectName("BoardSub")
         self.route_lbl = QLabel("Dispatch Flow")
         self.route_lbl.setObjectName("BoardRoute")
+        # header design B (operator 2026-12-26): route strip (STD / block / STA), aircraft card, tankering card
+        from ..flight_header import InfoCard, RouteStrip
         kv_row = QHBoxLayout()
-        kv_row.setSpacing(6)
-        self.kv = {}
-        for key in ("AIRCRAFT", "STD", "STA"):
-            k, v = QLabel(key), QLabel("-")
-            k.setObjectName("KvLabel")
-            v.setObjectName("KvValue")
-            kv_row.addWidget(k)
-            kv_row.addWidget(v)
-            kv_row.addSpacing(10)
-            self.kv[key] = v
+        kv_row.setSpacing(10)
+        self.route_strip = RouteStrip()
+        self.ac_card = InfoCard("AIRCRAFT")
         # tankering at the destination, always visible after Calculate (operator 2026-12-20); click = Temperature tab
-        # same line and style as AIRCRAFT / STD / STA (operator 2026-12-20: aligned with the header values)
-        self.tank_key = QLabel("TANKERING")
-        self.tank_key.setObjectName("KvLabel")
-        self.tank_badge = QPushButton()
-        self.tank_badge.setObjectName("TankBadge")
-        self.tank_badge.setFlat(True)
-        self.tank_badge.setCursor(Qt.CursorShape.PointingHandCursor)
-        self.tank_badge.clicked.connect(lambda: self.info_tabs.setCurrentIndex(self._temp_tab_index))
-        for w_ in (self.tank_key, self.tank_badge):
-            w_.hide()
-            kv_row.addWidget(w_, 0, Qt.AlignmentFlag.AlignVCenter)
-        kv_row.addStretch(1)
+        self.tank_card = InfoCard("TANKERING", "TankCard")
+        self.tank_card.setCursor(Qt.CursorShape.PointingHandCursor)
+        self.tank_card.setMinimumWidth(210)
+        self.tank_card.clicked.connect(lambda: self.info_tabs.setCurrentIndex(self._temp_tab_index))
+        self.tank_card.hide()
+        kv_row.addWidget(self.route_strip, 1)
+        kv_row.addWidget(self.ac_card)
+        kv_row.addWidget(self.tank_card)
+        self.route_strip.hide()
+        self.ac_card.hide()
         tv.addWidget(self.route_lbl)
         tv.addWidget(self.sub_lbl)
+        tv.addSpacing(8)
         tv.addLayout(kv_row)
         head_v.addLayout(hl)
         head_v.addLayout(tv)
@@ -663,6 +657,14 @@ class DispatchFlowPage(QWidget):
         self.verdict_bar.buttons.addWidget(self.verdict_find)
         self.verdict_find.hide()
         self.verdict_bar.set_status(None)
+        # result of the last TAF download (Calculate / Generate TAFs), shown under the verdict (operator 2026-12-26)
+        self._taf_state: Optional[dict] = None
+        self.taf_note = QLabel("")
+        self.taf_note.setObjectName("TafNote")
+        self.taf_note.setWordWrap(True)
+        self.taf_note.setTextFormat(Qt.TextFormat.RichText)
+        self.taf_note.hide()
+        self.verdict_bar.layout().insertWidget(1, self.taf_note)
 
         # ---- airports of the route: timeline (operator 2026-12-04, 'Route timeline') or table, switchable
         table = QFrame()
@@ -835,6 +837,8 @@ class DispatchFlowPage(QWidget):
         self.notam_view = QTextBrowser()
         self.notam_view.setPlaceholderText("Select an airport to see the NOTAMs relevant for dispatch.")
         self.notam_view.setOpenLinks(False)
+        # compact list (operator 2026-12-26): the lines are links - no underline (Qt ignores it on the <a> itself)
+        self.notam_view.document().setDefaultStyleSheet("a { text-decoration: none; }")
         self.notam_view.anchorClicked.connect(self._notam_link)
         self.checks_view = QTextBrowser()
         self.checks_view.setOpenLinks(False)
@@ -1579,9 +1583,40 @@ class DispatchFlowPage(QWidget):
                    + (" " + " ".join(res.errors) if res.errors else ""))
         self.main.status(msg)
         self._taf_msg = msg
+        self._taf_state = {"ok": not (res.errors and not loaded), "at": res.fetched_at, "new": new, "same": same,
+                           "missing": list(res.missing), "errors": list(res.errors)}
+        self._show_taf_note()
         if not quiet and (res.errors or not loaded):
             QMessageBox.warning(self, "Generate TAFs", msg)
         return loaded, list(res.missing)
+
+    def taf_note_html(self) -> str:
+        """One line on the last TAF download: when, how many new / already the latest, or NOT updated (red)."""
+        s_ = self._taf_state
+        if not s_:
+            return ""
+        at = f"{s_['at']:%d %H%MZ}" if s_.get("at") else ""
+        if not s_["ok"]:
+            why = escape(" ".join(s_["errors"]))[:200]
+            return (f"<span style='color:{status_color(Status.INVALID)}; font-weight:700;'>TAFs NOT updated"
+                    f"{' (' + at + ')' if at else ''} - calculated with the older TAFs in the box.</span>"
+                    + (f" <span style='color:{pal('muted')};'>{why}</span>" if why else ""))
+        parts = [f"{len(s_['new'])} new" + (f" ({', '.join(s_['new'])})" if s_["new"] else ""),
+                 f"{len(s_['same'])} already the latest"]
+        if s_["missing"]:
+            parts.append(f"no TAF online: {', '.join(s_['missing'])}")
+        if s_["errors"]:
+            parts.append(escape(" ".join(s_["errors"]))[:200])
+        miss = s_["missing"] or s_["errors"]
+        col = status_color(Status.CONDITIONAL) if miss else pal("muted")
+        return (f"<span style='color:{col};'>&#8635; <b>TAFs updated {at}</b> &middot; "
+                + " &middot; ".join(parts) + "</span>")
+
+    def _show_taf_note(self) -> None:
+        html = self.taf_note_html()
+        self.taf_note.setText(html)
+        self.taf_note.setStyleSheet("background:transparent;")
+        self.taf_note.setVisible(bool(html))
 
     def _import_tafs(self) -> None:
         from ...parsers.pdf_text import PdfTextError
@@ -2631,7 +2666,17 @@ class DispatchFlowPage(QWidget):
             loc = parse_snowtam(b, now).location
             if loc in codes:
                 snow.setdefault(loc, []).append(b)
-        wx = split_briefing(wx_text, codes, now)  # TAF box (+ runway lines)
+        from ...engine.windows import taf_periods
+        repo = self.services.repo
+
+        def _isolated(c: str) -> bool:
+            info = repo.get_airport(c)
+            return bool(info and info.isolated)
+        try:  # several TAFs of one airport: the newest valid for its period (operator 2026-12-26)
+            periods = taf_periods(fl, repo.load_ruleset(), _isolated)
+        except Exception:  # noqa: BLE001 - without periods: the newest TAF, as before
+            periods = {}
+        wx = split_briefing(wx_text, codes, now, periods)  # TAF box (+ runway lines)
         nt = split_briefing(nt_text, codes, now)  # NOTAM box
         nil = notam_text.strip().upper() in ("NIL", "NIL NOTAM", "NO NOTAM", "NONE")
         out = {}
@@ -3105,8 +3150,7 @@ class DispatchFlowPage(QWidget):
         self._temp_manual, self._temp_fc = None, {}
         if hasattr(self, "temp_oat"):
             self.temp_oat.clear()
-            self.tank_badge.hide()
-            self.tank_key.hide()
+            self.tank_card.hide()
             self._tank_res = None
         self._suggested_for = None  # a new flight gets its own EDTO suggestions
         self.set_nat_status(None)
@@ -3137,8 +3181,9 @@ class DispatchFlowPage(QWidget):
         self.sta.setDateTime(fresh_sta.dateTime())
         self.rows, self.last = [], None
         self.route_lbl.setText("Dispatch Flow")
-        for v in self.kv.values():
-            v.setText("-")
+        self.route_strip.set_flight("", "", None, None)
+        self.route_strip.hide()
+        self.ac_card.hide()
         self.verdict_lbl.setText("")
         self.summary.setText("Press Edit flight to enter the flight.")
         for lab in (self.d_title, self.d_sub):
@@ -3156,6 +3201,7 @@ class DispatchFlowPage(QWidget):
         self.info_tabs.setTabText(self._tab_i("notams"), "NOTAMs")
         self.info_tabs.setTabText(self._tab_i("checks"), "Checks")
         self._mark_checks_tab(None)
+        self._mark_notams_tab(0)
         self._empty_state()
         self.flight_list.clearSelection()
         if open_drawer:
@@ -3210,6 +3256,9 @@ class DispatchFlowPage(QWidget):
         self.route_stack.setFixedHeight(h + 36)
 
     def _empty_state(self) -> None:
+        self._taf_state = None  # the TAF download note belongs to the flight that was calculated
+        if hasattr(self, "taf_note"):
+            self._show_taf_note()
         for b_ in (getattr(self, "recheck_btn", None), getattr(self, "timeline_btn", None)):
             if b_ is not None:
                 b_.setEnabled(False)
@@ -3232,6 +3281,8 @@ class DispatchFlowPage(QWidget):
         self.sub_lbl.setText("No flight open")
         self.verdict_bar.set_status(None)
         self.verdict_find.hide()
+        if hasattr(self.main, "set_title_flight"):
+            self.main.set_title_flight("", None)
 
     def _show_rows(self) -> None:
         self.rows = route_order(self.rows)
@@ -3239,9 +3290,13 @@ class DispatchFlowPage(QWidget):
         fl = self.last.flight if self.last else None
         if fl:
             self.route_lbl.setText(f"{fl.departure} \u2192 {fl.destination}")
-            self.kv["AIRCRAFT"].setText(f"{fl.registration or '-'} {fl.aircraft_type}".strip())
-            self.kv["STD"].setText(f"{fl.etd:%d %H%MZ}" if fl.etd else "-")
-            self.kv["STA"].setText(f"{fl.eta:%d %H%MZ}" if fl.eta else "-")
+            self.route_strip.set_flight(fl.departure, fl.destination, fl.etd, fl.eta)
+            self.route_strip.show()
+            self.ac_card.value.setText(fl.registration or fl.aircraft_type or "-")
+            self.ac_card.sub.setText("  ·  ".join(x for x in (
+                fl.aircraft_type if fl.registration else "",
+                f"EDTO {fl.edto_diversion_time_min}" if fl.edto and fl.edto_diversion_time_min else "") if x))
+            self.ac_card.show()
             sub = [fl.flight_number or "No flight no.", fl.aircraft_type, fl.registration,
                    f"Dispatcher {fl.dispatcher_name}" if fl.dispatcher_name else ""]
             if fl.edto and fl.edto_diversion_time_min:
@@ -3261,6 +3316,10 @@ class DispatchFlowPage(QWidget):
             self.summary.setText(counts)
             self.verdict_bar.set_status(st)
         self.verdict_lbl.setStyleSheet("")
+        if fl and hasattr(self.main, "set_title_flight"):     # title bar: the open flight + GO / NO-GO
+            self.main.set_title_flight("  ".join(x for x in (fl.flight_number or "",
+                                                              f"{fl.departure} \u2192 {fl.destination}") if x),
+                                       worst)
         bad = self._replace_target()
         self.verdict_find.setVisible(False)  # each 'to resolve' card has its own 'Find replacement...'
         self.verdict_find.setEnabled(bad is not None)
@@ -3323,15 +3382,17 @@ class DispatchFlowPage(QWidget):
             return
         items = todo_items(self.rows, getattr(self, "_tank_res", None))
         why, _also = split_by_verdict(items)
-        # the box: only what stops the dispatch (operator 2026-12-25); the rest is the checklist below it
-        for it in why[:8]:
+        # the box: only what stops the dispatch (operator 2026-12-25); the rest is the checklist below it.
+        # Q38 (operator 2026-12-26): a 60-min en-route airport that does not fit - a warning card after them
+        for it in why[:8] + [x for x in items if x["kind"] == "warning"]:
             box.addWidget(self._todo_card(it))
         if len(why) > 8:
             more = QLabel(f"+ {len(why) - 8} more - see the airports on the timeline below.")
             more.setObjectName("Muted")
             box.addWidget(more)
         checklist = review_list(self.rows, getattr(self, "_tank_res", None))
-        if not why and any(x["can_tick"] and not x["reviewed"] for x in checklist):
+        if not why and (any(x["kind"] == "warning" for x in items)
+                        or any(x["can_tick"] and not x["reviewed"] for x in checklist)):
             note = QLabel("Nothing makes this flight NO-GO. The items below still need your review before dispatch.")
             note.setWordWrap(True)
             note.setStyleSheet(f"color:{status_color(Status.CONDITIONAL)}; background:transparent;")
@@ -3489,7 +3550,7 @@ class DispatchFlowPage(QWidget):
         v = QVBoxLayout(card)
         v.setContentsMargins(10, 8, 10, 8)
         v.setSpacing(4)
-        word = {"advice": "ADVICE", "caution": "CAUTION"}.get(it["kind"]) or {
+        word = {"advice": "ADVICE", "caution": "CAUTION", "warning": "WARNING"}.get(it["kind"]) or {
             Status.INVALID: "NOT SUITABLE", Status.UNKNOWN: "NO DATA", Status.CONDITIONAL: "CHECK"}.get(st, st.value)
         top = QHBoxLayout()
         top.setSpacing(8)
@@ -3517,7 +3578,7 @@ class DispatchFlowPage(QWidget):
             v.addWidget(cl)
         row = it["row"]
         buttons = []
-        if it["kind"] in ("airport", "caution"):
+        if it["kind"] in ("airport", "caution", "warning"):
             buttons.append(("Show on timeline", lambda _c=False, k=row: self.show_item(k, "taf"), False))
         main = {"replace": ("Find replacement...", "replace"), "notams": ("Review NOTAMs", "notams"),
                 "details": ("Show details", "checks"), "temperature": ("Details", "temperature")}[it["action"]]
@@ -3550,6 +3611,32 @@ class DispatchFlowPage(QWidget):
         if tab is not None:
             self.info_tabs.setCurrentWidget(tab)
         # layout A: the airport and its tabs are always on screen (right side) - nothing to scroll to
+
+    def _mark_notams_tab(self, caution: int) -> None:
+        """Red caution triangle on the NOTAMs tab when the airport has CAUTION NOTAMs (operator 2026-12-26)."""
+        from PySide6.QtCore import QPointF
+        from PySide6.QtGui import QColor, QIcon, QPainter, QPainterPath, QPen, QPixmap
+        i = self._tab_i("notams")
+        if not caution:
+            self.info_tabs.setTabIcon(i, QIcon())
+            return
+        pm = QPixmap(14, 14)
+        pm.fill(Qt.GlobalColor.transparent)
+        p_ = QPainter(pm)
+        p_.setRenderHint(QPainter.RenderHint.Antialiasing)
+        tri = QPainterPath()
+        tri.moveTo(7, 1)
+        tri.lineTo(13.2, 12.5)
+        tri.lineTo(0.8, 12.5)
+        tri.closeSubpath()
+        p_.setPen(Qt.PenStyle.NoPen)
+        p_.setBrush(QColor(status_color(Status.INVALID)))
+        p_.drawPath(tri)
+        p_.setPen(QPen(QColor("#FFFFFF"), 1.6, Qt.PenStyle.SolidLine, Qt.PenCapStyle.RoundCap))
+        p_.drawLine(QPointF(7, 5), QPointF(7, 8.4))
+        p_.drawPoint(QPointF(7, 10.6))
+        p_.end()
+        self.info_tabs.setTabIcon(i, QIcon(pm))
 
     def _mark_checks_tab(self, st) -> None:
         """A coloured dot on the Checks tab when the airport has checks (an icon: the theme's tab colours stay)."""
@@ -3944,10 +4031,26 @@ class DispatchFlowPage(QWidget):
             self._notams_all = url.path() == "all"
             self._fill_info_tabs(self.rows[self.sel])
             return
-        if url.scheme() not in ("notam", "decode") or not (0 <= self.sel < len(self.rows)):
+        if url.scheme() not in ("notam", "decode", "toggle", "copy") or not (0 <= self.sel < len(self.rows)):
             return
         from urllib.parse import unquote
         nid = unquote(url.path())
+        if url.scheme() == "toggle":     # compact list (option A, operator 2026-12-26): open / close under the line
+            opened = getattr(self, "_notam_open", set())
+            opened.symmetric_difference_update({nid})
+            self._notam_open = opened
+            bar = self.notam_view.verticalScrollBar()
+            pos = bar.value()
+            self._fill_info_tabs(self.rows[self.sel])
+            bar.setValue(pos)
+            return
+        if url.scheme() == "copy":
+            a = self.rows[self.sel].assessment
+            raw = next((r.get("raw", "") for r in (a.notam_items if a else []) if r.get("id") == nid), "")
+            if raw:
+                QApplication.clipboard().setText(raw)
+                self.main.status(f"NOTAM {nid} copied.")
+            return
         if url.scheme() == "decode":
             self.open_decoder(nid, self.rows[self.sel])
             return
@@ -4298,8 +4401,7 @@ class DispatchFlowPage(QWidget):
             self.temp_verdict.setText("Calculate the flight to see the destination temperature at landing.")
             self.temp_chart.set_result(None)
             self.temp_view.setHtml("")
-            self.tank_badge.hide()
-            self.tank_key.hide()
+            self.tank_card.hide()
             self._tank_res = None
             self.info_tabs.setTabText(self._temp_tab_index, "Temperature")
             self._render_todo()
@@ -4351,15 +4453,13 @@ class DispatchFlowPage(QWidget):
         oat = f" · {res.oat_c:g} °C" if res.oat_c is not None else ""
         at = f" at {res.landing_time:%H%MZ}" if res.landing_time and res.oat_c is not None else ""
         wet = "  ☂ visible moisture" if res.moisture else ""
-        self.tank_badge.setText(f"{word}{oat}{at}{wet}")
-        self.tank_badge.setToolTip(res.verdict + "\nClick for the temperature timeline.")
         col, bg = status_color(res.status), status_bg(res.status)
-        self.tank_badge.setStyleSheet(f"QPushButton#TankBadge {{ color:{col}; background:{bg}; border:none; "
-                                      f"border-radius:4px; padding:0px 6px; margin:0px; font-family:'{MONO}'; "
-                                      "font-size:10pt; font-weight:600; min-height:0px; }"
-                                      f"QPushButton#TankBadge:hover {{ text-decoration: underline; }}")
-        self.tank_key.show()
-        self.tank_badge.show()
+        self.tank_card.value.setText(word[:1] + word[1:].lower() if word.isupper() else word)
+        self.tank_card.sub.setText(f"{res.oat_c:g} °C{at}{wet}".strip() if res.oat_c is not None
+                                   else ("no temperature" + wet))
+        self.tank_card.setToolTip(res.verdict + "\nClick for the temperature timeline.")
+        self.tank_card.set_colours(col, bg, col)
+        self.tank_card.show()
         card = next((c for c in self.cards if c.row is row), None)
         if card is not None:
             card.set_note(f"<span style='color:{col}; font-weight:600'>⛽ OAT{oat.replace(' · ', ' ') or ' ?'}"
@@ -4369,15 +4469,23 @@ class DispatchFlowPage(QWidget):
         from ...engine.notam_view import relevant_notams
         from ...reports.html_report import notam_section, taf_section
         a = row.assessment
-        self.taf_view.setHtml(resolve(taf_section(a)) if a is not None else "")
+        note = self.taf_note_html()
+        note = f"<p style='margin:0 0 6px 0;'>{note}</p>" if note else ""
+        self.taf_view.setHtml(note + resolve(taf_section(a)) if a is not None else "")
+        key = (row.icao, row.role)
+        if getattr(self, "_notam_open_key", None) != key:   # opened NOTAMs belong to the airport shown
+            self._notam_open_key, self._notam_open = key, set()
         self.notam_view.setHtml(resolve(notam_section(a, decode=True, show_all=getattr(self, "_notams_all", True),
-                                                      hidden_groups=self.hidden_notam_groups()))
+                                                      hidden_groups=self.hidden_notam_groups(),
+                                                      expanded=frozenset(self._notam_open)))
                                 if a is not None else "")
         v = relevant_notams(a) if a is not None else None
         if v is None:
             self.info_tabs.setTabText(self._tab_i("notams"), "NOTAMs")
+            self._mark_notams_tab(0)
         else:  # operator 2026-12-24: the count is the CAUTION NOTAMs, then all
             cau, tot = len(v["caution"]), len(v["all"])
+            self._mark_notams_tab(cau)
             self.info_tabs.setTabText(self._tab_i("notams"), f"NOTAMs ({cau} caution / {tot})" if cau else f"NOTAMs ({tot})")
             self.info_tabs.setTabToolTip(self._tab_i("notams"), f"{cau} CAUTION (closures, declared distances, curfew, ILS), "
                                             f"{len(v['review'])} with no automatic check, {tot} in all")
@@ -4678,7 +4786,7 @@ class DispatchFlowPage(QWidget):
         nat_col = STATUS_COLOUR.get(self.nat_btn.property("nat_status") or "") or pal("muted")
         for b_, ic, col in ((self.edit_btn, EDIT_ICON, pal("muted")), (self.recheck_btn, RECHECK_ICON, pal("muted")),
                             (self.nat_btn, NAT_ICON, nat_col), (self.more_btn, CHEVRON_ICON, pal("muted")),
-                            (self.calc_btn, PLAY_ICON.format(c=pal("accent_text")), pal("accent_text"))):
+                            (self.calc_btn, PLAY_ICON.format(c=pal("primary_text")), pal("primary_text"))):
             sz = 12 if b_ is self.calc_btn else 16
             b_.setIcon(QIcon(svg_icon(ic, col, sz)))
             b_.setIconSize(QSize(sz, sz))
@@ -4694,6 +4802,11 @@ class DispatchFlowPage(QWidget):
             head, st, _ = verdict(self.rows)
             self.select_airport(self.sel)
         self.verdict_bar.restyle()
+        self._show_taf_note()
+        for w_ in (self.route_strip, self.ac_card, self.tank_card):
+            w_.restyle()
+        if getattr(self, "_tank_res", None) is not None and self._temp_dest_row() is not None:
+            self._show_tank_summary(self._temp_dest_row(), self._tank_res)  # status colours of the new theme
         self._render_todo()
         self.flight_tl.update()
         self.refresh_flights()

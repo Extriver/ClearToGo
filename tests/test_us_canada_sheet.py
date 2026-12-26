@@ -144,7 +144,17 @@ def test_gusts_always_apply_at_us_destination():
     fa = run(*_dest("Testland", body="36030G45KT 9999 BKN030"))
     other = _a(fa, "DEST").check(CheckCategory.WIND)
     assert region_rules.R_USCAN in us.rule_refs and region_rules.R_USCAN not in other.rule_refs
-    assert us.status != Status.VALID and other.status == Status.VALID, (us.reasons, other.reasons)
+    assert us.status == Status.INVALID, us.reasons
+    # Q35 (operator 2026-12-26): elsewhere the destination gust is shown and is a CHECK item, never a NO-GO
+    assert other.status == Status.CONDITIONAL, other.details
+    assert any("with gusts XW" in d and "may be disregarded at destination" in d for d in other.details)
+
+
+def test_destination_gusts_within_limits_are_shown_but_ok():
+    fa = run(*_dest("Testland", body="36010G20KT 9999 BKN030"))
+    w = _a(fa, "DEST").check(CheckCategory.WIND)
+    assert w.status == Status.VALID, w.details
+    assert any("with gusts XW 20" in d for d in w.details), w.details
 
 
 def test_us_takeoff_minimum_600_ft():

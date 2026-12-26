@@ -15,9 +15,34 @@ CHECK = (Path(__file__).resolve().parent.parent / "resources" / "check.svg").as_
 SETTINGS_ORG, SETTINGS_APP, SETTINGS_KEY = "ClearToGo", "ClearToGo", "ui/theme"
 
 
+_CHEVRONS = {
+    "down": "M6 9l6 6 6-6", "left": "M15 6l-6 6 6 6", "right": "M9 6l6 6-6 6",
+}
+
+
+def chevron(direction: str, colour: str) -> str:
+    """Path of a small chevron SVG in ``colour`` (drop-down arrows, calendar month buttons - operator 2026-12-26:
+    clean, professional pickers). Written once to the temp folder; Qt wants forward slashes."""
+    import tempfile
+    folder = Path(tempfile.gettempdir()) / "cleartogo-icons"
+    name = f"chevron-{direction}-{colour.lstrip('#').lower()}.svg"
+    path = folder / name
+    if not path.exists():
+        try:
+            folder.mkdir(parents=True, exist_ok=True)
+            path.write_text("<svg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 24 24' width='24' height='24'>"
+                            f"<path d='{_CHEVRONS[direction]}' fill='none' stroke='{colour}' stroke-width='2.2' "
+                            "stroke-linecap='round' stroke-linejoin='round'/></svg>", encoding="utf-8")
+        except OSError:
+            return ""
+    return path.as_posix()
+
+
 def build_stylesheet() -> str:
     p = {k: c(k) for k in palette.PALETTES[palette.mode()]}
     r = 8
+    down = chevron("down", p["muted"])
+    left, right = chevron("left", p["text"]), chevron("right", p["text"])
     return f"""
 * {{ font-family: '{FONT}'; font-size: 9pt; }}
 QMainWindow, QWidget {{ background-color: {p['bg']}; color: {p['text']}; }}
@@ -62,9 +87,38 @@ QLineEdit:hover, QComboBox:hover, QDateTimeEdit:hover, QSpinBox:hover {{ border:
 QLineEdit:focus, QPlainTextEdit:focus, QComboBox:focus, QDateTimeEdit:focus, QSpinBox:focus, QTextEdit:focus {{
     border: 1px solid {p['accent']}; }}
 QLineEdit:disabled, QComboBox:disabled {{ color: {p['muted']}; background-color: {p['panel2']}; }}
-QComboBox::drop-down {{ border: none; width: 22px; }}
-QComboBox QAbstractItemView {{ background-color: {p['panel']}; border: 1px solid {p['border']}; padding: 4px;
-    selection-background-color: {p['sel']}; selection-color: {p['sel_text']}; outline: none; }}
+/* drop-down lists and date pickers (operator 2026-12-26: clean, professional) */
+QComboBox {{ combobox-popup: 0; padding-right: 26px; }}
+QComboBox::drop-down, QDateTimeEdit::drop-down, QDateEdit::drop-down {{ subcontrol-origin: padding;
+    subcontrol-position: center right; width: 26px; border: none; background: transparent; }}
+QComboBox::down-arrow, QDateTimeEdit::down-arrow, QDateEdit::down-arrow {{ image: url({down}); width: 12px;
+    height: 12px; }}
+QComboBox::down-arrow:on {{ top: 1px; }}
+QComboBox QAbstractItemView {{ background-color: {p['panel']}; border: 1px solid {p['border']}; border-radius: {r}px;
+    padding: 4px; outline: none; color: {p['text']}; }}
+QComboBox QAbstractItemView::item {{ min-height: 26px; padding: 2px 10px; border-radius: 6px; border: none; }}
+QComboBox QAbstractItemView::item:hover {{ background-color: {p['hover']}; color: {p['text']}; }}
+QComboBox QAbstractItemView::item:selected {{ background-color: {p['accent_soft']}; color: {p['accent']}; }}
+QComboBoxPrivateContainer {{ background-color: {p['panel']}; border: 1px solid {p['border']}; border-radius: {r}px; }}
+QCalendarWidget {{ background-color: {p['panel']}; border: 1px solid {p['border']}; border-radius: {r}px; }}
+QCalendarWidget QWidget#qt_calendar_navigationbar {{ background-color: {p['panel']};
+    border-bottom: 1px solid {p['border']}; padding: 6px 6px; }}
+QCalendarWidget QToolButton {{ background: transparent; color: {p['text']}; border: none; border-radius: 6px;
+    padding: 4px 10px; font-family: '{HEAD}'; font-size: 10pt; font-weight: 600; }}
+QCalendarWidget QToolButton:hover {{ background-color: {p['hover']}; }}
+QCalendarWidget QToolButton::menu-indicator {{ image: none; width: 0; }}
+QCalendarWidget QToolButton#qt_calendar_prevmonth {{ qproperty-icon: url({left}); padding: 4px; }}
+QCalendarWidget QToolButton#qt_calendar_nextmonth {{ qproperty-icon: url({right}); padding: 4px; }}
+QCalendarWidget QMenu {{ background-color: {p['panel']}; border: 1px solid {p['border']}; }}
+QCalendarWidget QSpinBox {{ background: transparent; border: none; font-family: '{HEAD}'; font-size: 10pt;
+    font-weight: 600; color: {p['text']}; selection-background-color: {p['accent']}; padding: 0 2px; }}
+QCalendarWidget QSpinBox::up-button, QCalendarWidget QSpinBox::down-button {{ width: 0; border: none; }}
+QCalendarWidget QAbstractItemView {{ background-color: {p['panel']}; color: {p['text']}; outline: none; border: none;
+    selection-background-color: {p['accent']}; selection-color: {p['accent_text']}; font-size: 9pt; }}
+QCalendarWidget QAbstractItemView::item:hover {{ background-color: {p['hover']}; color: {p['text']};
+    border: 1px solid {p['border']}; border-radius: 6px; }}
+QCalendarWidget QAbstractItemView::item:selected {{ background-color: {p['accent']}; color: {p['accent_text']};
+    border-radius: 6px; }}
 
 /* ---- buttons ---- */
 QPushButton {{ background-color: {p['panel']}; border: 1px solid {p['border']}; border-radius: {r}px; padding: 6px 14px;
@@ -73,9 +127,10 @@ QPushButton:hover {{ background-color: {p['hover']}; border: 1px solid {p['muted
 QPushButton:pressed {{ background-color: {p['panel2']}; }}
 QPushButton:focus {{ border: 1px solid {p['accent']}; }}
 QPushButton:disabled {{ color: {p['muted']}; background-color: {p['panel2']}; border: 1px solid {p['border']}; }}
-QPushButton#Primary {{ background-color: {p['accent']}; border: 1px solid {p['accent']}; color: {p['accent_text']};
-    font-weight: 600; padding: 7px 16px; }}
-QPushButton#Primary:hover {{ background-color: {p['info']}; border: 1px solid {p['info']}; }}
+QPushButton#Primary {{ background-color: {p['primary']}; border: 1px solid {p['primary']}; color: {p['primary_text']};
+    font-weight: 600; padding: 7px 16px; border-radius: 6px; }}
+QPushButton#Primary:hover {{ background-color: {p['primary_hover']}; border: 1px solid {p['primary_hover']}; }}
+QPushButton#Primary:pressed {{ background-color: {p['primary']}; }}
 QPushButton#Import {{ background-color: {p['import_bg']}; border: 1px solid {p['import']}; color: {p['import']};
     font-weight: 600; padding: 7px 10px; }}
 QPushButton#Import:hover {{ background-color: {p['import_hover']}; }}
@@ -146,13 +201,13 @@ QDialog {{ background-color: {p['bg']}; }}
 QPushButton#ActionTile, QPushButton#ActionTilePrimary {{ text-align: left; border-radius: 12px; padding: 0; }}
 QPushButton#ActionTile {{ background-color: {p['panel']}; border: 1px solid {p['border']}; }}
 QPushButton#ActionTile:hover {{ border: 1px solid {p['accent']}; background-color: {p['accent_soft']}; }}
-QPushButton#ActionTilePrimary {{ background-color: {p['accent']}; border: 1px solid {p['accent']}; }}
-QPushButton#ActionTilePrimary:hover {{ background-color: {p['info']}; border: 1px solid {p['info']}; }}
+QPushButton#ActionTilePrimary {{ background-color: {p['primary']}; border: 1px solid {p['primary']}; }}
+QPushButton#ActionTilePrimary:hover {{ background-color: {p['primary_hover']}; border: 1px solid {p['primary_hover']}; }}
 QPushButton#ActionTile QLabel#TileIcon {{ background-color: {p['side_sel']}; border-radius: 10px; }}
 QPushButton#ActionTilePrimary QLabel#TileIcon {{ background-color: rgba(255,255,255,0.16); border-radius: 10px; }}
 QLabel#TileTitle {{ font-weight: 600; font-size: 10pt; }}
 QLabel#TileSub {{ color: {p['muted']}; font-size: 8.5pt; }}
-QPushButton#ActionTilePrimary QLabel#TileTitle, QPushButton#ActionTilePrimary QLabel#TileSub {{ color: #FFFFFF; }}
+QPushButton#ActionTilePrimary QLabel#TileTitle, QPushButton#ActionTilePrimary QLabel#TileSub {{ color: {p['primary_text']}; }}
 QPushButton#ActionTileImport {{ text-align: left; border-radius: 12px; padding: 0;
     background-color: {p['import_bg']}; border: 1px solid {p['import']}; }}
 QPushButton#ActionTileImport:hover {{ background-color: {p['import_hover']}; }}
@@ -350,6 +405,61 @@ class TitleBarStyler:
             def eventFilter(self, obj, ev):  # noqa: N802 - Qt API
                 if ev.type() == QEvent.Type.Show and getattr(obj, "isWindow", None) and obj.isWindow():
                     style_title_bar(obj)
+                return False
+        if cls._filter is None:
+            cls._filter = _Filter(app)
+            app.installEventFilter(cls._filter)
+
+
+class CalendarStyler:
+    """Every calendar pop-up: short day names (no 'S...'), muted weekday header, no red weekends, other-month days
+    greyed, today in the accent colour - applied each time it opens, so a Day / Night switch is followed
+    (operator 2026-12-26)."""
+
+    _filter = None
+
+    @staticmethod
+    def style(cal) -> None:
+        from PySide6.QtCore import QDate, Qt
+        from PySide6.QtGui import QColor, QFont, QPalette, QTextCharFormat
+        from PySide6.QtWidgets import QCalendarWidget, QTableView
+        cal.setHorizontalHeaderFormat(QCalendarWidget.HorizontalHeaderFormat.ShortDayNames)
+        cal.setVerticalHeaderFormat(QCalendarWidget.VerticalHeaderFormat.NoVerticalHeader)
+        cal.setGridVisible(False)
+        cal.setFirstDayOfWeek(Qt.DayOfWeek.Monday)
+        cal.setMinimumSize(300, 270)
+        head = QTextCharFormat()
+        head.setForeground(QColor(c("muted")))
+        head.setFontWeight(QFont.Weight.DemiBold)
+        cal.setHeaderTextFormat(head)
+        plain = QTextCharFormat()
+        plain.setForeground(QColor(c("text")))
+        for d in (Qt.DayOfWeek.Saturday, Qt.DayOfWeek.Sunday):
+            cal.setWeekdayTextFormat(d, plain)
+        today = QTextCharFormat()
+        today.setForeground(QColor(c("accent")))
+        today.setFontWeight(QFont.Weight.Bold)
+        cal.setDateTextFormat(QDate(), QTextCharFormat())  # clear old marks
+        cal.setDateTextFormat(QDate.currentDate(), today)
+        view = cal.findChild(QTableView, "qt_calendar_calendarview")
+        if view is not None:
+            pal = view.palette()
+            pal.setColor(QPalette.ColorGroup.Disabled, QPalette.ColorRole.Text, QColor(c("muted")))
+            view.setPalette(pal)
+            view.setMouseTracking(True)
+            view.setAttribute(Qt.WidgetAttribute.WA_Hover, True)  # hover mark on the day under the mouse
+            view.viewport().setAttribute(Qt.WidgetAttribute.WA_Hover, True)
+            view.viewport().setMouseTracking(True)
+
+    @classmethod
+    def install(cls, app) -> None:
+        from PySide6.QtCore import QEvent, QObject
+        from PySide6.QtWidgets import QCalendarWidget
+
+        class _Filter(QObject):
+            def eventFilter(self, obj, ev):  # noqa: N802 - Qt API
+                if ev.type() == QEvent.Type.Show and isinstance(obj, QCalendarWidget):
+                    CalendarStyler.style(obj)
                 return False
         if cls._filter is None:
             cls._filter = _Filter(app)

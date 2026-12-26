@@ -167,3 +167,23 @@ def test_airport_list_has_every_airport_once_worst_first():
     assert lst[0]["reason"].startswith("Visibility 800 m below required 1500 m") and not lst[0]["can_tick"]
     assert lst[1]["rows"] == [1, 2] and lst[1]["title"] == "destination + EDTO airport" and lst[1]["can_tick"]
     assert lst[1]["status"] == Status.CONDITIONAL and lst[2]["status"] == Status.VALID and not lst[2]["tags"]
+
+
+def test_unsuitable_60_min_airport_is_a_warning_not_a_no_go():
+    # Q38 (operator 2026-12-26): 'warn that the 60 minutes en-route airport does not fit'
+    from cleartogo.engine.flight_todo import airport_list, overall, split_by_verdict, todo_items
+    rows = [_row("XAAA", "DEP", Status.VALID), _row("XBBB", "DEST", Status.VALID),
+            _row("XCCC", "60 MIN", Status.INVALID, "NOT SUITABLE", why=["Visibility 800 m below required 1600 m"])]
+    for r in rows:
+        r.assessment = None
+    assert overall(rows) == Status.CONDITIONAL
+    items = todo_items(rows)
+    why, also = split_by_verdict(items)
+    assert why == []
+    warn = [x for x in also if x["kind"] == "warning"]
+    assert len(warn) == 1 and "60-min en-route airport does not fit" in warn[0]["text"]
+    assert "800 m" in warn[0]["text"] and warn[0]["action"] == "replace"
+    left = {x["icao"]: x for x in airport_list(rows)}
+    assert left["XCCC"]["status"] == Status.INVALID and left["XCCC"]["reason"]   # the airport keeps its result
+    rows[1].status = Status.INVALID                                              # a real NO-GO still wins
+    assert overall(rows) == Status.INVALID

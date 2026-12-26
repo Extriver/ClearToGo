@@ -28,6 +28,11 @@ PALETTES: dict[str, dict[str, str]] = {
         # EDTO map
         "map_bg": "#E8EDF2", "map_grid": "#D3DBE3", "map_coast": "#7D8B9A", "map_marker": "#0F1B2D",
         "map_label": "#0F1B2D", "map_route": "#1A56DB", "map_ia": "#A16207", "map_ea": "#1A56DB",
+        # main buttons, style A 'Ink' (operator 2026-12-26: the bright blue looked too 'AI made')
+        "primary": "#0F1B2D", "primary_hover": "#26364D", "primary_text": "#FFFFFF",
+        # Map layers (operator 2026-12-26)
+        "map_apt": "#6B7686", "map_vor": "#1F6FB2", "map_ndb": "#8E44AD", "map_border": "#A493B8",
+        "map_country": "#8A76A0", "map_awy": "#9AA9B8",
         # flight package import button (operator 2026-12-24: own colour, not a status colour)
         "import": "#0F766E", "import_bg": "#CCFBF1", "import_hover": "#99F6E4",
     },
@@ -43,6 +48,9 @@ PALETTES: dict[str, dict[str, str]] = {
         "valid_bg": "#173226", "cond_bg": "#33281A", "unknown_bg": "#222A33", "shade": "#000000",
         "map_bg": "#0D1217", "map_grid": "#1E2731", "map_coast": "#56636F", "map_marker": "#E6EDF5",
         "map_label": "#E6EDF5", "map_route": "#E6EDF5", "map_ia": "#E3A63B", "map_ea": "#8DB4E8",
+        "primary": "#E6EDF5", "primary_hover": "#FFFFFF", "primary_text": "#0F141A",
+        "map_apt": "#8693A2", "map_vor": "#6FA8E8", "map_ndb": "#C08BDB", "map_border": "#6E5F84",
+        "map_country": "#9C8DB3", "map_awy": "#3A4756",
         "import": "#2DD4BF", "import_bg": "#123331", "import_hover": "#174440",
     },
 }

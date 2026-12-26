@@ -24,9 +24,20 @@ ORDER = {Status.INVALID: 0, Status.UNKNOWN: 1, Status.CONDITIONAL: 2, Status.VAL
 REPLACEABLE = ("EDTO", "60 MIN", "ALTN")
 
 
+WARN_ONLY = ("60 MIN",)   # Q38 (operator 2026-12-26): a 60-min en-route airport that does not fit = a WARNING
+
+
+def flight_status(r) -> Status:
+    """The row's weight in the flight verdict: a 60-min en-route airport that is NOT SUITABLE / NO DATA warns
+    (CHECK) - the airport itself keeps its own result."""
+    if r.role in WARN_ONLY and r.status in (Status.INVALID, Status.UNKNOWN):
+        return Status.CONDITIONAL
+    return r.status
+
+
 def overall(rows: list) -> Optional[Status]:
     """Worst airport status of the flight (None = nothing calculated)."""
-    sts = [r.status for r in rows if r.status in ORDER]
+    sts = [flight_status(r) for r in rows if r.status in ORDER]
     return min(sts, key=ORDER.get) if sts else None
 
 
@@ -84,8 +95,13 @@ def todo_items(rows: list, tankering=None) -> list[dict]:
             text = f"{text}\nCAUTION NOTAM: {caution}"
         action = ("replace" if r.role in REPLACEABLE and r.status in (Status.INVALID, Status.UNKNOWN)
                   else "notams" if notam or caution else "details")
-        out.append({"status": r.status.value, "kind": "airport", "row": i, "icao": r.icao, "role": r.role,
-                    "title": f"{r.icao}  ·  {role}", "text": text, "action": action})
+        item = {"status": r.status.value, "kind": "airport", "row": i, "icao": r.icao, "role": r.role,
+                "title": f"{r.icao}  ·  {role}", "text": text, "action": action}
+        if flight_status(r) != r.status:   # Q38: warning, never a NO-GO reason
+            item.update(status=Status.CONDITIONAL.value, kind="warning",
+                        text=f"WARNING - the 60-min en-route airport does not fit "
+                             f"({(r.result or r.status.value).lower()}): {text}")
+        out.append(item)
     out.sort(key=lambda x: ORDER[Status(x["status"])])
     out += notices
     if tankering is not None and getattr(tankering, "status", Status.VALID) != Status.VALID:
@@ -184,7 +200,7 @@ def airport_list(rows: list) -> list[dict]:
     [{icao, rows, row, roles, title, status, reason, tags, open, acked, reviewed, can_tick}] - `reason` = why it is
     NOT SUITABLE / NO DATA (short), `tags` / ticks as in `review_list` (the items to review). Display only."""
     review = {x["icao"]: x for x in review_list(rows) if x["icao"]}
-    why = {x["row"]: x["text"] for x in todo_items(rows) if x["kind"] == "airport"}
+    why = {x["row"]: x["text"] for x in todo_items(rows) if x["kind"] in ("airport", "warning")}
     groups: dict = {}
     for i, r in enumerate(rows):
         if r.status not in ORDER:
@@ -249,5 +265,5 @@ def flight_result(rows: list, tankering=None) -> dict:
             "windows": wins}
 
 
-__all__ = ["LABEL", "ROLE_LONG", "airport_list", "caution_notams", "flight_result", "overall", "review_list", "split_by_verdict",
+__all__ = ["LABEL", "ROLE_LONG", "airport_list", "caution_notams", "flight_result", "flight_status", "overall", "review_list", "split_by_verdict",
            "tidy", "todo_items"]

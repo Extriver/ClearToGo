@@ -23,6 +23,9 @@ from PySide6.QtCore import QPointF, QRectF, Qt, QTimer
 from PySide6.QtGui import QBrush, QColor, QFont, QPainter, QPainterPath, QPen
 from PySide6.QtWidgets import (
     QComboBox,
+    QMenu,
+    QToolButton,
+    QToolTip,
     QFileDialog,
     QLabel,
     QPlainTextEdit,
@@ -32,11 +35,12 @@ from PySide6.QtWidgets import (
     QWidget,
 )
 
-from ...data.geodata import airport_position, coastlines
+from ...data.geodata import airport_position, all_airports, all_navaids, coastlines, countries
 from ...edto_map.geo import AzimuthalEquidistant, CIRCLE_TYPES, centre_of, circle, great_circle, parse_spec
 from ...edto_map.route import (RoutePoint, WaypointStore, fir_eets, fmt_eet, is_fpl, parse_fpl,
                                parse_route_only, resolve)
 from ...palette import c as pal
+from ...palette import status_color
 from ..widgets import hbox, page_header
 
 def _style(kind: str) -> dict:
@@ -45,6 +49,21 @@ def _style(kind: str) -> dict:
     fill = QColor(pen)
     fill.setAlpha(28 if kind == "IA" else 32)
     return {"pen": pen, "fill": fill, "dash": kind == "IA"}
+
+
+import math as _math
+
+_COS = [_math.cos(_math.radians(60 * i)) for i in range(6)]
+_SIN = [_math.sin(_math.radians(60 * i)) for i in range(6)]
+MONO_FONT = "Consolas"
+RESULT_WORD = {"VALID": "OK", "CONDITIONAL": "check", "INVALID": "below minima", "UNKNOWN": "no data"}
+LAYERS_KEY = "map/layers"
+# (key, menu text) - operator 2026-12-26: 'a filter that will let me see airports, countries, weather, VORs / NDBs'
+LAYER_ITEMS = [("route", "Route"), ("circles", "EDTO circles"), ("weather", "Flight airports by TAF result"),
+               ("airports", "Airports (all)"), ("vor", "VOR / VOR-DME / VORTAC / TACAN"), ("ndb", "NDB"),
+               ("airways", "Airways (Navigraph data, this computer only)"), ("countries", "Countries (borders + names)")]
+DEFAULT_LAYERS = {"route": True, "circles": True, "weather": True, "airports": True, "vor": True, "ndb": False,
+                  "airways": False, "countries": True}
 
 
 class MapCanvas(QWidget):
@@ -61,6 +80,16 @@ class MapCanvas(QWidget):
         self.zoom = 1.0
         self.pan = QPointF(0, 0)
         self._drag: Optional[QPointF] = None
+        # Layers (operator 2026-12-26): what is drawn; the page keeps the choice in the user settings
+        self.layers: dict[str, bool] = dict(DEFAULT_LAYERS)
+        self.flight_wx: dict[str, dict] = {}  # ICAO -> {status, roles, text} of the flight open in Dispatch Flow
+        self.navdata = None  # the dispatcher's Navigraph data (airways layer), if installed
+        self._cache_key = None
+        self._apts: list = []  # projected bundled airports (x, y, icao, iata, name)
+        self._navs: list = []  # projected bundled navaids (x, y, ident, type, name)
+        self._awys: list = []  # projected airway segments ((x1, y1), (x2, y2))
+        self.hidden_note = ""  # layers not drawn at this zoom ('zoom in to see ...')
+        self.setMouseTracking(True)  # hover: flight airport weather tooltip
 
     def set_nat(self, tracks: list[dict]) -> None:
         """NAT tracks to draw (empty list = none); the view is fitted to the route, circles and tracks."""
@@ -142,18 +171,34 @@ class MapCanvas(QWidget):
             self._paint_nat_message(p)
             p.end()
             return
-        # graticule
-        p.setPen(QPen(QColor(pal("map_grid")), 1))
-        for lat in range(-80, 81, 10):
-            p.drawPath(self._path([(lat, lon) for lon in range(-180, 181, 2)]))
-        for lon in range(-180, 180, 10):
-            p.drawPath(self._path([(lat, lon) for lat in range(-80, 81, 2)]))
-        # coastlines
-        p.setPen(QPen(QColor(pal("map_coast")), 1))
-        for line in coastlines():
-            p.drawPath(self._path([(lat, lon) for lon, lat in line]))
+        # graticule, country borders, coastlines: shapes built once per map centre, only rescaled (operator
+        # 2026-12-26: the layers must not slow panning / zooming)
+        static = self._static_paths()
+        p.save()
+        p.setTransform(self._nm_transform())
+        p.setBrush(Qt.BrushStyle.NoBrush)
+        for key, colour, dash in (("grid", "map_grid", False), ("borders", "map_border", True),
+                                  ("coast", "map_coast", False)):
+            if key == "borders" and not self.layers.get("countries"):
+                continue
+            pen = QPen(QColor(pal(colour)), 1, Qt.PenStyle.DashLine if dash else Qt.PenStyle.SolidLine)
+            pen.setCosmetic(True)
+            p.setPen(pen)
+            p.drawPath(static[key])
+        p.restore()
+        self._project_layers()
+        grid: set = set()  # label declutter: occupied 12 px cells
+        self.hidden_note = ""
+        for a in self.airports:  # the flight's own labels first: nothing is written over them
+            q = self._geo(a["lat"], a["lon"])
+            if q is not None:
+                self._free(grid, QRectF(q.x() - 8, q.y() - 22, 150, 30))
+        if self.layers.get("countries"):
+            self._paint_country_names(p, grid)
+        if self.layers.get("airways"):
+            self._paint_airways(p)
         # circles: IA first, EA on top
-        for kind in ("IA", "EA"):
+        for kind in ("IA", "EA") if self.layers.get("circles", True) else ():
             st = _style(kind)
             pen = QPen(st["pen"], 2)
             if st["dash"]:
@@ -163,10 +208,15 @@ class MapCanvas(QWidget):
                 p.setPen(pen)
                 p.setBrush(QBrush(st["fill"]))
                 p.drawPath(path)
+        flight_codes = {a["icao"] for a in self.airports} | {r.name for r in self.route if r.placed}
+        if self.layers.get("airports"):
+            self._paint_bundled_airports(p, grid, flight_codes)
+        if self.layers.get("vor") or self.layers.get("ndb"):
+            self._paint_navaids(p, grid)
         self._paint_nat(p)
-        self._paint_route(p)
-        # airports
-        p.setBrush(QBrush(QColor(pal("map_marker"))))
+        if self.layers.get("route", True):
+            self._paint_route(p)
+        # flight airports (EDTO / route ends), coloured by their TAF result when the Weather layer is on
         f = QFont(self.font())
         f.setBold(True)
         p.setFont(f)
@@ -174,10 +224,25 @@ class MapCanvas(QWidget):
             q = self._geo(a["lat"], a["lon"])
             if q is None:
                 continue
-            p.setPen(QPen(QColor(pal("map_bg")), 1))
-            p.drawEllipse(q, 4, 4)
-            p.setPen(QColor(pal("map_label")))
-            p.drawText(q + QPointF(7, -6), a["icao"])
+            wx = self.flight_wx.get(a["icao"]) if self.layers.get("weather") else None
+            if wx:
+                col = QColor(status_color(wx["status"]))
+                p.setPen(QPen(QColor(pal("map_bg")), 2))
+                p.setBrush(QBrush(col))
+                p.drawEllipse(q, 7, 7)
+                p.setPen(col)
+                p.drawText(q + QPointF(10, -8), f"{a['icao']}  {RESULT_WORD.get(wx['status'], '')}")
+            else:
+                p.setBrush(QBrush(QColor(pal("map_marker"))))
+                p.setPen(QPen(QColor(pal("map_bg")), 1))
+                p.drawEllipse(q, 4, 4)
+                p.setPen(QColor(pal("map_label")))
+                p.drawText(q + QPointF(7, -6), a["icao"])
+        if self.hidden_note:
+            p.setFont(QFont(self.font()))
+            p.setPen(QColor(pal("muted")))
+            p.drawText(QRectF(0, self.height() - 22, self.width() - 12, 18),
+                       Qt.AlignmentFlag.AlignRight | Qt.AlignmentFlag.AlignVCenter, self.hidden_note)
         # scale bar (500 NM)
         s = self._scale()
         bar = 500 * s
@@ -299,6 +364,227 @@ class MapCanvas(QWidget):
                     p.fillPath(text, QBrush(QColor(pal("map_label"))))
                     break
 
+    # ---------------------------------------------------------------- layers (operator 2026-12-26)
+
+    def _project_layers(self) -> None:
+        """Project the bundled airports / navaids (and airways) once per map centre - panning and zooming only
+        rescale them."""
+        key = (self.proj.lat0, self.proj.lon0, self.layers.get("airways") and self.navdata is not None)
+        if key == self._cache_key:
+            return
+        self._cache_key = key
+        pr = self.proj.project
+        self._apts = [(xy[0], xy[1], i, ia, n) for i, ia, n, la, lo in all_airports() if (xy := pr(la, lo))]
+        self._navs = [(xy[0], xy[1], i, t, n) for i, t, n, la, lo in all_navaids() if (xy := pr(la, lo))]
+        self._awys = []
+        nd = self.navdata if self.layers.get("airways") else None
+        if nd is not None:
+            seen = set()
+            for graph in nd.airways.values():
+                for a, bs in graph.items():
+                    for b in bs:
+                        k = (a, b) if a <= b else (b, a)
+                        if k in seen:
+                            continue
+                        seen.add(k)
+                        pa, pb = nd.nodes.get(a), nd.nodes.get(b)
+                        xa = pr(*pa) if pa else None
+                        xb = pr(*pb) if pb else None
+                        if xa and xb:
+                            self._awys.append((xa, xb))
+
+    def _view_nm(self) -> QRectF:
+        """The visible area in projected NM (x east, y north), with a small margin."""
+        s = self._scale()
+        c = self.bounds.center()
+        w, h = self.width() / s, self.height() / s
+        cx, cy = c.x() - self.pan.x() / s, c.y() + self.pan.y() / s
+        return QRectF(cx - w / 2 - 20, cy - h / 2 - 20, w + 40, h + 40)
+
+    def _visible(self, items: list) -> list:
+        v = self._view_nm()
+        l_, r_, b_, t_ = v.left(), v.right(), v.top(), v.bottom()
+        return [it for it in items if l_ <= it[0] <= r_ and b_ <= it[1] <= t_]
+
+    @staticmethod
+    def _free(grid: set, rect: QRectF) -> bool:
+        """Claim the 12 px cells under ``rect`` if none is taken (labels never overlap)."""
+        cells = {(x, y) for x in range(int(rect.left() // 12), int(rect.right() // 12) + 1)
+                 for y in range(int(rect.top() // 12), int(rect.bottom() // 12) + 1)}
+        if cells & grid:
+            return False
+        grid |= cells
+        return True
+
+    def _nm_transform(self):
+        """Projected NM -> screen (the same as ``_to_screen``) as a QTransform."""
+        from PySide6.QtGui import QTransform
+        s = self._scale()
+        c = self.bounds.center()
+        return QTransform(s, 0, 0, -s, self.width() / 2 - c.x() * s + self.pan.x(),
+                          self.height() / 2 + c.y() * s + self.pan.y())
+
+    def _static_paths(self) -> dict:
+        key = (self.proj.lat0, self.proj.lon0)
+        cache = getattr(self, "_static", None)
+        if cache and cache[0] == key:
+            return cache[1]
+        pr = self.proj.project
+
+        def nm_path(lines) -> QPainterPath:
+            path = QPainterPath()
+            for pts in lines:
+                down = False
+                for lat, lon in pts:
+                    q = pr(lat, lon)
+                    if q is None:
+                        down = False
+                        continue
+                    if down:
+                        path.lineTo(q[0], q[1])
+                    else:
+                        path.moveTo(q[0], q[1])
+                        down = True
+            return path
+        grid = ([[(lat, lon) for lon in range(-180, 181, 2)] for lat in range(-80, 81, 10)]
+                + [[(lat, lon) for lat in range(-80, 81, 2)] for lon in range(-180, 180, 10)])
+        paths = {"grid": nm_path(grid),
+                 "coast": nm_path([[(lat, lon) for lon, lat in line] for line in coastlines()]),
+                 "borders": nm_path([[(lat, lon) for lon, lat in line] for line in countries().get("borders", [])])}
+        self._static = (key, paths)
+        return paths
+
+    def _paint_country_names(self, p: QPainter, grid: set) -> None:
+        s = self._scale()
+        max_rank = 2 if s < 0.12 else 4 if s < 0.35 else 10
+        f = QFont(self.font())
+        f.setPointSizeF(max(7.5, f.pointSizeF() - 0.5))
+        f.setWeight(QFont.Weight.DemiBold)
+        f.setLetterSpacing(QFont.SpacingType.AbsoluteSpacing, 1.5)
+        p.setFont(f)
+        fm = p.fontMetrics()
+        p.setPen(QColor(pal("map_country")))
+        for name, lat, lon, rank in sorted(countries().get("labels", []), key=lambda x: x[3]):
+            if rank > max_rank:
+                continue
+            q = self._geo(lat, lon)
+            if q is None or not self.rect().contains(q.toPoint()):
+                continue
+            text = name.upper()
+            w = fm.horizontalAdvance(text)
+            box = QRectF(q.x() - w / 2, q.y() - 8, w, 16)
+            if self._free(grid, box):
+                p.drawText(box, Qt.AlignmentFlag.AlignCenter, text)
+
+    def _paint_airways(self, p: QPainter) -> None:
+        if not self._awys:
+            return
+        s = self._scale()
+        if s < 0.35:
+            self._hide_note("airways")
+            return
+        v = self._view_nm()
+        p.setPen(QPen(QColor(pal("map_awy")), 1))
+        for (xa, ya), (xb, yb) in self._awys:
+            if (min(xa, xb) > v.right() or max(xa, xb) < v.left() or min(ya, yb) > v.bottom()
+                    or max(ya, yb) < v.top()):
+                continue
+            p.drawLine(self._to_screen(xa, ya), self._to_screen(xb, yb))
+
+    def _hide_note(self, what: str) -> None:
+        self.hidden_note = (self.hidden_note + ", " if self.hidden_note else "Zoom in to see ") + what
+
+    def _paint_bundled_airports(self, p: QPainter, grid: set, skip: set) -> None:
+        """All bundled airports, thinned by zoom: airports with an IATA code first, the others when zoomed in;
+        names only where they do not overlap."""
+        s = self._scale()
+        vis = [a for a in self._visible(self._apts) if a[2] not in skip]
+        if s < 0.5:
+            vis = [a for a in vis if a[3]]
+        if s < 0.12 or len(vis) > 2500:
+            self._hide_note("airports")
+            return
+        vis.sort(key=lambda a: not a[3])  # IATA airports keep their label first
+        col = QColor(pal("map_apt"))
+        f = QFont(self.font())
+        f.setPointSizeF(max(7.0, f.pointSizeF() - 1.5))
+        p.setFont(f)
+        fm = p.fontMetrics()
+        labels = s >= 0.3
+        marks: set = set()  # one symbol per 7 px cell: no piles of symbols when zoomed out
+        for x, y, icao, _iata, _n in vis:
+            q = self._to_screen(x, y)
+            cell = (int(q.x() // 7), int(q.y() // 7))
+            if cell in marks:
+                continue
+            marks.add(cell)
+            p.setPen(Qt.PenStyle.NoPen)
+            p.setBrush(QBrush(col))
+            p.drawEllipse(q, 2.2, 2.2)
+            if labels:
+                box = QRectF(q.x() + 4, q.y() - 12, fm.horizontalAdvance(icao) + 2, 12)
+                if self._free(grid, box):
+                    p.setPen(col)
+                    p.drawText(box, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, icao)
+
+    def _paint_navaids(self, p: QPainter, grid: set) -> None:
+        """VOR (hexagon) and NDB (circle) symbols with their idents; NDBs only when zoomed in further."""
+        s = self._scale()
+        want_vor, want_ndb = self.layers.get("vor"), self.layers.get("ndb")
+        vis = []
+        for n in self._visible(self._navs):
+            is_ndb = n[3].startswith("NDB")
+            if (is_ndb and want_ndb and s >= 0.6) or (not is_ndb and want_vor and s >= 0.45 and n[3] != "DME"):
+                vis.append((is_ndb, n))
+        if want_vor and s < 0.45:
+            self._hide_note("VORs")
+        if want_ndb and s < 0.6:
+            self._hide_note("NDBs")
+        if len(vis) > 2500:
+            self._hide_note("navaids")
+            return
+        f = QFont(MONO_FONT)
+        f.setPointSizeF(7.0)
+        p.setFont(f)
+        fm = p.fontMetrics()
+        labels = s >= 0.5
+        hexagon = QPainterPath()
+        for i in range(7):
+            pt = QPointF(5 * _COS[i % 6], 5 * _SIN[i % 6])
+            hexagon.moveTo(pt) if i == 0 else hexagon.lineTo(pt)
+        marks: set = set()
+        for is_ndb, (x, y, ident, _t, _n) in vis:
+            q = self._to_screen(x, y)
+            cell = (int(q.x() // 11), int(q.y() // 11))
+            if cell in marks:
+                continue
+            marks.add(cell)
+            col = QColor(pal("map_ndb" if is_ndb else "map_vor"))
+            p.setPen(QPen(col, 1.2))
+            p.setBrush(Qt.BrushStyle.NoBrush)
+            if is_ndb:
+                p.drawEllipse(q, 3.5, 3.5)
+                p.drawEllipse(q, 1.0, 1.0)
+            else:
+                p.drawPath(hexagon.translated(q))
+                p.drawPoint(q)
+            if labels:
+                box = QRectF(q.x() + 6, q.y() - 5, fm.horizontalAdvance(ident) + 2, 11)
+                if self._free(grid, box):
+                    p.setPen(col)
+                    p.drawText(box, Qt.AlignmentFlag.AlignLeft | Qt.AlignmentFlag.AlignVCenter, ident)
+
+    def weather_at(self, pos: QPointF) -> str:
+        """Tooltip text of the flight airport under the mouse (Weather layer)."""
+        if not self.layers.get("weather") or not self.proj:
+            return ""
+        for a in self.airports:
+            wx = self.flight_wx.get(a["icao"])
+            q = self._geo(a["lat"], a["lon"])
+            if wx and q is not None and (q - pos).manhattanLength() <= 12:
+                return wx.get("text", "")
+        return ""
+
     # ---------------------------------------------------------------- interaction
 
     def wheelEvent(self, e) -> None:  # noqa: N802 - Qt API
@@ -317,6 +603,12 @@ class MapCanvas(QWidget):
             self.pan += e.position() - self._drag
             self._drag = e.position()
             self.update()
+            return
+        tip = self.weather_at(e.position())
+        if tip:
+            QToolTip.showText(e.globalPosition().toPoint(), tip, self)
+        else:
+            QToolTip.hideText()
 
     def mouseReleaseEvent(self, _e) -> None:  # noqa: N802 - Qt API
         self._drag = None
@@ -377,11 +669,25 @@ class EdtoMapPage(QWidget):
         self.nat_btn.setToolTip("Download the current North Atlantic tracks (FAA NMS) and draw them, one colour per "
                                 "track. Information only.")
         self.nat_btn.toggled.connect(lambda on: self.show_nat() if on else self.hide_nat())
+        # Layers (operator 2026-12-26): what the map shows, remembered in the user settings
+        self.layers_btn = QToolButton()
+        self.layers_btn.setText("Layers")
+        self.layers_btn.setPopupMode(QToolButton.ToolButtonPopupMode.InstantPopup)
+        self.layers_btn.setToolTip("Choose what the map shows: route, EDTO circles, flight airports by TAF result, "
+                                   "all airports, VOR / NDB, airways (Navigraph) and countries.")
+        self.layers_menu = QMenu(self.layers_btn)
+        self.layer_actions = {}
+        for key, text in LAYER_ITEMS:
+            act = self.layers_menu.addAction(text)
+            act.setCheckable(True)
+            act.toggled.connect(lambda on, k=key: self.set_layer(k, on))
+            self.layer_actions[key] = act
+        self.layers_btn.setMenu(self.layers_menu)
         clear_route = QPushButton("Clear route")
         clear_route.clicked.connect(lambda: (self.fpl.clear(), self.draw()))
         lay.addLayout(hbox(self.input, self.fpl))
-        lay.addLayout(hbox(QLabel("Aircraft"), self.type, self.ea_min, draw, from_flight, clear_route, self.nat_btn, None, fit,
-                           export))
+        lay.addLayout(hbox(QLabel("Aircraft"), self.type, self.ea_min, draw, from_flight, clear_route, self.nat_btn, None,
+                           self.layers_btn, fit, export))
         self.info = QLabel("")
         self.info.setObjectName("Muted")
         self.info.setWordWrap(True)
@@ -393,7 +699,87 @@ class EdtoMapPage(QWidget):
         lay.addWidget(self.nat_legend)
         self.canvas = MapCanvas()
         fit.clicked.connect(self.canvas.fit)
+        self._load_layers()
         lay.addWidget(self.canvas, 1)
+
+    # ---------------------------------------------------------------- layers (operator 2026-12-26)
+
+    def _load_layers(self) -> None:
+        import json
+        from PySide6.QtCore import QSettings
+        layers = dict(DEFAULT_LAYERS)
+        try:
+            saved = json.loads(str(QSettings().value(LAYERS_KEY, "") or "{}"))
+            layers.update({k: bool(v) for k, v in saved.items() if k in DEFAULT_LAYERS})
+        except (ValueError, TypeError, AttributeError):
+            pass
+        self.canvas.layers = layers
+        for k, act in self.layer_actions.items():
+            act.blockSignals(True)
+            act.setChecked(layers[k])
+            act.blockSignals(False)
+        self._layer_tip()
+
+    def set_layer(self, key: str, on: bool) -> None:
+        import json
+        from PySide6.QtCore import QSettings
+        self.canvas.layers[key] = bool(on)
+        act = self.layer_actions.get(key)
+        if act is not None and act.isChecked() != bool(on):
+            act.blockSignals(True)
+            act.setChecked(bool(on))
+            act.blockSignals(False)
+        QSettings().setValue(LAYERS_KEY, json.dumps(self.canvas.layers))
+        if key == "airways":
+            self._load_navdata()
+        if key == "weather":
+            self.draw()  # the flight's alternates are added to / removed from the map
+        self._layer_tip()
+        self.canvas.update()
+
+    def _layer_tip(self) -> None:
+        n = sum(1 for v in self.canvas.layers.values() if v)
+        self.layers_btn.setText(f"Layers ({n})")
+
+    def _load_navdata(self) -> None:
+        if not self.canvas.layers.get("airways"):
+            return
+        from ...config import data_dir
+        from ...edto_map.navdata import cached
+        nav = cached(data_dir() / "navdata")
+        self.canvas.navdata = nav if nav and nav.airways else None
+        self.canvas._cache_key = None
+        if self.canvas.navdata is None and hasattr(self.main, "status"):
+            self.main.status("Airways: no Navigraph data installed on this computer (data/navdata).")
+
+    def flight_weather(self) -> dict[str, dict]:
+        """ICAO -> {status, text} from the flight open in Dispatch Flow: the TAF result in each airport's window
+        (several roles of one airport: the worst). Information for the map only."""
+        from html import escape
+        from ...core.enums import Status
+        flow = self.main.page("Dispatch Flow") if hasattr(self.main, "page") else None
+        rows = list(getattr(flow, "rows", []) or [])
+        order = {Status.INVALID: 0, Status.UNKNOWN: 1, Status.CONDITIONAL: 2, Status.VALID: 3}
+        out: dict[str, dict] = {}
+        try:
+            from ..route_board import ROLE_LONG
+        except ImportError:
+            ROLE_LONG = {}
+        for r in rows:
+            st = getattr(r, "wx_status", None)
+            if st is None or st not in order:
+                continue
+            line = (f"<b>{escape(r.icao)}</b> {escape(ROLE_LONG.get(r.role, r.role.lower()))} - "
+                    f"{RESULT_WORD[st.value]}<br>window {escape(r.window or '?')}"
+                    + (f"<br>{escape(r.wx_result)}" if getattr(r, "wx_result", "") else ""))
+            cur = out.get(r.icao)
+            if cur is None:
+                out[r.icao] = {"status": st.value, "text": line, "rank": order[st]}
+            else:
+                cur["text"] += "<hr>" + line
+                if order[st] < cur["rank"]:
+                    cur.update(status=st.value, rank=order[st])
+        return out
 
     def ea_minutes(self) -> int:
         return int(self.ea_min.currentData() or 120)
@@ -553,6 +939,17 @@ class EdtoMapPage(QWidget):
             if r.placed and r.name not in seen:
                 seen[r.name] = (r.lat, r.lon)
                 airports.append({"icao": r.name, "lat": r.lat, "lon": r.lon})
+        wx = self.flight_weather()
+        self.canvas.flight_wx = wx
+        if self.canvas.layers.get("weather") and (route or airports):
+            for icao in wx:  # the flight's other airports (destination alternate, ...) with their TAF result
+                if icao in seen:
+                    continue
+                pos = airport_position(icao, self.services.repo)
+                if pos is not None:
+                    seen[icao] = pos
+                    airports.append({"icao": icao, "lat": pos[0], "lon": pos[1]})
+        self._load_navdata()
         self.canvas.set_data(circles, airports, route)
         legend = [f"{fam}: IA 60 min = {radii['IA'] or '?'} NM (FCOM, OM-A reference weight/speed); "
                   f"EA {ea_min} min = {radii['EA'] or '?'} NM ("

@@ -209,6 +209,8 @@ def run(argv: list[str] | None = None) -> int:
     app.setWindowIcon(app_icon())
     apply_theme(app, saved_mode(), save=False)
     TitleBarStyler.install(app)  # title bars in the app colours (Windows 11)
+    from .theme import CalendarStyler
+    CalendarStyler.install(app)  # clean calendar pop-ups (operator 2026-12-26)
     from .animations import install as _animations
     _animations(app)  # tab / page fade and button press (operator 2026-12-25)
     sys.excepthook = _excepthook

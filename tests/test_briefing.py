@@ -240,3 +240,33 @@ def test_full_briefing_package_keeps_weather_and_notams():
     assert text == "ILS RWY 09 ON TEST DUE TO FLIGHT CALIBRATION. ACTUAL PERIOD TO BE PROVIDED BY ATC."
     assert "TRANS ID" not in a["notam"].upper() and "PILOT BRIEFING" not in a["notam"].upper()
     assert not res.unassigned  # flight plan / header text of the package is not reported line by line
+
+
+def test_newest_taf_that_covers_the_period_is_used():
+    """Operator 2026-12-26: a TAF downloaded after the departure time (valid from the next day) must not replace the
+    briefing TAF that covers the departure."""
+    from datetime import timedelta
+    from cleartogo.core.models import Flight
+    from cleartogo.engine.windows import taf_periods
+    from cleartogo.rules.library import default_rules
+    from cleartogo.rules.rule import RuleSet
+    old = "TAF XAAA 251102Z 2512/2612 28008KT CAVOK="
+    new = "TAF XAAA 252302Z 2600/2624 VRB03KT 8000 SCT015="
+    ref = datetime(2026, 12, 25, 13, tzinfo=timezone.utc)
+    std = datetime(2026, 12, 25, 14, tzinfo=timezone.utc)
+    text = old + "\n\n" + new
+    # without periods: the newest (unchanged behaviour)
+    assert split_briefing(text, ["XAAA"], ref).per_airport["XAAA"]["taf"] == new
+    fl = Flight(flight_number="XY123", flight_date=std.date(), departure="XAAA", destination="XBBB", etd=std, eta=std + timedelta(hours=4))
+    periods = taf_periods(fl, RuleSet(default_rules()))
+    assert periods["XAAA"][0] == std
+    res = split_briefing(text, ["XAAA"], ref, periods)
+    assert res.per_airport["XAAA"]["taf"] == old
+    assert any("newest one valid for the assessed period" in n for n in res.notes)
+    # a departure the next day: the newer TAF covers it and is used
+    late = std + timedelta(hours=20)
+    periods = {"XAAA": (late, late + timedelta(minutes=1))}
+    assert split_briefing(text, ["XAAA"], ref, periods).per_airport["XAAA"]["taf"] == new
+    # no TAF covers the period: the newest, as before (the checks then report it)
+    far = std + timedelta(days=3)
+    assert split_briefing(text, ["XAAA"], ref, {"XAAA": (far, far)}).per_airport["XAAA"]["taf"] == new
